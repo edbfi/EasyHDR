@@ -27,7 +27,7 @@ jobs:
       # Some runner VMs start without HKCU\...\CurrentVersion\Run, which every Windows profile
       # normally has; the autostart tests (via the cargo-test hook) open it rather than create it.
       - run: reg add "HKCU\Software\Microsoft\Windows\CurrentVersion\Run" /f
-      - uses: j178/prek-action@7b101f8338a08d2bd6fdb3625e4e7692428763a3 # v3.1.1
+      - uses: j178/prek-action@ffc18817213fd6a7359ef0c4a8f3bcbc1590bee2 # v3.1.2
         with: { extra-args: "--all-files --hook-stage manual" }
   tests:
     runs-on: windows-latest
