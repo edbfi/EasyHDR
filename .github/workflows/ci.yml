@@ -13,7 +13,7 @@ concurrency:
   group: ${{ github.event_name == 'pull_request' && format('ci-pr-{0}-{1}', github.event.pull_request.number, github.event.pull_request.head.sha) || format('ci-{0}', github.sha) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
-  # Only main saves caches: PRs start from its caches, and saving their own took minutes and
+  # Only main saves Rust caches: PRs start from its caches, and saving their own took minutes and
   # evicted main's.
   checks:
     runs-on: windows-latest
@@ -117,7 +117,7 @@ jobs:
         with: { persist-credentials: false }
       - run: bash scripts/ci-prepare.sh
       - run: ./scripts/smoke-windows.ps1
-      # The tests job measures unoptimized code; this is what users get.
+      # The tests job measures unoptimized code; this is as optimized as a release.
       - run: cargo test --locked --release -p easyhdr-core --test cpu_usage_test -- --nocapture
   ci-ok:
     if: always()
