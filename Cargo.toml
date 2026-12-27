@@ -99,8 +99,8 @@ panic = "abort"     # Smaller binary
 strip = false
 debug = 1
 
-# The smoke test of a PR: our own code optimized as in a release, but quick to build. Main and
-# releases test the real thing.
+# The smoke test of a PR: quick to build, with only our own code optimized. Main and releases test
+# the real thing.
 [profile.ci]
 inherits = "release"
 opt-level = 0
