@@ -9,8 +9,6 @@ mod display_config;
 pub(crate) mod fake;
 mod status;
 pub mod version;
-#[cfg(windows)]
-mod windows_api;
 
 #[doc(hidden)]
 pub use control::NullHdrControl;

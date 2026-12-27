@@ -1409,6 +1409,7 @@ dependencies = [
 name = "easyhdr-core"
 version = "0.0.0"
 dependencies = [
+ "bytemuck",
  "criterion",
  "dhat",
  "image",
@@ -1426,6 +1427,7 @@ dependencies = [
  "tracing-subscriber",
  "uuid",
  "windows 0.101.0",
+ "windows-version",
  "winreg",
 ]
 
