@@ -1,7 +1,7 @@
 //! HDR control of the displays connected to this machine.
 
 use super::display_config;
-use super::{HdrControl, WindowsVersion};
+use super::{HdrActivity, HdrControl, WindowsVersion};
 use crate::error::{EasyHdrError, Result};
 use std::fmt;
 use std::time::Duration;
@@ -122,10 +122,18 @@ impl HdrControl for HdrController {
             .collect()
     }
 
-    fn hdr_active_count(&self) -> Result<usize> {
-        self.hdr_displays().into_iter().try_fold(0, |count, id| {
-            Ok(count + usize::from(self.is_hdr_enabled(id)?))
-        })
+    fn hdr_activity(&self) -> HdrActivity {
+        let mut activity = HdrActivity::default();
+        for id in self.hdr_displays() {
+            match self.is_hdr_enabled(id) {
+                Ok(enabled) => activity.active += usize::from(enabled),
+                Err(e) => {
+                    warn!("Failed to read the HDR state of {id}: {e}");
+                    activity.unreadable += 1;
+                }
+            }
+        }
+        activity
     }
 
     fn set_hdr(&mut self, enable: bool) -> Result<()> {

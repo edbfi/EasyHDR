@@ -71,7 +71,7 @@ impl HdrStateMonitor {
     /// Create a monitor that reports changes from the current state of the displays.
     pub fn new(hdr: Box<dyn HdrControl>, event_sender: mpsc::SyncSender<HdrStateEvent>) -> Self {
         Self {
-            hdr_active: hdr.hdr_active_count().is_ok_and(|count| count > 0),
+            hdr_active: hdr.hdr_activity().is_on().unwrap_or(false),
             hdr_displays: hdr.hdr_displays(),
             hdr,
             event_sender,
@@ -141,12 +141,8 @@ impl HdrStateMonitor {
     ///
     /// A state that cannot be read counts as unchanged: a later recheck will see the real one.
     fn check_hdr_state(&mut self) {
-        let active = match self.hdr.hdr_active_count() {
-            Ok(count) => count > 0,
-            Err(e) => {
-                warn!("Failed to read the HDR state: {e}");
-                return;
-            }
+        let Some(active) = self.hdr.hdr_activity().is_on() else {
+            return;
         };
         if active != self.hdr_active {
             self.hdr_active = active;
@@ -278,5 +274,17 @@ mod tests {
         hdr.edit(|display| display.unreadable = true);
         monitor.handle(Trigger::DisplayChange, Instant::now());
         assert_eq!(received(&events), []);
+    }
+
+    /// HDR is on as soon as one display is in HDR, whatever the others say.
+    #[test]
+    fn readable_displays_count_while_another_one_does_not_answer() {
+        let hdr = FakeHdr::default();
+        let (mut monitor, events) = monitor(&hdr);
+        hdr.0.lock()[0].unreadable = true;
+        hdr.0.lock()[1].active = true;
+
+        monitor.handle(Trigger::SettingChange, Instant::now());
+        assert_eq!(received(&events), [HdrStateEvent::Enabled]);
     }
 }

@@ -1,6 +1,6 @@
 //! Displays for tests of the code that depends on `HdrControl`.
 
-use super::{DisplayId, HdrControl};
+use super::{DisplayId, HdrActivity, HdrControl};
 use crate::error::{EasyHdrError, Result, StringError};
 use parking_lot::Mutex;
 use std::sync::Arc;
@@ -52,13 +52,16 @@ impl HdrControl for FakeHdr {
             .collect()
     }
 
-    fn hdr_active_count(&self) -> Result<usize> {
-        let displays = self.0.lock();
-        let connected = displays.iter().filter(|d| !d.disconnected);
-        if connected.clone().any(|d| d.unreadable) {
-            return Err(rejected());
+    fn hdr_activity(&self) -> HdrActivity {
+        let mut activity = HdrActivity::default();
+        for display in self.0.lock().iter().filter(|d| !d.disconnected) {
+            if display.unreadable {
+                activity.unreadable += 1;
+            } else {
+                activity.active += usize::from(display.active);
+            }
         }
-        Ok(connected.filter(|d| d.active).count())
+        activity
     }
 
     fn set_hdr(&mut self, enable: bool) -> Result<()> {

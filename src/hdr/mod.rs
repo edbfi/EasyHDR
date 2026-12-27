@@ -11,8 +11,8 @@ pub mod version;
 #[cfg(windows)]
 mod windows_api;
 
-pub use control::HdrControl;
 #[doc(hidden)]
 pub use control::NullHdrControl;
+pub use control::{HdrActivity, HdrControl};
 pub use controller::{DisplayId, DisplayTarget, HdrController};
 pub use version::WindowsVersion;

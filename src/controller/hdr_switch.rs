@@ -1,7 +1,7 @@
 //! Brings the displays into the wanted HDR state, now or later.
 
 use crate::error::{EasyHdrError, Result};
-use crate::hdr::HdrControl;
+use crate::hdr::{HdrActivity, HdrControl};
 use std::time::{Duration, Instant};
 use tracing::{debug, error, info, warn};
 
@@ -37,7 +37,7 @@ struct PendingSwitch {
 
 impl HdrSwitch {
     pub fn new(hdr: Box<dyn HdrControl>) -> Self {
-        let is_on = hdr.hdr_active_count().is_ok_and(|count| count > 0);
+        let is_on = hdr.hdr_activity().is_on().unwrap_or(false);
         info!("HDR is initially {}", on_or_off(is_on));
         Self {
             hdr,
@@ -141,9 +141,7 @@ impl HdrSwitch {
             }
             Err(e) => {
                 // Some displays may have been switched
-                if let Ok(count) = self.hdr.hdr_active_count() {
-                    self.is_on = count > 0;
-                }
+                self.is_on = self.hdr.hdr_activity().is_on().unwrap_or(self.is_on);
                 if let Some(retries_left) = retries_left.checked_sub(1) {
                     warn!("Failed to switch HDR, trying again in {RETRY_DELAY:?}: {e}");
                     self.retry(enable, retries_left, None);
@@ -161,12 +159,11 @@ impl HdrSwitch {
             return Err(EasyHdrError::HdrNotSupported);
         }
         let wanted = if enable { capable } else { 0 };
-        // If one display cannot be read, the others still have to be switched
-        if self
-            .hdr
-            .hdr_active_count()
-            .is_ok_and(|active| active == wanted)
-        {
+        let reached = HdrActivity {
+            active: wanted,
+            unreadable: 0,
+        };
+        if self.hdr.hdr_activity() == reached {
             debug!("HDR is already {}", on_or_off(enable));
             return Ok(());
         }
@@ -233,7 +230,7 @@ mod tests {
     }
 
     #[test]
-    fn switch_is_retried_if_the_state_cannot_be_read() {
+    fn switch_is_retried_while_the_displays_do_not_answer() {
         let hdr = FakeHdr::default();
         hdr.edit(|display| display.unreadable = true);
         let mut switch = HdrSwitch::new(Box::new(hdr.clone()));
@@ -254,6 +251,7 @@ mod tests {
 
         switch.enable();
         assert_eq!(hdr.active(), [false, true]);
+        assert!(switch.is_on());
         switch.disable(Instant::now() + DISABLE_DEBOUNCE);
         assert_eq!(hdr.active(), [false, false]);
     }

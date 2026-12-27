@@ -3,6 +3,26 @@
 use super::DisplayId;
 use crate::error::Result;
 
+/// The HDR-capable displays by their current mode; the remaining ones are in SDR
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct HdrActivity {
+    /// Number of displays in HDR
+    pub active: usize,
+    /// Number of displays that do not tell their mode, for example while a driver restarts
+    pub unreadable: usize,
+}
+
+impl HdrActivity {
+    /// Whether HDR is on for any display, or `None` if that cannot be told.
+    pub fn is_on(self) -> Option<bool> {
+        match self {
+            Self { active: 1.., .. } => Some(true),
+            Self { unreadable: 0, .. } => Some(false),
+            _ => None,
+        }
+    }
+}
+
 /// Reads and switches the HDR mode of the connected displays.
 ///
 /// Keeping these operations behind a trait lets the application logic be tested without switching
@@ -19,8 +39,8 @@ pub trait HdrControl: Send {
         self.hdr_displays().len()
     }
 
-    /// Number of HDR-capable displays on which HDR is currently active.
-    fn hdr_active_count(&self) -> Result<usize>;
+    /// Read on how many of the HDR-capable displays HDR is currently active.
+    fn hdr_activity(&self) -> HdrActivity;
 
     /// Switch HDR on every HDR-capable display found by the last `refresh`.
     ///
@@ -50,8 +70,11 @@ impl HdrControl for NullHdrControl {
         }]
     }
 
-    fn hdr_active_count(&self) -> Result<usize> {
-        Ok(self.active.into())
+    fn hdr_activity(&self) -> HdrActivity {
+        HdrActivity {
+            active: self.active.into(),
+            unreadable: 0,
+        }
     }
 
     fn set_hdr(&mut self, enable: bool) -> Result<()> {
