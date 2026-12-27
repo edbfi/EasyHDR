@@ -7,8 +7,6 @@ use tauri_winrt_notification::{Duration, Toast};
 use tracing::{info, warn};
 
 /// Let the user choose executables, returning none if they cancel
-///
-/// Never call this with the controller lock held: monitoring would stop until the user responds.
 pub fn pick_executables() -> Vec<PathBuf> {
     rfd::FileDialog::new()
         .add_filter("Programs", &["exe"])
@@ -54,10 +52,7 @@ pub fn installed_store_apps() -> Result<Vec<InstalledStoreApp>> {
 
 fn store_app(package: UwpPackageInfo) -> InstalledStoreApp {
     InstalledStoreApp {
-        icon: package
-            .logo_stream
-            .as_ref()
-            .and_then(|logo| uwp::extract_icon_from_stream(logo).ok()),
+        icon: package.logo_stream.as_ref().and_then(uwp::load_logo),
         package_family_name: package.package_family_name,
         app_id: package.app_id,
         display_name: package.display_name,

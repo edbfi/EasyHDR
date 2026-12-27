@@ -20,7 +20,7 @@ const DURATION: Duration = Duration::from_secs(10);
 
 #[test]
 fn test_process_monitor_cpu_usage() {
-    let (tx, _rx) = mpsc::sync_channel(32);
+    let (tx, _rx) = mpsc::channel();
     let monitor = ProcessMonitor::new(tx);
     // Nothing is scanned without an app to watch
     monitor
@@ -31,7 +31,6 @@ fn test_process_monitor_cpu_usage() {
             exe_path: "C:\\test\\not_running.exe".into(),
             process_name: "not_running".to_string(),
             enabled: true,
-            icon_data: None,
         })]);
     let polls = monitor.poll_cycle_count();
 

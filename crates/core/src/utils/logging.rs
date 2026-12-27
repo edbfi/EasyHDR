@@ -1,7 +1,6 @@
-//! Logging to `%APPDATA%\EasyHDR\app.log`, with one file for each of the last 10 sessions.
+//! Logging to `app.log`, with one file for each of the last 10 sessions.
 
 use crate::error::{EasyHdrError, Result};
-use crate::utils::app_data_dir;
 use std::fs;
 use std::path::Path;
 use tracing_appender::rolling::{RollingFileAppender, Rotation};
@@ -10,13 +9,12 @@ use tracing_subscriber::{EnvFilter, fmt};
 /// Number of old log files to keep (`app.log.1` through `app.log.9`)
 const MAX_OLD_LOGS: u8 = 9;
 
-/// Initialize the logging system.
+/// Initialize the logging system, with the files in `log_dir`.
 ///
 /// The `RUST_LOG` environment variable overrides the default level, INFO.
-pub fn init_logging() -> Result<()> {
-    let log_dir = app_data_dir();
-    fs::create_dir_all(&log_dir)?;
-    rotate_logs(&log_dir)?;
+pub fn init_logging(log_dir: &Path) -> Result<()> {
+    fs::create_dir_all(log_dir)?;
+    rotate_logs(log_dir)?;
 
     // The appender can only rotate by time, not by session
     let file_appender = RollingFileAppender::builder()
@@ -65,11 +63,10 @@ fn rotate_logs(log_dir: &Path) -> Result<()> {
 #[expect(clippy::unwrap_used)]
 mod tests {
     use super::*;
-    use crate::test_utils::create_test_dir;
 
     #[test]
     fn rotation_keeps_the_last_sessions() {
-        let dir = create_test_dir();
+        let dir = tempfile::tempdir().unwrap();
         rotate_logs(dir.path()).unwrap();
 
         for session in 1..=12 {

@@ -3,4 +3,4 @@
 pub mod app_controller;
 mod hdr_switch;
 
-pub use app_controller::{AppController, AppState};
+pub use app_controller::{AppController, AppState, ControllerHandle};

@@ -1,6 +1,5 @@
 //! Configuration data models, as stored in `config.json`.
 
-use crate::config::icons;
 use crate::error::{EasyHdrError, Result};
 use crate::utils::extract_display_name_from_exe;
 use serde::{Deserialize, Deserializer, Serialize};
@@ -22,9 +21,6 @@ pub struct Win32App {
     pub process_name: String,
     /// Whether monitoring is enabled for this application
     pub enabled: bool,
-    /// 32x32 RGBA icon (not persisted to config file)
-    #[serde(skip)]
-    pub icon_data: Option<Vec<u8>>,
 }
 
 /// UWP (Universal Windows Platform) application
@@ -40,9 +36,6 @@ pub struct UwpApp {
     pub app_id: String,
     /// Whether monitoring is enabled for this application
     pub enabled: bool,
-    /// 32x32 RGBA icon (not persisted to config file)
-    #[serde(skip)]
-    pub icon_data: Option<Vec<u8>>,
 }
 
 /// A monitored application (Win32 or UWP)
@@ -98,50 +91,47 @@ impl Win32App {
         if !exe_path.is_file() {
             return Err(config_error("Path is not a file"));
         }
-        let process_name = exe_path
-            .file_stem()
-            .and_then(|stem| stem.to_str())
-            .ok_or_else(|| config_error("Failed to extract filename from path"))?
-            .to_lowercase();
+        let process_name = process_name(&exe_path)
+            .ok_or_else(|| config_error("Failed to extract filename from path"))?;
 
-        let id = Uuid::new_v4();
         Ok(Self {
-            id,
+            id: Uuid::new_v4(),
             display_name: extract_display_name_from_exe(&exe_path),
             process_name,
             enabled: true,
-            icon_data: icons::for_new_exe(id, &exe_path),
             exe_path,
         })
     }
 }
 
+/// Name of the processes that run an executable: its file name in lowercase, without extension.
+pub fn process_name(exe_path: &Path) -> Option<String> {
+    Some(exe_path.file_stem()?.to_str()?.to_lowercase())
+}
+
 impl UwpApp {
-    /// Create an enabled entry for a package, with the icon at `logo_path` if there is one.
-    pub fn from_package_info(
-        display_name: String,
-        package_family_name: String,
-        app_id: String,
-        logo_path: Option<&Path>,
+    /// Create an enabled entry for an application in a package.
+    pub fn new(
+        display_name: impl Into<String>,
+        package_family_name: impl Into<String>,
+        app_id: impl Into<String>,
     ) -> Self {
-        let id = Uuid::new_v4();
         Self {
-            id,
-            display_name,
-            package_family_name,
-            app_id,
+            id: Uuid::new_v4(),
+            display_name: display_name.into(),
+            package_family_name: package_family_name.into(),
+            app_id: app_id.into(),
             enabled: true,
-            icon_data: logo_path.and_then(|path| icons::for_new_package(id, path)),
         }
     }
 }
 
 impl MonitoredApp {
     /// Unique ID of this entry
-    pub fn id(&self) -> &Uuid {
+    pub fn id(&self) -> Uuid {
         match self {
-            Self::Win32(app) => &app.id,
-            Self::Uwp(app) => &app.id,
+            Self::Win32(app) => app.id,
+            Self::Uwp(app) => app.id,
         }
     }
 
@@ -173,7 +163,7 @@ impl MonitoredApp {
 /// Top-level application configuration
 ///
 /// Missing fields take their default, so that a config written by another version still loads.
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct AppConfig {
     /// List of monitored applications
@@ -278,7 +268,6 @@ impl Default for WindowState {
 #[expect(clippy::unwrap_used)]
 mod tests {
     use super::*;
-    use crate::test_utils::{AppdataGuard, create_test_dir};
     use proptest::prelude::*;
 
     /// A file as version 0.1.15 writes it. It must keep loading, and saving it must not change it.
@@ -323,12 +312,8 @@ mod tests {
 
     #[test]
     fn file_format_is_stable() {
-        let mut config: AppConfig = serde_json::from_str(CONFIG_FILE).unwrap();
+        let config: AppConfig = serde_json::from_str(CONFIG_FILE).unwrap();
         assert_eq!(config.monitored_apps.len(), 2);
-        let MonitoredApp::Win32(app) = &mut config.monitored_apps[0] else {
-            panic!("the first app is a Win32 app");
-        };
-        app.icon_data = Some(vec![1]);
         assert_eq!(serde_json::to_string_pretty(&config).unwrap(), CONFIG_FILE);
     }
 
@@ -375,15 +360,14 @@ mod tests {
         let missing = Win32App::from_exe_path("C:\\NonExistent\\app.exe").unwrap_err();
         assert!(missing.to_string().contains("does not exist"));
 
-        let dir = create_test_dir();
+        let dir = tempfile::tempdir().unwrap();
         let directory = Win32App::from_exe_path(dir.path()).unwrap_err();
         assert!(directory.to_string().contains("not a file"));
     }
 
     #[test]
     fn from_exe_path_names_the_process_after_the_file() {
-        let dir = create_test_dir();
-        let _guard = AppdataGuard::new(&dir);
+        let dir = tempfile::tempdir().unwrap();
         let exe_path = dir.path().join("My Game.EXE");
         std::fs::write(&exe_path, "").unwrap();
 
@@ -393,26 +377,6 @@ mod tests {
         assert_eq!(app.exe_path, exe_path);
         assert!(app.enabled);
         assert_ne!(app.id, Win32App::from_exe_path(&exe_path).unwrap().id);
-    }
-
-    #[test]
-    fn from_package_info_loads_the_logo_on_windows() {
-        let dir = create_test_dir();
-        let _guard = AppdataGuard::new(&dir);
-        let app = |logo_path| {
-            UwpApp::from_package_info(
-                "Calculator".to_string(),
-                "Microsoft.WindowsCalculator_8wekyb3d8bbwe".to_string(),
-                "App".to_string(),
-                logo_path,
-            )
-        };
-
-        assert!(app(None).enabled);
-        assert_eq!(app(None).icon_data, None);
-        // A missing logo becomes the placeholder
-        let icon = app(Some(Path::new("/nonexistent/icon.png"))).icon_data;
-        assert_eq!(icon.map(|icon| icon.len()), cfg!(windows).then_some(4096));
     }
 
     fn monitored_app() -> impl Strategy<Value = MonitoredApp> {
@@ -429,7 +393,6 @@ mod tests {
                     display_name,
                     process_name,
                     enabled,
-                    icon_data: None,
                 })
             });
         let uwp = (
@@ -445,7 +408,6 @@ mod tests {
                     package_family_name,
                     app_id: "App".to_string(),
                     enabled,
-                    icon_data: None,
                 })
             });
         prop_oneof![win32, uwp]

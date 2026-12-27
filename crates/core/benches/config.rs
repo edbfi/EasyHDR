@@ -15,7 +15,6 @@ fn large_config() -> AppConfig {
             exe_path: PathBuf::from(format!("C:\\Games\\Game{i}\\game.exe")),
             process_name: format!("game{i}"),
             enabled: i % 2 == 0,
-            icon_data: None,
         })
     };
     AppConfig {

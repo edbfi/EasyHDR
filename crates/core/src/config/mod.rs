@@ -1,8 +1,9 @@
-//! Application configuration: the data model, its file on disk and the icons of its apps.
+//! Application configuration: the data model, its file on disk and the one in use.
 
-mod icons;
-pub mod manager;
+pub mod file;
 pub mod models;
+pub mod store;
 
-pub use manager::ConfigManager;
+pub use file::ConfigFile;
 pub use models::{AppConfig, MonitoredApp, UserPreferences, UwpApp, Win32App, WindowState};
+pub use store::ConfigStore;

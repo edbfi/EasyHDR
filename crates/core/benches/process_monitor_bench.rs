@@ -19,27 +19,19 @@ mod windows_benches {
                     exe_path: format!("C:\\Program Files\\App {i}\\App{i}.exe").into(),
                     process_name: format!("App{i}"),
                     enabled: true,
-                    icon_data: None,
                 })
             })
             .collect()
     }
 
     fn uwp_app() -> MonitoredApp {
-        MonitoredApp::Uwp(UwpApp {
-            id: Uuid::new_v4(),
-            display_name: "Test".to_string(),
-            package_family_name: "Test.App_8wekyb3d8bbwe".to_string(),
-            app_id: "App".to_string(),
-            enabled: true,
-            icon_data: None,
-        })
+        MonitoredApp::Uwp(UwpApp::new("Test", "Test.App_8wekyb3d8bbwe", "App"))
     }
 
     pub(super) fn bench_scan(c: &mut Criterion) {
         let mut group = c.benchmark_group("scan");
         let mut bench = |id: BenchmarkId, apps: &[MonitoredApp]| {
-            let (tx, _rx) = mpsc::sync_channel(32);
+            let (tx, _rx) = mpsc::channel();
             let mut monitor = ProcessMonitor::new(tx);
             monitor.watch_list().set_apps(apps);
             // Looks up all packages, if a UWP app is watched

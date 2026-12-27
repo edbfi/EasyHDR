@@ -2,7 +2,7 @@
 
 #![expect(unsafe_code, reason = "Windows FFI for icon extraction")]
 
-use crate::utils::rgba_icon;
+use crate::icons::Icon;
 use image::RgbaImage;
 use std::mem::DropGuard;
 use std::path::Path;
@@ -17,8 +17,8 @@ use windows::Win32::UI::Shell::{
 use windows::Win32::UI::WindowsAndMessaging::{GetIconInfo, HICON, ICONINFO};
 use windows::core::{Error, HSTRING, Owned, Result};
 
-/// The large icon of a file as 32x32 RGBA
-pub(super) fn icon_of(path: &Path) -> Result<Vec<u8>> {
+/// The large icon of a file
+pub(super) fn icon_of(path: &Path) -> Result<Icon> {
     let path = HSTRING::from(path);
     let icon = first_icon_in(&path)
         .or_else(|| icon_shown_for(&path))
@@ -125,12 +125,11 @@ fn image_from(icon: HICON) -> Result<RgbaImage> {
 }
 
 /// Nearest-neighbor scaling, which keeps small icons sharp
-fn scale(image: &RgbaImage) -> Vec<u8> {
+fn scale(image: &RgbaImage) -> Icon {
     let (width, height) = image.dimensions();
-    RgbaImage::from_fn(rgba_icon::SIZE, rgba_icon::SIZE, |x, y| {
-        *image.get_pixel(x * width / rgba_icon::SIZE, y * height / rgba_icon::SIZE)
-    })
-    .into_raw()
+    Icon::from_image(&RgbaImage::from_fn(Icon::SIZE, Icon::SIZE, |x, y| {
+        *image.get_pixel(x * width / Icon::SIZE, y * height / Icon::SIZE)
+    }))
 }
 
 #[expect(
