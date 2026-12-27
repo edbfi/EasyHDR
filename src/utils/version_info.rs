@@ -38,8 +38,8 @@ fn file_description(path: &Path) -> Option<String> {
     // SAFETY: `path` is null-terminated, and `info` has room for `size` bytes.
     unsafe { GetFileVersionInfoW(&path, None, size, info.as_mut_ptr().cast()) }.ok()?;
 
-    // Pairs of language and code page, with a length in bytes
-    let listed = query(&info, "\\VarFileInfo\\Translation", size_of::<u16>()).unwrap_or_default();
+    // Pairs of language and code page
+    let listed = query(&info, "\\VarFileInfo\\Translation", Length::Bytes).unwrap_or_default();
     let (listed, _) = listed.as_chunks::<2>();
 
     PREFERRED_LANGUAGES
@@ -47,8 +47,7 @@ fn file_description(path: &Path) -> Option<String> {
         .chain(listed)
         .find_map(|[language, code_page]| {
             let key = format!("\\StringFileInfo\\{language:04X}{code_page:04X}\\FileDescription");
-            // Strings have a length in UTF-16 units
-            let text = query(&info, &key, 1)?;
+            let text = query(&info, &key, Length::Utf16Units)?;
             let text = text.split(|&unit| unit == 0).next()?;
             String::from_utf16(text)
                 .ok()
@@ -56,13 +55,18 @@ fn file_description(path: &Path) -> Option<String> {
         })
 }
 
+/// What Windows counts in the length of a value: bytes for binary values, but not for strings
+#[cfg(windows)]
+#[derive(Clone, Copy)]
+enum Length {
+    Bytes,
+    Utf16Units,
+}
+
 /// Look up a value made of 16-bit units.
-///
-/// Windows counts strings in 16-bit units but binary values in bytes: `length_divisor` is 1 for
-/// strings and 2 for binary values.
 #[cfg(windows)]
 #[expect(unsafe_code, reason = "Windows FFI for version info extraction")]
-fn query<'a>(info: &'a [u8], key: &str, length_divisor: usize) -> Option<&'a [u16]> {
+fn query(info: &[u8], key: &str, counted_in: Length) -> Option<Vec<u16>> {
     use windows::Win32::Storage::FileSystem::VerQueryValueW;
     use windows::core::HSTRING;
 
@@ -77,11 +81,21 @@ fn query<'a>(info: &'a [u8], key: &str, length_divisor: usize) -> Option<&'a [u1
             &raw mut length,
         )
     };
-    if !found.as_bool() || value.is_null() {
+    if !found.as_bool() {
         return None;
     }
-    // SAFETY: `value` points to this many 16-bit units inside `info`, aligned to 32 bits.
-    Some(unsafe { std::slice::from_raw_parts(value.cast(), length as usize / length_divisor) })
+
+    // `value` points into `info`. A malformed file can make it misaligned or too long, so it only
+    // serves as an offset.
+    let start = value.addr().checked_sub(info.as_ptr().addr())?;
+    let byte_length = match counted_in {
+        Length::Bytes => length as usize,
+        Length::Utf16Units => length as usize * 2,
+    };
+    let (units, _) = info
+        .get(start..start.checked_add(byte_length)?)?
+        .as_chunks::<2>();
+    Some(units.iter().copied().map(u16::from_ne_bytes).collect())
 }
 
 #[cfg(test)]
