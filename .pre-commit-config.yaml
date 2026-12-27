@@ -2,7 +2,7 @@
 # Docs: https://prek.j178.dev/configuration/
 # The manual stage is the CI set: CI runs `prek run --all-files --hook-stage manual`.
 
-minimum_prek_version: "0.3.2"
+minimum_prek_version: "0.5.0"
 default_install_hook_types: [pre-commit, commit-msg, pre-push]
 default_stages: [pre-commit, manual]
 
@@ -54,7 +54,7 @@ repos:
 
   # Shared edbfi CI policy hooks
   - repo: https://github.com/edbfi/edbfi-ci
-    rev: d07ccc13141d4aee4fa28546f4328f4e48d5363b  # frozen: v0.1.0
+    rev: 92cafe1bbed1ae6dccb70188c33a0dfa5d776b1c  # Pilot the isolated uv hook before tagging
     hooks:
       - id: privileged-jobs
 
