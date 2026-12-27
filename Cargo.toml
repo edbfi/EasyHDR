@@ -58,7 +58,6 @@ tracing-appender = "0.2"
 
 # Concurrency
 parking_lot = "0.13"
-smallvec = "2"
 rayon = "1.11"  # Parallel iterator processing for icon cache loading
 
 # Image processing (for icon cache PNG encoding/decoding)
@@ -70,12 +69,13 @@ tempfile = "3.23"
 # Windows-specific dependencies
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.101", features = [
+    "Wdk_System_SystemServices",      # RtlGetVersion
+    "Win32_Devices_Display",          # DisplayConfig API
     "Win32_Foundation",
     "Win32_Graphics_Gdi",
     "Win32_Security",
     "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_SystemInformation",
-    "Win32_System_LibraryLoader",
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
     "Win32_Storage_FileSystem",

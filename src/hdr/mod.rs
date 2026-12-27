@@ -1,13 +1,18 @@
-//! HDR control module
-//!
-//! Controls HDR settings on Windows displays using the Windows Display Configuration API.
-//! Provides display enumeration, capability detection, and state control.
+//! HDR control for Windows displays, based on the Windows Display Configuration API.
 
+pub mod control;
 pub mod controller;
+#[cfg_attr(not(windows), path = "display_config_unsupported.rs")]
+mod display_config;
+#[cfg(test)]
+pub(crate) mod fake;
+mod status;
 pub mod version;
-pub mod windows_api;
+#[cfg(windows)]
+mod windows_api;
 
 #[doc(hidden)]
-pub use controller::NullHdrControl;
-pub use controller::{DisplayTarget, HdrControl, HdrController};
+pub use control::NullHdrControl;
+pub use control::{HdrActivity, HdrControl};
+pub use controller::{DisplayId, DisplayTarget, HdrController};
 pub use version::WindowsVersion;

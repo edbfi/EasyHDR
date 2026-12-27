@@ -93,6 +93,10 @@ impl UpdateChecker {
         }
         let latest_version =
             Version::parse(release.tag_name.trim_start_matches('v')).map_err(config_error)?;
+        info!(
+            "Running version {}, latest is {latest_version}",
+            self.current_version
+        );
 
         Ok(UpdateCheckResult {
             update_available: latest_version > self.current_version,

@@ -1,1513 +1,268 @@
-//! HDR controller implementation
-//!
-//! This module implements the HDR controller that manages HDR state
-//! for Windows displays.
+//! HDR control of the displays connected to this machine.
 
-use crate::error::Result;
-use crate::hdr::WindowsVersion;
-use crate::hdr::windows_api::LUID;
-use smallvec::SmallVec;
+use super::display_config;
+use super::{HdrActivity, HdrControl, WindowsVersion};
+use crate::error::{EasyHdrError, Result};
+use std::fmt;
+use std::time::Duration;
+use tracing::{debug, info, warn};
 
-#[cfg(windows)]
-use crate::hdr::windows_api::{
-    DISPLAYCONFIG_ADVANCED_COLOR_MODE, DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO,
-    DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO_2, DISPLAYCONFIG_MODE_INFO, DISPLAYCONFIG_PATH_INFO,
-    DisplayConfigGetDeviceInfo, DisplayConfigSetDeviceInfo, GetDisplayConfigBufferSizes,
-    QDC_ONLY_ACTIVE_PATHS, QueryDisplayConfig,
-};
+/// Time Windows needs to apply a switch before the new state can be read
+const SWITCH_SETTLE_TIME: Duration = Duration::from_millis(100);
 
-#[cfg(windows)]
-use crate::error::EasyHdrError;
-
-#[cfg(windows)]
-use tracing::error;
-
-/// The HDR operations the application controller depends on.
+/// Identifies a display to Windows.
 ///
-/// Keeping them behind a trait lets the start/stop logic be tested without switching the
-/// HDR mode of the machine running the tests.
-pub trait HdrControl: Send {
-    /// Re-enumerate the displays and return how many of them support HDR.
-    fn refresh(&mut self) -> Result<usize>;
+/// Only valid until the displays change: a restarted driver or a reconnected display gets new IDs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DisplayId {
+    /// Low part of the adapter LUID
+    pub adapter_low: u32,
+    /// High part of the adapter LUID
+    pub adapter_high: i32,
+    /// Target ID on that adapter
+    pub target: u32,
+}
 
-    /// Number of HDR-capable displays found by the last enumeration.
-    fn hdr_capable_count(&self) -> usize;
+impl fmt::Display for DisplayId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "display (adapter={:#x}:{:#x}, target={})",
+            self.adapter_low, self.adapter_high, self.target
+        )
+    }
+}
 
-    /// Number of HDR-capable displays on which HDR is currently active.
-    fn hdr_active_count(&self) -> Result<usize>;
+/// An active display
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DisplayTarget {
+    /// Identifies the display to Windows
+    pub id: DisplayId,
+    /// Whether the display supports HDR
+    pub supports_hdr: bool,
+}
 
-    /// Switch HDR on every HDR-capable display found by the last `refresh`.
+/// Controls HDR on the real displays
+pub struct HdrController {
+    windows_version: WindowsVersion,
+    /// Displays found by the last enumeration
+    displays: Vec<DisplayTarget>,
+}
+
+impl HdrController {
+    /// Create a controller and enumerate the displays.
+    pub fn new() -> Result<Self> {
+        let mut controller = Self {
+            windows_version: WindowsVersion::detect()?,
+            displays: Vec::new(),
+        };
+        controller.refresh()?;
+        Ok(controller)
+    }
+
+    /// Displays found by the last enumeration.
+    pub fn displays(&self) -> &[DisplayTarget] {
+        &self.displays
+    }
+
+    /// Read whether HDR is on for one display.
+    pub fn is_hdr_enabled(&self, id: DisplayId) -> Result<bool> {
+        display_config::hdr_status(self.windows_version, id).map(|status| status.enabled)
+    }
+
+    /// Whether a display supports HDR.
     ///
-    /// Fails if there is none or if any of them rejected the change.
-    fn set_hdr(&mut self, enable: bool) -> Result<()>;
-}
-
-impl HdrControl for HdrController {
-    fn refresh(&mut self) -> Result<usize> {
-        self.enumerate_displays()?;
-        Ok(self.hdr_capable_count())
+    /// If Windows does not tell, for example while a driver restarts, the last answer counts, so
+    /// that a display which is in HDR does not seem to be gone.
+    fn supports_hdr(&self, id: DisplayId) -> bool {
+        display_config::hdr_status(self.windows_version, id).map_or_else(
+            |e| {
+                let known = self.displays.iter().find(|display| display.id == id);
+                let supported = known.is_some_and(|display| display.supports_hdr);
+                debug!("Assuming that HDR support of {id} is {supported}: {e}");
+                supported
+            },
+            |status| status.supported,
+        )
     }
 
-    fn hdr_capable_count(&self) -> usize {
-        self.display_cache.iter().filter(|d| d.supports_hdr).count()
-    }
-
-    fn hdr_active_count(&self) -> Result<usize> {
-        self.display_cache
-            .iter()
-            .filter(|display| display.supports_hdr)
-            .try_fold(0, |count, display| {
-                Ok(count + usize::from(self.is_hdr_enabled(display)?))
-            })
-    }
-
-    fn set_hdr(&mut self, enable: bool) -> Result<()> {
-        let results = self.set_hdr_global(enable)?;
-        if results.is_empty() {
-            return Err(crate::error::EasyHdrError::HdrNotSupported);
-        }
-        results.into_iter().try_for_each(|(_, result)| result)
-    }
-}
-
-/// `HdrControl` without any displays: every switch succeeds and touches no hardware.
-///
-/// **For test use only.**
-#[doc(hidden)]
-#[derive(Debug, Default)]
-pub struct NullHdrControl {
-    active: bool,
-}
-
-impl HdrControl for NullHdrControl {
-    fn refresh(&mut self) -> Result<usize> {
-        Ok(1)
-    }
-
-    fn hdr_capable_count(&self) -> usize {
-        1
-    }
-
-    fn hdr_active_count(&self) -> Result<usize> {
-        Ok(self.active.into())
-    }
-
-    fn set_hdr(&mut self, enable: bool) -> Result<()> {
-        self.active = enable;
+    fn switch(&self, id: DisplayId, enable: bool) -> Result<()> {
+        let state = if enable { "on" } else { "off" };
+        display_config::set_hdr(self.windows_version, id, enable)
+            .inspect_err(|e| warn!("Failed to switch HDR {state} for {id}: {e}"))?;
+        std::thread::sleep(SWITCH_SETTLE_TIME);
+        info!("Switched HDR {state} for {id}");
         Ok(())
     }
 }
 
-/// Represents a display target
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct DisplayTarget {
-    /// Adapter LUID
-    pub adapter_id: LUID,
-    /// Target ID
-    pub target_id: u32,
-    /// Whether this display supports HDR
-    pub supports_hdr: bool,
-}
-
-impl std::fmt::Display for DisplayTarget {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            f,
-            "Display(adapter={:#x}:{:#x}, target={}, HDR={})",
-            self.adapter_id.LowPart,
-            self.adapter_id.HighPart,
-            self.target_id,
-            if self.supports_hdr { "yes" } else { "no" }
-        )
-    }
-}
-
-/// HDR controller
-pub struct HdrController {
-    /// Windows version
-    windows_version: WindowsVersion,
-    /// Cached display targets
-    ///
-    /// Uses `SmallVec` with inline capacity of 4 to avoid heap allocation for typical
-    /// 1-4 display setups.
-    display_cache: SmallVec<DisplayTarget, 4>,
-}
-
-impl HdrController {
-    /// Create a new HDR controller
-    pub fn new() -> Result<Self> {
-        let windows_version = WindowsVersion::detect()?;
-        let mut controller = Self {
-            windows_version,
-            display_cache: SmallVec::new(),
-        };
-
-        // Enumerate displays on creation
-        controller.enumerate_displays()?;
-
-        Ok(controller)
-    }
-
-    /// Get a reference to the display cache
-    ///
-    /// Returns a slice of all enumerated display targets.
-    pub fn get_display_cache(&self) -> &[DisplayTarget] {
-        &self.display_cache
-    }
-
-    /// Get the detected Windows version
-    ///
-    /// Returns the Windows version that was detected during controller initialization.
-    pub fn get_windows_version(&self) -> WindowsVersion {
-        self.windows_version
-    }
-
-    /// Detect the current HDR state from the system.
-    ///
-    /// Returns `true` if HDR is enabled on any HDR-capable display, `false` otherwise.
-    pub fn detect_current_hdr_state(&self) -> bool {
-        use tracing::{debug, warn};
-
-        let displays = self.get_display_cache();
-
-        for disp in displays.iter().filter(|d| d.supports_hdr) {
-            match self.is_hdr_enabled(disp) {
-                Ok(enabled) => {
-                    if enabled {
-                        debug!(
-                            "Display (adapter={:#x}:{:#x}, target={}) has HDR enabled",
-                            disp.adapter_id.LowPart, disp.adapter_id.HighPart, disp.target_id
-                        );
-                        return true;
-                    }
-                }
-                Err(e) => {
-                    warn!(
-                        "Failed to check HDR state for display (adapter={:#x}:{:#x}, target={}): {}",
-                        disp.adapter_id.LowPart, disp.adapter_id.HighPart, disp.target_id, e
-                    );
-                }
-            }
-        }
-
-        false
-    }
-
-    /// Enumerate all active displays and detect HDR support.
-    ///
-    /// # Safety
-    ///
-    /// Buffers sized via `GetDisplayConfigBufferSizes` with return code validation.
-    /// Vectors allocated with exact capacity. All API return codes checked before data access.
-    #[cfg_attr(
-        windows,
-        expect(unsafe_code, reason = "Windows FFI for display enumeration")
-    )]
-    #[expect(
-        clippy::too_many_lines,
-        reason = "Display enumeration requires multiple Windows API calls with validation"
-    )]
-    pub fn enumerate_displays(&mut self) -> Result<Vec<DisplayTarget>> {
-        #[cfg(windows)]
-        {
-            use tracing::debug;
-
-            let mut path_count: u32 = 0;
-            let mut mode_count: u32 = 0;
-
-            unsafe {
-                let result = GetDisplayConfigBufferSizes(
-                    QDC_ONLY_ACTIVE_PATHS,
-                    &raw mut path_count,
-                    &raw mut mode_count,
-                );
-                debug!(
-                    "GetDisplayConfigBufferSizes returned: result={result}, path_count={path_count}, mode_count={mode_count}"
-                );
-                if result != 0 {
-                    error!(
-                        "Windows API error - GetDisplayConfigBufferSizes failed with code: {result}"
-                    );
-                    return Err(EasyHdrError::HdrControlFailed(
-                        crate::error::StringError::new(format!(
-                            "Failed to get display config buffer sizes: error code {result}"
-                        )),
-                    ));
-                }
-            }
-
-            debug!(
-                "Display config buffer sizes: path_count={}, mode_count={}",
-                path_count, mode_count
-            );
-
-            let mut paths = vec![DISPLAYCONFIG_PATH_INFO::default(); path_count as usize];
-            let mut modes = vec![DISPLAYCONFIG_MODE_INFO::default(); mode_count as usize];
-            unsafe {
-                let result = QueryDisplayConfig(
-                    QDC_ONLY_ACTIVE_PATHS,
-                    &raw mut path_count,
-                    paths.as_mut_ptr(),
-                    &raw mut mode_count,
-                    modes.as_mut_ptr(),
-                    std::ptr::null_mut(),
-                );
-                debug!(
-                    "QueryDisplayConfig returned: result={result}, final_path_count={path_count}, final_mode_count={mode_count}"
-                );
-                if result != 0 {
-                    error!("Windows API error - QueryDisplayConfig failed with code: {result}");
-                    return Err(EasyHdrError::HdrControlFailed(
-                        crate::error::StringError::new(format!(
-                            "Failed to query display config: error code {result}"
-                        )),
-                    ));
-                }
-            }
-
-            debug!(
-                "Successfully queried display configuration: {} active paths",
-                path_count
-            );
-
-            self.display_cache.clear();
-            self.display_cache.reserve(path_count as usize);
-
-            for (index, path) in paths.iter().enumerate() {
-                debug!(
-                    "Display path {}: adapter_id={{LowPart: {:#x}, HighPart: {:#x}}}, target_id={}, flags={:#x}",
-                    index,
-                    path.targetInfo.adapterId.LowPart,
-                    path.targetInfo.adapterId.HighPart,
-                    path.targetInfo.id,
-                    path.flags
-                );
-
-                let mut target = DisplayTarget {
-                    adapter_id: path.targetInfo.adapterId,
-                    target_id: path.targetInfo.id,
-                    supports_hdr: false,
-                };
-
-                match self.is_hdr_supported(&target) {
-                    Ok(supported) => {
-                        target.supports_hdr = supported;
-                        debug!(
-                            "Display {}: adapter_id={{LowPart: {:#x}, HighPart: {:#x}}}, target_id={}, HDR supported={}",
-                            index,
-                            target.adapter_id.LowPart,
-                            target.adapter_id.HighPart,
-                            target.target_id,
-                            supported
-                        );
-                    }
-                    Err(e) => {
-                        debug!(
-                            "Display {}: Failed to detect HDR support: {}. Assuming not supported.",
-                            index, e
-                        );
-                    }
-                }
-
-                self.display_cache.push(target);
-            }
-
-            debug!(
-                "Enumerated {} display targets ({} HDR-capable)",
-                self.display_cache.len(),
-                self.display_cache.iter().filter(|d| d.supports_hdr).count()
-            );
-
-            Ok(self.display_cache.to_vec())
-        }
-
-        #[cfg(not(windows))]
-        {
-            self.display_cache.clear();
-            Ok(self.display_cache.to_vec())
-        }
-    }
-
-    /// Check if a display supports HDR.
-    ///
-    /// Windows 11 24H2+ uses `DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO_2`; older versions use
-    /// `DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO`.
-    ///
-    /// # Safety
-    ///
-    /// Structures initialized with correct size/type fields. IDs from validated `DisplayTarget`.
-    /// Return codes checked before data access; failures trigger legacy fallback.
-    #[cfg_attr(
-        not(windows),
-        expect(
-            unused_variables,
-            reason = "Parameters used only on Windows for HDR API calls"
-        )
-    )]
-    #[cfg_attr(
-        windows,
-        expect(unsafe_code, reason = "Windows FFI for HDR capability detection")
-    )]
-    pub fn is_hdr_supported(&self, target: &DisplayTarget) -> Result<bool> {
-        #[cfg(windows)]
-        {
-            use tracing::{debug, warn};
-
-            match self.windows_version {
-                WindowsVersion::Windows11_24H2 => {
-                    debug!(
-                        "Using Windows 11 24H2+ API (DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO_2) for adapter={:#x}:{:#x}, target={}",
-                        target.adapter_id.LowPart, target.adapter_id.HighPart, target.target_id
-                    );
-
-                    let mut color_info = DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO_2::new(
-                        target.adapter_id,
-                        target.target_id,
-                    );
-
-                    unsafe {
-                        let result = DisplayConfigGetDeviceInfo(
-                            std::ptr::addr_of_mut!(color_info.header).cast(),
-                        );
-                        debug!(
-                            "DisplayConfigGetDeviceInfo (GET_ADVANCED_COLOR_INFO_2) returned: result={result}"
-                        );
-                        if result != 0 {
-                            warn!(
-                                "Windows API - DisplayConfigGetDeviceInfo (advanced color info 2) failed for adapter {:?}, target {}: error code {}. Falling back to legacy API.",
-                                target.adapter_id, target.target_id, result
-                            );
-
-                            return self.is_hdr_supported_legacy(target);
-                        }
-                    }
-
-                    let hdr_supported = color_info.highDynamicRangeSupported();
-                    let wcg_supported = color_info.wideColorGamutSupported();
-
-                    debug!(
-                        "Display (adapter={:#x}:{:#x}, target={}) - Windows 11 24H2+ API results:",
-                        target.adapter_id.LowPart, target.adapter_id.HighPart, target.target_id
-                    );
-                    debug!(
-                        "  Raw value: {:#034b} (hex: {:#010x})",
-                        color_info.value, color_info.value
-                    );
-                    debug!("  colorEncoding: {}", color_info.colorEncoding);
-                    debug!("  bitsPerColorChannel: {}", color_info.bitsPerColorChannel);
-                    debug!(
-                        "  activeColorMode: {} (0=SDR, 1=WCG, 2=HDR)",
-                        color_info.activeColorMode
-                    );
-                    debug!("  Bit fields:");
-                    debug!(
-                        "    [bit 0] advancedColorSupported: {}",
-                        color_info.advancedColorSupported()
-                    );
-                    debug!(
-                        "    [bit 1] advancedColorActive: {}",
-                        color_info.advancedColorActive()
-                    );
-                    debug!(
-                        "    [bit 3] advancedColorLimitedByPolicy: {}",
-                        color_info.advancedColorLimitedByPolicy()
-                    );
-                    debug!(
-                        "    [bit 4] highDynamicRangeSupported: {} ← HDR DETECTION",
-                        hdr_supported
-                    );
-                    debug!(
-                        "    [bit 5] highDynamicRangeUserEnabled: {}",
-                        color_info.highDynamicRangeUserEnabled()
-                    );
-                    debug!("    [bit 6] wideColorSupported: {}", wcg_supported);
-                    debug!(
-                        "    [bit 7] wideColorUserEnabled: {}",
-                        color_info.wideColorUserEnabled()
-                    );
-                    debug!("  Final HDR supported: {}", hdr_supported);
-
-                    Ok(hdr_supported)
-                }
-                WindowsVersion::Windows10 | WindowsVersion::Windows11 => {
-                    debug!(
-                        "Using legacy API (DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO) for adapter={:#x}:{:#x}, target={}",
-                        target.adapter_id.LowPart, target.adapter_id.HighPart, target.target_id
-                    );
-                    self.is_hdr_supported_legacy(target)
-                }
-            }
-        }
-
-        #[cfg(not(windows))]
-        {
-            Ok(false)
-        }
-    }
-
-    /// Check HDR support using legacy API (Windows 10/11, or fallback for 24H2+).
-    ///
-    /// # Safety
-    ///
-    /// Structure initialized with correct size/type fields. IDs from validated `DisplayTarget`.
-    /// Return code checked before data access.
-    #[cfg(windows)]
-    #[expect(
-        unsafe_code,
-        reason = "Windows FFI for legacy HDR capability detection"
-    )]
-    #[expect(
-        clippy::unused_self,
-        reason = "Method signature matches trait-like pattern for consistency with other HDR detection methods"
-    )]
-    fn is_hdr_supported_legacy(&self, target: &DisplayTarget) -> Result<bool> {
-        use tracing::debug;
-
-        let mut color_info =
-            DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO::new(target.adapter_id, target.target_id);
-
-        unsafe {
-            let result =
-                DisplayConfigGetDeviceInfo(std::ptr::addr_of_mut!(color_info.header).cast());
-            debug!(
-                "DisplayConfigGetDeviceInfo (GET_ADVANCED_COLOR_INFO) returned: result={result}",
-            );
-            if result != 0 {
-                error!(
-                    "Windows API error - DisplayConfigGetDeviceInfo (legacy advanced color info) failed for adapter {:?}, target {}: error code {result}",
-                    target.adapter_id, target.target_id
-                );
-                return Err(EasyHdrError::HdrControlFailed(
-                    crate::error::StringError::new(format!(
-                        "Failed to get advanced color info (legacy): error code {result}",
-                    )),
-                ));
-            }
-        }
-
-        let advanced_color_supported = color_info.advancedColorSupported();
-        let advanced_color_enabled = color_info.advancedColorEnabled();
-        let wide_color_enforced = color_info.wideColorEnforced();
-        let advanced_color_force_disabled = color_info.advancedColorForceDisabled();
-
-        let supported = advanced_color_supported && !wide_color_enforced;
-
-        debug!(
-            "Display (adapter={:#x}:{:#x}, target={}) - Legacy API results:",
-            target.adapter_id.LowPart, target.adapter_id.HighPart, target.target_id
-        );
-        debug!("  value (raw bitfield): {:#010x}", color_info.value);
-        debug!("  colorEncoding: {}", color_info.colorEncoding);
-        debug!("  bitsPerColorChannel: {}", color_info.bitsPerColorChannel);
-        debug!(
-            "  advancedColorSupported (bit 0): {}",
-            advanced_color_supported
-        );
-        debug!("  advancedColorEnabled (bit 1): {}", advanced_color_enabled);
-        debug!("  wideColorEnforced (bit 2): {}", wide_color_enforced);
-        debug!(
-            "  advancedColorForceDisabled (bit 3): {}",
-            advanced_color_force_disabled
-        );
-        debug!(
-            "  Final HDR supported (advancedColorSupported && !wideColorEnforced): {}",
-            supported
-        );
-
-        Ok(supported)
-    }
-
-    /// Check if HDR is currently enabled on a display.
-    ///
-    /// # Safety
-    ///
-    /// Same soundness as `is_hdr_supported`: structures initialized correctly, IDs validated,
-    /// return codes checked before data access, failures trigger legacy fallback.
-    #[cfg_attr(
-        not(windows),
-        expect(
-            unused_variables,
-            reason = "Parameters used only on Windows for HDR API calls"
-        )
-    )]
-    #[cfg_attr(
-        windows,
-        expect(unsafe_code, reason = "Windows FFI for HDR state detection")
-    )]
-    pub fn is_hdr_enabled(&self, target: &DisplayTarget) -> Result<bool> {
-        #[cfg(windows)]
-        {
-            use tracing::debug;
-
-            match self.windows_version {
-                WindowsVersion::Windows11_24H2 => {
-                    let mut color_info = DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO_2::new(
-                        target.adapter_id,
-                        target.target_id,
-                    );
-
-                    unsafe {
-                        let result = DisplayConfigGetDeviceInfo(
-                            std::ptr::addr_of_mut!(color_info.header).cast(),
-                        );
-                        if result != 0 {
-                            use tracing::warn;
-                            warn!(
-                                "Windows API - DisplayConfigGetDeviceInfo (advanced color info 2 for HDR enabled check) failed for adapter {:?}, target {}: error code {result}. Falling back to legacy API.",
-                                target.adapter_id, target.target_id
-                            );
-
-                            return self.is_hdr_enabled_legacy(target);
-                        }
-                    }
-
-                    let enabled = color_info.activeColorMode
-                        == DISPLAYCONFIG_ADVANCED_COLOR_MODE::DISPLAYCONFIG_ADVANCED_COLOR_MODE_HDR
-                            as u32;
-                    debug!(
-                        "Display (adapter={:#x}:{:#x}, target={}): activeColorMode={}, HDR enabled (24H2+ API) = {}",
-                        target.adapter_id.LowPart,
-                        target.adapter_id.HighPart,
-                        target.target_id,
-                        color_info.activeColorMode,
-                        enabled
-                    );
-
-                    Ok(enabled)
-                }
-                WindowsVersion::Windows10 | WindowsVersion::Windows11 => {
-                    self.is_hdr_enabled_legacy(target)
-                }
-            }
-        }
-
-        #[cfg(not(windows))]
-        {
-            Ok(false)
-        }
-    }
-
-    /// Check HDR enabled state using legacy API (Windows 10/11, or fallback for 24H2+).
-    ///
-    /// # Safety
-    ///
-    /// Same soundness as `is_hdr_supported_legacy`: structure initialized correctly,
-    /// IDs validated, return code checked before data access.
-    #[cfg(windows)]
-    #[expect(unsafe_code, reason = "Windows FFI for legacy HDR state detection")]
-    #[expect(
-        clippy::unused_self,
-        reason = "Method signature matches trait-like pattern for consistency with other HDR detection methods"
-    )]
-    fn is_hdr_enabled_legacy(&self, target: &DisplayTarget) -> Result<bool> {
-        use tracing::debug;
-
-        let mut color_info =
-            DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO::new(target.adapter_id, target.target_id);
-
-        unsafe {
-            let result =
-                DisplayConfigGetDeviceInfo(std::ptr::addr_of_mut!(color_info.header).cast());
-            if result != 0 {
-                error!(
-                    "Windows API error - DisplayConfigGetDeviceInfo (legacy advanced color info for HDR enabled check) failed for adapter {:?}, target {}: error code {result}",
-                    target.adapter_id, target.target_id
-                );
-                return Err(EasyHdrError::HdrControlFailed(
-                    crate::error::StringError::new(format!(
-                        "Failed to get advanced color info (legacy): error code {result}",
-                    )),
-                ));
-            }
-        }
-
-        let enabled = color_info.advancedColorSupported()
-            && color_info.advancedColorEnabled()
-            && !color_info.wideColorEnforced();
-        debug!(
-            "Display (adapter={:#x}:{:#x}, target={}): advancedColorSupported={}, advancedColorEnabled={}, wideColorEnforced={}, HDR enabled (legacy API) = {}",
-            target.adapter_id.LowPart,
-            target.adapter_id.HighPart,
-            target.target_id,
-            color_info.advancedColorSupported(),
-            color_info.advancedColorEnabled(),
-            color_info.wideColorEnforced(),
-            enabled
-        );
-
-        Ok(enabled)
-    }
-
-    /// Enable or disable HDR on a single display.
-    ///
-    /// Includes a 100ms delay for state propagation.
-    ///
-    /// # Safety
-    ///
-    /// Structures initialized correctly. IDs from validated `DisplayTarget`. Return codes checked.
-    /// 100ms delay ensures state propagation before return.
-    #[cfg_attr(
-        windows,
-        expect(unsafe_code, reason = "Windows FFI for HDR state control")
-    )]
-    pub fn set_hdr_state(&self, target: &DisplayTarget, enable: bool) -> Result<()> {
-        #[cfg(windows)]
-        {
-            use crate::hdr::windows_api::{
-                DISPLAYCONFIG_SET_ADVANCED_COLOR_STATE, DISPLAYCONFIG_SET_HDR_STATE,
-            };
-            use tracing::{debug, info};
-
-            match self.windows_version {
-                WindowsVersion::Windows11_24H2 => {
-                    let mut set_state = DISPLAYCONFIG_SET_HDR_STATE::new(
-                        target.adapter_id,
-                        target.target_id,
-                        enable,
-                    );
-
-                    debug!(
-                        "Setting HDR state (24H2+) for display (adapter={:#x}:{:#x}, target={}): {}",
-                        target.adapter_id.LowPart,
-                        target.adapter_id.HighPart,
-                        target.target_id,
-                        if enable { "ON" } else { "OFF" }
-                    );
-
-                    unsafe {
-                        let result = DisplayConfigSetDeviceInfo(
-                            std::ptr::addr_of_mut!(set_state.header).cast(),
-                        );
-                        if result != 0 {
-                            error!(
-                                "Windows API error - DisplayConfigSetDeviceInfo (set HDR state 24H2+) failed for adapter {:?}, target {}: error code {result}",
-                                target.adapter_id, target.target_id
-                            );
-                            return Err(EasyHdrError::HdrControlFailed(
-                                crate::error::StringError::new(format!(
-                                    "Failed to set HDR state (24H2+): error code {result}",
-                                )),
-                            ));
-                        }
-                    }
-
-                    std::thread::sleep(std::time::Duration::from_millis(100));
-
-                    info!(
-                        "Successfully set HDR {} for display (adapter={:#x}:{:#x}, target={})",
-                        if enable { "ON" } else { "OFF" },
-                        target.adapter_id.LowPart,
-                        target.adapter_id.HighPart,
-                        target.target_id
-                    );
-
-                    Ok(())
-                }
-                WindowsVersion::Windows10 | WindowsVersion::Windows11 => {
-                    let mut set_state = DISPLAYCONFIG_SET_ADVANCED_COLOR_STATE::new(
-                        target.adapter_id,
-                        target.target_id,
-                        enable,
-                    );
-
-                    debug!(
-                        "Setting HDR state (legacy) for display (adapter={:#x}:{:#x}, target={}): {}",
-                        target.adapter_id.LowPart,
-                        target.adapter_id.HighPart,
-                        target.target_id,
-                        if enable { "ON" } else { "OFF" }
-                    );
-
-                    unsafe {
-                        let result = DisplayConfigSetDeviceInfo(
-                            std::ptr::addr_of_mut!(set_state.header).cast(),
-                        );
-                        if result != 0 {
-                            error!(
-                                "Windows API error - DisplayConfigSetDeviceInfo (set advanced color state) failed for adapter {:?}, target {}: error code {result}",
-                                target.adapter_id, target.target_id
-                            );
-                            return Err(EasyHdrError::HdrControlFailed(
-                                crate::error::StringError::new(format!(
-                                    "Failed to set advanced color state: error code {result}",
-                                )),
-                            ));
-                        }
-                    }
-
-                    std::thread::sleep(std::time::Duration::from_millis(100));
-
-                    info!(
-                        "Successfully set HDR {} for display (adapter={:#x}:{:#x}, target={})",
-                        if enable { "ON" } else { "OFF" },
-                        target.adapter_id.LowPart,
-                        target.adapter_id.HighPart,
-                        target.target_id
-                    );
-
-                    Ok(())
-                }
-            }
-        }
-
-        #[cfg(not(windows))]
-        {
-            use tracing::debug;
-            debug!(
-                "Mock: Setting HDR state for display (target={}): {}",
-                target.target_id,
-                if enable { "ON" } else { "OFF" }
-            );
-            Ok(())
-        }
-    }
-
-    /// Refresh the display cache by re-enumerating all displays
-    ///
-    /// Useful when display configuration changes (monitor connected/disconnected).
-    pub fn refresh_displays(&mut self) -> Result<Vec<DisplayTarget>> {
-        use tracing::info;
-
-        info!("Refreshing display cache");
-        self.enumerate_displays()
-    }
-
-    /// Enable or disable HDR globally across all HDR-capable displays
-    ///
-    /// Returns results for each display, allowing partial success. Continues with remaining
-    /// displays if some fail (e.g., due to disconnection).
-    pub fn set_hdr_global(&self, enable: bool) -> Result<Vec<(DisplayTarget, Result<()>)>> {
-        use tracing::{debug, info, warn};
-
-        info!(
-            "Setting HDR {} globally for {} display(s)",
-            if enable { "ON" } else { "OFF" },
-            self.display_cache.len()
-        );
-
-        let mut results = Vec::with_capacity(self.display_cache.len());
-
-        for target in &self.display_cache {
-            if !target.supports_hdr {
-                debug!(
-                    "Skipping display (adapter={:#x}:{:#x}, target={}) - HDR not supported",
-                    target.adapter_id.LowPart, target.adapter_id.HighPart, target.target_id
-                );
-                continue;
-            }
-
-            let result = self.set_hdr_state(target, enable);
-
-            match &result {
-                Ok(()) => {
-                    info!(
-                        "Successfully set HDR {} for display (adapter={:#x}:{:#x}, target={})",
-                        if enable { "ON" } else { "OFF" },
-                        target.adapter_id.LowPart,
-                        target.adapter_id.HighPart,
-                        target.target_id
-                    );
-                }
-                Err(e) => {
-                    warn!(
-                        "Failed to set HDR {} for display (adapter={:#x}:{:#x}, target={}): {}. \
-                         Display may have been disconnected or driver issue occurred. Continuing with other displays.",
-                        if enable { "ON" } else { "OFF" },
-                        target.adapter_id.LowPart,
-                        target.adapter_id.HighPart,
-                        target.target_id,
-                        e
-                    );
-                }
-            }
-
-            results.push((target.clone(), result));
-        }
-
-        info!(
-            "HDR global toggle complete: {} successful, {} failed",
-            results.iter().filter(|(_, r)| r.is_ok()).count(),
-            results.iter().filter(|(_, r)| r.is_err()).count()
-        );
-
-        Ok(results)
-    }
-}
-
-#[cfg(test)]
-#[expect(clippy::unwrap_used)]
-mod tests {
-    use super::*;
-
-    /// Held by tests that switch HDR, because they all share the machine's real displays.
-    static DISPLAYS: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
-
-    #[test]
-    fn test_hdr_controller_creation() {
-        let controller = HdrController::new();
-        assert!(controller.is_ok());
-    }
-
-    #[test]
-    fn test_enumerate_displays() {
-        let mut controller = HdrController::new().expect("Failed to create controller");
-
-        // Enumerate displays
-        let displays = controller.enumerate_displays();
-
-        // Should succeed (even if no displays found on test system)
-        assert!(displays.is_ok());
-
-        let displays = displays.unwrap();
-
-        // Verify display cache is updated
-        assert_eq!(controller.display_cache.len(), displays.len());
-
-        // If displays are found, verify structure
-        for display in &displays {
-            // Target ID is a u32, so it's always valid (>= 0)
-            // Just verify the display has some data
-            let _ = display.target_id; // Ensure field exists
-
-            // supports_hdr is now properly detected (may be true or false depending on hardware)
-            // The field is a bool, so it's always valid
-            let _ = display.supports_hdr; // Ensure field exists
-        }
-    }
-
-    #[test]
-    fn test_display_target_structure() {
-        // Test that DisplayTarget can be created and cloned
-        let target = DisplayTarget {
-            adapter_id: LUID {
-                LowPart: 0x1234,
-                HighPart: 0x5678,
-            },
-            target_id: 42,
-            supports_hdr: false,
-        };
-
-        let cloned = target.clone();
-
-        assert_eq!(cloned.adapter_id.LowPart, 0x1234);
-        assert_eq!(cloned.adapter_id.HighPart, 0x5678);
-        assert_eq!(cloned.target_id, 42);
-        assert!(!cloned.supports_hdr);
-    }
-
-    #[test]
-    #[cfg(windows)]
-    fn test_is_hdr_supported() {
-        // This test verifies that is_hdr_supported can be called without errors
-        // The actual result depends on the hardware
-        let controller = HdrController::new().expect("Failed to create controller");
-
-        // Test on all enumerated displays
-        for display in &controller.display_cache {
-            let result = controller.is_hdr_supported(display);
-
-            // Should succeed (even if HDR is not supported)
-            assert!(result.is_ok(), "is_hdr_supported should not fail");
-
-            // Result should match the cached value
-            assert_eq!(result.unwrap(), display.supports_hdr);
-        }
-    }
-
-    #[test]
-    #[cfg(windows)]
-    fn test_is_hdr_enabled() {
-        // This test verifies that is_hdr_enabled can be called without errors
-        // The actual result depends on the current HDR state
-        let controller = HdrController::new().expect("Failed to create controller");
-
-        // Test on all enumerated displays
-        for display in &controller.display_cache {
-            let result = controller.is_hdr_enabled(display);
-
-            // Should succeed (even if HDR is not enabled)
-            assert!(result.is_ok(), "is_hdr_enabled should not fail");
-
-            // If HDR is enabled, the display must support HDR
-            if result.unwrap() {
-                assert!(
-                    display.supports_hdr,
-                    "HDR cannot be enabled on a display that doesn't support it"
-                );
-            }
-        }
-    }
-
-    #[test]
-    #[cfg(not(windows))]
-    fn test_is_hdr_supported_non_windows() {
-        // On non-Windows platforms, should return false
-        let controller = HdrController::new().expect("Failed to create controller");
-
-        let target = DisplayTarget {
-            adapter_id: LUID {
-                LowPart: 0,
-                HighPart: 0,
-            },
-            target_id: 0,
-            supports_hdr: false,
-        };
-
-        let result = controller.is_hdr_supported(&target);
-        assert!(result.is_ok());
-        assert!(!result.unwrap());
-    }
-
-    #[test]
-    #[cfg(not(windows))]
-    fn test_is_hdr_enabled_non_windows() {
-        // On non-Windows platforms, should return false
-        let controller = HdrController::new().expect("Failed to create controller");
-
-        let target = DisplayTarget {
-            adapter_id: LUID {
-                LowPart: 0,
-                HighPart: 0,
-            },
-            target_id: 0,
-            supports_hdr: false,
-        };
-
-        let result = controller.is_hdr_enabled(&target);
-        assert!(result.is_ok());
-        assert!(!result.unwrap());
-    }
-
-    #[test]
-    fn test_hdr_detection_consistency() {
-        let _displays = DISPLAYS.lock();
-        // Test that HDR detection is consistent across multiple calls
-        let controller = HdrController::new().expect("Failed to create controller");
-
-        for display in &controller.display_cache {
-            // Call is_hdr_supported multiple times
-            let result1 = controller.is_hdr_supported(display);
-            let result2 = controller.is_hdr_supported(display);
-
-            assert!(result1.is_ok());
-            assert!(result2.is_ok());
-
-            // Results should be consistent
-            assert_eq!(result1.unwrap(), result2.unwrap());
-
-            // Call is_hdr_enabled multiple times
-            let enabled1 = controller.is_hdr_enabled(display);
-            let enabled2 = controller.is_hdr_enabled(display);
-
-            assert!(enabled1.is_ok());
-            assert!(enabled2.is_ok());
-
-            // Results should be consistent (within a short time frame)
-            assert_eq!(enabled1.unwrap(), enabled2.unwrap());
-        }
-    }
-
-    #[test]
-    #[cfg(windows)]
-    fn test_set_hdr_state() {
-        let _displays = DISPLAYS.lock();
-        // This test verifies that set_hdr_state can be called without errors
-        // Note: This test may modify the actual HDR state of the display
-        let controller = HdrController::new().expect("Failed to create controller");
-
-        // Find an HDR-capable display
-        let hdr_display = controller.display_cache.iter().find(|d| d.supports_hdr);
-
-        if let Some(display) = hdr_display {
-            // Get current HDR state
-            let initial_state = controller
-                .is_hdr_enabled(display)
-                .expect("Failed to get initial HDR state");
-
-            // Try to toggle HDR off
-            let result = controller.set_hdr_state(display, false);
-            assert!(result.is_ok(), "set_hdr_state(false) should succeed");
-
-            // Wait a bit for the change to take effect
-            std::thread::sleep(std::time::Duration::from_millis(200));
-
-            // Verify state changed
-            let new_state = controller
-                .is_hdr_enabled(display)
-                .expect("Failed to get new HDR state");
-            assert!(!new_state, "HDR should be disabled");
-
-            // Restore original state
-            let result = controller.set_hdr_state(display, initial_state);
-            assert!(result.is_ok(), "set_hdr_state(restore) should succeed");
-
-            // Wait a bit for the change to take effect
-            std::thread::sleep(std::time::Duration::from_millis(200));
-
-            // Verify state restored
-            let restored_state = controller
-                .is_hdr_enabled(display)
-                .expect("Failed to get restored HDR state");
-            assert_eq!(
-                restored_state, initial_state,
-                "HDR state should be restored to initial value"
-            );
-        } else {
-            // No HDR-capable display found, skip test
-            println!("No HDR-capable display found, skipping test_set_hdr_state");
-        }
-    }
-
-    #[test]
-    #[cfg(windows)]
-    fn test_set_hdr_global() {
-        let _displays = DISPLAYS.lock();
-        // This test verifies that set_hdr_global can be called without errors
-        // Note: This test may modify the actual HDR state of all displays
-        let controller = HdrController::new().expect("Failed to create controller");
-
-        // Check if we have any HDR-capable displays
-        let hdr_count = controller
-            .display_cache
-            .iter()
-            .filter(|d| d.supports_hdr)
-            .count();
-
-        if hdr_count == 0 {
-            println!("No HDR-capable displays found, skipping test_set_hdr_global");
-            return;
-        }
-
-        // Get initial states
-        let initial_states: Vec<_> = controller
-            .display_cache
-            .iter()
-            .filter(|d| d.supports_hdr)
-            .map(|d| {
-                (
-                    d.clone(),
-                    controller
-                        .is_hdr_enabled(d)
-                        .expect("Failed to get initial state"),
-                )
+impl HdrControl for HdrController {
+    fn refresh(&mut self) -> Result<()> {
+        self.displays = display_config::active_displays()?
+            .into_iter()
+            .map(|id| DisplayTarget {
+                id,
+                supports_hdr: self.supports_hdr(id),
             })
             .collect();
 
-        // Disable HDR globally
-        let results = controller
-            .set_hdr_global(false)
-            .expect("set_hdr_global(false) should succeed");
-
-        // Verify results structure
-        assert_eq!(
-            results.len(),
-            hdr_count,
-            "Should return results for all HDR-capable displays"
+        debug!(
+            "Found {} active display(s), {} of them HDR-capable",
+            self.displays.len(),
+            self.hdr_capable_count()
         );
-
-        // All results should be Ok
-        for (target, result) in &results {
-            assert!(
-                result.is_ok(),
-                "set_hdr_state should succeed for display (adapter={:#x}:{:#x}, target={})",
-                target.adapter_id.LowPart,
-                target.adapter_id.HighPart,
-                target.target_id
-            );
-        }
-
-        // Wait for changes to take effect
-        std::thread::sleep(std::time::Duration::from_millis(300));
-
-        // Verify all HDR-capable displays are disabled
-        for display in controller.display_cache.iter().filter(|d| d.supports_hdr) {
-            let state = controller
-                .is_hdr_enabled(display)
-                .expect("Failed to get HDR state");
-            assert!(!state, "HDR should be disabled globally");
-        }
-
-        // Restore original states
-        for (display, initial_state) in &initial_states {
-            controller
-                .set_hdr_state(display, *initial_state)
-                .expect("Failed to restore HDR state");
-        }
-
-        // Wait for changes to take effect
-        std::thread::sleep(std::time::Duration::from_millis(300));
-
-        // Verify states are restored
-        for (display, initial_state) in &initial_states {
-            let restored_state = controller
-                .is_hdr_enabled(display)
-                .expect("Failed to get restored state");
-            assert_eq!(
-                restored_state, *initial_state,
-                "HDR state should be restored to initial value"
-            );
-        }
+        Ok(())
     }
 
-    #[test]
-    #[cfg(not(windows))]
-    fn test_set_hdr_state_non_windows() {
-        // On non-Windows platforms, should succeed without errors
-        let controller = HdrController::new().expect("Failed to create controller");
-
-        let target = DisplayTarget {
-            adapter_id: LUID {
-                LowPart: 0,
-                HighPart: 0,
-            },
-            target_id: 0,
-            supports_hdr: true,
-        };
-
-        let result = controller.set_hdr_state(&target, true);
-        assert!(result.is_ok());
-
-        let result = controller.set_hdr_state(&target, false);
-        assert!(result.is_ok());
+    fn hdr_displays(&self) -> Vec<DisplayId> {
+        self.displays
+            .iter()
+            .filter(|display| display.supports_hdr)
+            .map(|display| display.id)
+            .collect()
     }
 
-    #[test]
-    #[cfg(not(windows))]
-    fn test_set_hdr_global_non_windows() {
-        // On non-Windows platforms, should return empty results
-        let controller = HdrController::new().expect("Failed to create controller");
-
-        let results = controller.set_hdr_global(true);
-        assert!(results.is_ok());
-        assert_eq!(results.unwrap().len(), 0);
-    }
-
-    #[test]
-    fn test_refresh_displays() {
-        // This test verifies that refresh_displays updates the display cache
-        let mut controller = HdrController::new().expect("Failed to create controller");
-
-        // Get initial display count
-        let initial_count = controller.display_cache.len();
-
-        // Refresh displays
-        let refreshed_displays = controller
-            .refresh_displays()
-            .expect("refresh_displays should succeed");
-
-        // Verify the cache was updated
-        assert_eq!(
-            controller.display_cache.len(),
-            refreshed_displays.len(),
-            "Display cache should be updated after refresh"
-        );
-
-        // Verify the count is consistent (should be the same unless displays were connected/disconnected)
-        // In most test scenarios, the count should remain the same
-        assert_eq!(
-            refreshed_displays.len(),
-            initial_count,
-            "Display count should be consistent (unless hardware changed)"
-        );
-
-        // Verify each display has valid properties
-        for display in &refreshed_displays {
-            // target_id is u32, always valid
-            let _ = display.target_id;
-            // supports_hdr is a boolean, always valid
-            let _ = display.supports_hdr;
-        }
-    }
-
-    #[test]
-    fn test_version_specific_api_selection() {
-        // This test verifies that the controller uses the correct API based on Windows version
-        // We test this by creating controllers and verifying they initialize correctly
-        let controller = HdrController::new().expect("Failed to create controller");
-
-        // Verify the controller has a valid Windows version
-        match controller.windows_version {
-            WindowsVersion::Windows10 => {
-                // Windows 10 should use legacy APIs
-                // The controller should initialize successfully
-                eprintln!("Windows 10 detected");
-            }
-            WindowsVersion::Windows11 => {
-                // Windows 11 (pre-24H2) should use legacy APIs
-                eprintln!("Windows 11 detected");
-            }
-            WindowsVersion::Windows11_24H2 => {
-                // Windows 11 24H2+ should use new APIs
-                eprintln!("Windows 11 24H2+ detected");
+    fn hdr_activity(&self) -> HdrActivity {
+        let mut activity = HdrActivity::default();
+        for id in self.hdr_displays() {
+            match self.is_hdr_enabled(id) {
+                Ok(enabled) => activity.active += usize::from(enabled),
+                Err(e) => {
+                    warn!("Failed to read the HDR state of {id}: {e}");
+                    activity.unreadable += 1;
+                }
             }
         }
+        activity
+    }
 
-        // Verify that displays can be enumerated regardless of version
-        // Display cache should be initialized (may be empty or have displays)
-        assert!(
-            !controller.display_cache.is_empty() || controller.display_cache.is_empty(),
-            "Display cache should be initialized"
-        );
+    fn set_hdr(&mut self, enable: bool) -> Result<()> {
+        // Try every display, even if one of them fails
+        let results = self
+            .hdr_displays()
+            .into_iter()
+            .map(|id| self.switch(id, enable))
+            .collect();
+        overall_result(results)
+    }
+}
+
+/// Combine the results of switching each display, as described at [`HdrControl::set_hdr`].
+fn overall_result(results: Vec<Result<()>>) -> Result<()> {
+    if results.is_empty() {
+        return Err(EasyHdrError::HdrNotSupported);
+    }
+    results.into_iter().collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::error::StringError;
+
+    #[test]
+    fn switching_fails_if_any_display_rejects_it() {
+        let rejected = || EasyHdrError::HdrControlFailed(StringError::new("rejected"));
+
+        assert!(overall_result(vec![Ok(()), Ok(())]).is_ok());
+        assert!(overall_result(vec![Ok(()), Err(rejected())]).is_err());
+        assert!(overall_result(vec![Err(rejected()), Ok(())]).is_err());
     }
 
     #[test]
+    fn switching_without_hdr_displays_is_not_supported() {
+        assert!(matches!(
+            overall_result(Vec::new()),
+            Err(EasyHdrError::HdrNotSupported)
+        ));
+    }
+
+    /// Tests that use the real displays of the machine
     #[cfg(windows)]
-    fn test_version_specific_hdr_detection() {
-        // This test verifies that HDR detection uses the correct API based on Windows version
-        let controller = HdrController::new().expect("Failed to create controller");
+    mod real_displays {
+        use super::*;
+        use parking_lot::Mutex;
 
-        // Test HDR detection on all displays
-        for display in &controller.display_cache {
-            let result = controller.is_hdr_supported(display);
+        /// Held by every test here, because they share the displays.
+        static DISPLAYS: Mutex<()> = Mutex::new(());
 
-            // Should succeed regardless of Windows version
-            assert!(
-                result.is_ok(),
-                "HDR detection should work on all Windows versions"
-            );
-
-            // The result should match the cached value
-            assert_eq!(
-                result.unwrap(),
-                display.supports_hdr,
-                "HDR detection should be consistent with cached value"
-            );
+        /// Restores the HDR state of every display, even if the test panics.
+        struct RestoreHdr<'a> {
+            controller: &'a HdrController,
+            initial: Vec<(DisplayId, bool)>,
         }
 
-        // Test HDR enabled detection on all displays
-        for display in &controller.display_cache {
-            let result = controller.is_hdr_enabled(display);
-
-            // Should succeed regardless of Windows version
-            assert!(
-                result.is_ok(),
-                "HDR enabled detection should work on all Windows versions"
-            );
-        }
-    }
-
-    #[test]
-    fn test_error_handling_for_unsupported_displays() {
-        // This test verifies that the controller handles unsupported displays gracefully
-        let controller = HdrController::new().expect("Failed to create controller");
-
-        // Create a mock display target with invalid IDs
-        let invalid_target = DisplayTarget {
-            adapter_id: LUID {
-                LowPart: 0xFFFF_FFFF,
-                HighPart: -1,
-            },
-            target_id: 0xFFFF_FFFF,
-            supports_hdr: false,
-        };
-
-        // Test HDR support detection on invalid display
-        // This may fail or return false, both are acceptable
-        let result = controller.is_hdr_supported(&invalid_target);
-        match result {
-            Ok(supported) => {
-                // If it succeeds, it should return false for invalid display
-                assert!(!supported, "Invalid display should not support HDR");
-            }
-            Err(_) => {
-                // If it fails, that's also acceptable for invalid display
-                eprintln!("Error is acceptable for invalid display");
+        impl<'a> RestoreHdr<'a> {
+            fn new(controller: &'a HdrController) -> Self {
+                let initial = controller
+                    .hdr_displays()
+                    .into_iter()
+                    .map(|display| {
+                        let enabled = controller
+                            .is_hdr_enabled(display)
+                            .expect("the state must be known before it is changed");
+                        (display, enabled)
+                    })
+                    .collect();
+                Self {
+                    controller,
+                    initial,
+                }
             }
         }
 
-        // Test HDR enabled detection on invalid display
-        let result = controller.is_hdr_enabled(&invalid_target);
-        match result {
-            Ok(enabled) => {
-                // If it succeeds, it should return false for invalid display
-                assert!(!enabled, "Invalid display should not have HDR enabled");
-            }
-            Err(_) => {
-                // If it fails, that's also acceptable for invalid display
-                eprintln!("Error is acceptable for invalid display");
-            }
-        }
-    }
-
-    #[test]
-    fn test_error_handling_continues_operation() {
-        let _displays = DISPLAYS.lock();
-        // This test verifies that errors in HDR control don't crash the application
-        let controller = HdrController::new().expect("Failed to create controller");
-
-        // Create a mock display target with invalid IDs
-        let invalid_target = DisplayTarget {
-            adapter_id: LUID {
-                LowPart: 0xFFFF_FFFF,
-                HighPart: -1,
-            },
-            target_id: 0xFFFF_FFFF,
-            supports_hdr: true, // Pretend it supports HDR
-        };
-
-        // Try to set HDR state on invalid display
-        let result = controller.set_hdr_state(&invalid_target, true);
-
-        // The operation should either succeed (unlikely) or fail gracefully
-        match result {
-            Ok(()) => {
-                // Unlikely but acceptable
-                eprintln!("Operation succeeded on invalid display");
-            }
-            Err(e) => {
-                // Expected: operation fails but doesn't panic
-                eprintln!("Operation failed gracefully with error: {e}");
+        impl Drop for RestoreHdr<'_> {
+            fn drop(&mut self) {
+                for &(id, enabled) in &self.initial {
+                    if let Err(e) = self.controller.switch(id, enabled) {
+                        eprintln!("Failed to restore HDR for {id}: {e}");
+                    }
+                }
             }
         }
 
-        // Verify the controller is still functional after error
-        let displays = controller.display_cache.clone();
-        // Just verify we can access the display cache (len() is always valid)
-        let _ = displays.len();
-    }
+        #[test]
+        fn unknown_display_is_an_error() {
+            let _displays = DISPLAYS.lock();
+            let mut controller = HdrController::new().expect("displays can be enumerated");
+            let unknown = DisplayId {
+                adapter_low: u32::MAX,
+                adapter_high: -1,
+                target: u32::MAX,
+            };
 
-    #[test]
-    fn test_display_enumeration_parsing() {
-        // This test verifies that display enumeration correctly parses display information
-        let mut controller = HdrController::new().expect("Failed to create controller");
-
-        // Enumerate displays
-        let displays = controller
-            .enumerate_displays()
-            .expect("Display enumeration should succeed");
-
-        // Verify each display has valid properties
-        for (index, display) in displays.iter().enumerate() {
-            // Adapter ID should be initialized (LowPart is u32, always valid)
-            let _ = display.adapter_id.LowPart;
-            // HighPart is i32, can be negative or positive
-            let _ = display.adapter_id.HighPart;
-
-            // Target ID should be valid (u32, always valid)
-            let _ = display.target_id;
-
-            // supports_hdr should be a boolean (always valid)
-            let _ = display.supports_hdr;
-
-            // Just verify we can access the display
-            assert!(index < displays.len(), "Display index should be valid");
+            assert!(controller.is_hdr_enabled(unknown).is_err());
+            assert!(!controller.supports_hdr(unknown));
+            // A display that was HDR-capable a moment ago does not disappear
+            controller.displays.push(DisplayTarget {
+                id: unknown,
+                supports_hdr: true,
+            });
+            assert!(controller.supports_hdr(unknown));
+            assert!(controller.switch(unknown, true).is_err());
         }
 
-        // Verify the display cache matches the returned displays
-        assert_eq!(
-            controller.display_cache.len(),
-            displays.len(),
-            "Display cache should match enumerated displays"
-        );
+        /// Does nothing on machines without an HDR display, such as CI runners.
+        #[test]
+        fn switched_state_can_be_read_back() {
+            let _displays = DISPLAYS.lock();
+            let controller = HdrController::new().expect("displays can be enumerated");
+            let Some(display) = controller.hdr_displays().first().copied() else {
+                eprintln!("No HDR-capable display, nothing to test");
+                return;
+            };
+            let restore = RestoreHdr::new(&controller);
+            let initial = controller.is_hdr_enabled(display).expect("readable state");
 
-        for (cached, enumerated) in controller.display_cache.iter().zip(displays.iter()) {
-            assert_eq!(
-                cached.adapter_id.LowPart, enumerated.adapter_id.LowPart,
-                "Cached adapter ID LowPart should match enumerated"
-            );
-            assert_eq!(
-                cached.adapter_id.HighPart, enumerated.adapter_id.HighPart,
-                "Cached adapter ID HighPart should match enumerated"
-            );
-            assert_eq!(
-                cached.target_id, enumerated.target_id,
-                "Cached target ID should match enumerated"
-            );
-            assert_eq!(
-                cached.supports_hdr, enumerated.supports_hdr,
-                "Cached supports_hdr should match enumerated"
-            );
-        }
-    }
-
-    #[test]
-    #[cfg(windows)]
-    fn test_hdr_state_toggle_timing() {
-        let _displays = DISPLAYS.lock();
-        // This test verifies that HDR toggle completes within acceptable time (100-300ms target)
-        let controller = HdrController::new().expect("Failed to create controller");
-
-        // Find an HDR-capable display
-        let hdr_display = controller.display_cache.iter().find(|d| d.supports_hdr);
-
-        if let Some(display) = hdr_display {
-            // Get current state
-            let initial_state = controller
-                .is_hdr_enabled(display)
-                .expect("Failed to get initial state");
-
-            // Measure time to toggle HDR
-            let start = std::time::Instant::now();
-            let result = controller.set_hdr_state(display, !initial_state);
-            let duration = start.elapsed();
-
-            // Should succeed
-            assert!(result.is_ok(), "HDR toggle should succeed");
-
-            // Should complete within 500ms (allowing some margin for test environment)
-            // Target is 100-300ms, but we allow up to 500ms for slower test systems
-            assert!(
-                duration.as_millis() <= 500,
-                "HDR toggle should complete within 500ms, took {}ms",
-                duration.as_millis()
-            );
-
-            // Restore original state
-            controller
-                .set_hdr_state(display, initial_state)
-                .expect("Failed to restore state");
-        } else {
-            println!("No HDR-capable display found, skipping timing test");
-        }
-    }
-
-    #[test]
-    fn test_multiple_enumerate_calls_consistency() {
-        // This test verifies that multiple enumerate calls return consistent results
-        let mut controller = HdrController::new().expect("Failed to create controller");
-
-        // Enumerate displays multiple times
-        let displays1 = controller
-            .enumerate_displays()
-            .expect("First enumeration should succeed");
-        let displays2 = controller
-            .enumerate_displays()
-            .expect("Second enumeration should succeed");
-        let displays3 = controller
-            .enumerate_displays()
-            .expect("Third enumeration should succeed");
-
-        // All enumerations should return the same number of displays
-        // (unless hardware changed between calls, which is unlikely in tests)
-        assert_eq!(
-            displays1.len(),
-            displays2.len(),
-            "Display count should be consistent"
-        );
-        assert_eq!(
-            displays2.len(),
-            displays3.len(),
-            "Display count should be consistent"
-        );
-
-        // Verify each display has consistent properties
-        for i in 0..displays1.len() {
-            assert_eq!(
-                displays1[i].adapter_id.LowPart, displays2[i].adapter_id.LowPart,
-                "Adapter ID LowPart should be consistent"
-            );
-            assert_eq!(
-                displays1[i].adapter_id.HighPart, displays2[i].adapter_id.HighPart,
-                "Adapter ID HighPart should be consistent"
-            );
-            assert_eq!(
-                displays1[i].target_id, displays2[i].target_id,
-                "Target ID should be consistent"
-            );
-            assert_eq!(
-                displays1[i].supports_hdr, displays2[i].supports_hdr,
-                "HDR support should be consistent"
-            );
+            for enable in [!initial, initial] {
+                controller
+                    .switch(display, enable)
+                    .expect("HDR can be switched");
+                std::thread::sleep(Duration::from_millis(200));
+                let enabled = controller.is_hdr_enabled(display).expect("readable state");
+                assert_eq!(enabled, enable);
+            }
+            drop(restore);
         }
     }
 }

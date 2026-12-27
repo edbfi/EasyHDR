@@ -142,7 +142,6 @@ mod tests {
         AppState {
             hdr_enabled,
             active_apps: Vec::new(),
-            last_event: String::new(),
             show_hdr_available_notification: false,
             show_no_hdr_warning: false,
         }
