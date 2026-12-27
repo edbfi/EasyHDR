@@ -4,7 +4,6 @@ use crate::config::icons;
 use crate::config::models::AppConfig;
 use crate::error::Result;
 use crate::utils::app_data_dir;
-use serde::Deserialize;
 use serde_json::{Map, Value};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -79,12 +78,13 @@ fn parse(json: &str, path: &Path) -> AppConfig {
 /// Read a configuration, and tell whether that includes all of its applications: entries that
 /// cannot be read are skipped.
 fn read(json: &str) -> serde_json::Result<(AppConfig, bool)> {
+    // Only accepts an object: serde would also read the fields from an array
     let fields: Map<String, Value> = serde_json::from_str(json)?;
     let app_count = fields
         .get("monitored_apps")
         .and_then(Value::as_array)
         .map_or(0, Vec::len);
-    let config = AppConfig::deserialize(Value::Object(fields))?;
+    let config: AppConfig = serde_json::from_str(json)?;
     let is_complete = config.monitored_apps.len() == app_count;
     Ok((config, is_complete))
 }
@@ -135,7 +135,6 @@ mod tests {
             "[]",
             "{ this is not valid json }",
             r#"{"monitored_apps": "not an array"}"#,
-            r#"{"monitored_apps": []}"#,
         ] {
             let config = load(json);
             assert_eq!(config.monitored_apps, [], "{json}");
@@ -215,6 +214,7 @@ mod tests {
         for json in [
             "{ not json",
             "[]",
+            r#"{"monitored_apps":[],"monitored_apps":[]}"#,
             r#"{"monitored_apps":[{"app_type":"future"}]}"#,
         ] {
             fs::write(&path, json).unwrap();

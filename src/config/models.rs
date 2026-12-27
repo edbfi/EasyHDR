@@ -363,7 +363,7 @@ mod tests {
     }
 
     #[test]
-    fn default_preferences() {
+    fn default_config() {
         let json = r#"{"monitored_apps":[],"preferences":{"auto_start":false,"monitoring_interval_ms":1000,"show_tray_notifications":true,"show_update_notifications":true,"auto_open_release_page":false,"minimize_to_tray_on_minimize":true,"minimize_to_tray_on_close":false,"start_minimized_to_tray":false,"last_update_check_time":0,"cached_latest_version":""},"window_state":{"x":100,"y":100,"width":660,"height":660}}"#;
         assert_eq!(serde_json::to_string(&AppConfig::default()).unwrap(), json);
     }
