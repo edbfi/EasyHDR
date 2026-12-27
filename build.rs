@@ -26,15 +26,18 @@ fn main() {
     // Shown as the build ID, next to the version that Cargo provides itself
     let git_commit = git(&["rev-parse", "--short=7", "HEAD"]);
     println!(
-        "cargo:rustc-env=GIT_COMMIT_SHA={}",
+        "cargo::rustc-env=GIT_COMMIT_SHA={}",
         git_commit.as_deref().unwrap_or("unknown")
     );
-    // The log of HEAD grows with every commit and checkout, unlike HEAD itself, which only names the
-    // branch. Git knows where it is, also in a linked worktree.
-    if let Some(log) = git(&["rev-parse", "--git-path", "logs/HEAD"])
-        && Path::new(&log).exists()
-    {
-        println!("cargo:rerun-if-changed={log}");
+    // HEAD changes with the branch, and its log with every commit. The log may be switched off, and
+    // reftable repositories have a list instead of both.
+    for file in ["HEAD", "logs/HEAD", "reftable/tables.list"] {
+        // Git knows where it is, also in a linked worktree
+        if let Some(path) = git(&["rev-parse", "--git-path", file])
+            && Path::new(&path).exists()
+        {
+            println!("cargo::rerun-if-changed={path}");
+        }
     }
 
     // Embed Windows resources (icon, version info)
@@ -59,9 +62,13 @@ fn main() {
     }
 }
 
-/// The output of a Git command, or `None` if it fails, for example outside of a repository
+/// The output of a Git command, or `None` if it fails or this is not a repository of its own. An
+/// unpacked source archive may be inside of another one.
 fn git(arguments: &[&str]) -> Option<String> {
+    if !Path::new(".git").exists() {
+        return None;
+    }
     let output = Command::new("git").args(arguments).output().ok()?;
     let text = output.status.success().then_some(output.stdout)?;
-    Some(String::from_utf8(text).ok()?.trim().to_string())
+    Some(String::from_utf8(text).ok()?.trim_end().to_string())
 }

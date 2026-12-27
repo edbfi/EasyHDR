@@ -59,7 +59,7 @@ pub enum IconCacheError {
 
 /// Main error type for `EasyHDR` application
 ///
-/// Every variant says what failed, and its source says why.
+/// Every variant says what failed, and its source, if there is one, says why.
 #[derive(Debug, Error)]
 #[non_exhaustive]
 pub enum EasyHdrError {
@@ -124,10 +124,6 @@ pub enum EasyHdrError {
     #[error("Invalid package name: {0:?}")]
     InvalidPackageName(String),
 
-    /// Failed to read the logo of a package
-    #[error("Failed to read a package logo: {0}")]
-    UwpLogo(#[source] BoxError),
-
     /// Icon cache error
     #[error("Icon cache error: {0}")]
     IconCache(#[from] IconCacheError),
@@ -154,7 +150,7 @@ impl EasyHdrError {
                 "A Windows API error occurred:\n\n{e}\n\n\
                  Please ensure your Windows installation is up to date."
             ),
-            _ => self.to_string(),
+            _ => self.reason(),
         }
     }
 }
@@ -174,5 +170,17 @@ mod tests {
 
         let error = EasyHdrError::InvalidProgram("Path is not a file".to_string());
         assert_eq!(error.reason(), "Path is not a file");
+    }
+
+    #[test]
+    fn the_startup_dialog_gives_advice_or_the_reason() {
+        let advice = EasyHdrError::HdrControl("rejected".into()).startup_advice();
+        assert!(
+            advice.contains("display drivers are up to date"),
+            "{advice}"
+        );
+
+        let advice = EasyHdrError::Gui("no tray".into()).startup_advice();
+        assert_eq!(advice, "no tray");
     }
 }

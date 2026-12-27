@@ -44,12 +44,16 @@ impl SingleInstanceGuard {
 #[cfg(all(test, windows))]
 mod tests {
     use super::SingleInstanceGuard;
+    use crate::error::EasyHdrError;
 
     #[test]
     fn only_one_guard_exists_at_a_time() {
         let first = SingleInstanceGuard::new();
         assert!(first.is_ok());
-        assert!(SingleInstanceGuard::new().is_err());
+        assert!(matches!(
+            SingleInstanceGuard::new(),
+            Err(EasyHdrError::AlreadyRunning)
+        ));
 
         drop(first);
         assert!(SingleInstanceGuard::new().is_ok());

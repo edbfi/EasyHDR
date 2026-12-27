@@ -2,7 +2,7 @@
 //!
 //! Package directories are protected, so icons that cannot be read are normal.
 
-use crate::error::{EasyHdrError, Result};
+use crate::error::BoxError;
 use crate::icons::Icon;
 use image::{RgbaImage, imageops};
 use tracing::warn;
@@ -18,13 +18,13 @@ pub fn load_logo(stream_ref: &RandomAccessStreamReference) -> Option<Icon> {
         .ok()
 }
 
-fn read(stream_ref: &RandomAccessStreamReference) -> Result<Vec<u8>> {
+fn read(stream_ref: &RandomAccessStreamReference) -> Result<Vec<u8>, BoxError> {
     let stream = stream_ref.OpenReadAsync()?.join()?;
     let size = stream.Size()?;
     let length = u32::try_from(size)
         .ok()
         .filter(|_| (1..=MAX_LOGO_BYTES).contains(&size))
-        .ok_or_else(|| EasyHdrError::UwpLogo(format!("invalid size of {size} bytes").into()))?;
+        .ok_or_else(|| format!("invalid size of {size} bytes"))?;
 
     let reader = DataReader::CreateDataReader(&stream)?;
     reader.LoadAsync(length)?.join()?;
@@ -33,8 +33,8 @@ fn read(stream_ref: &RandomAccessStreamReference) -> Result<Vec<u8>> {
     Ok(logo)
 }
 
-fn decode(logo: &[u8]) -> Result<Icon> {
-    let image = image::load_from_memory(logo).map_err(|e| EasyHdrError::UwpLogo(Box::new(e)))?;
+fn decode(logo: &[u8]) -> Result<Icon, BoxError> {
+    let image = image::load_from_memory(logo)?;
     Ok(Icon::from_image(&crop_transparent_padding(
         image.into_rgba8(),
     )))
