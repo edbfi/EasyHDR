@@ -1588,11 +1588,11 @@ mod proptests {
     }
 
     proptest! {
-        /// Property test: Win32App serialization is reversible
+        /// Property test: `Win32App` serialization is reversible
         ///
-        /// This test verifies that any Win32App instance can be serialized to JSON
+        /// This test verifies that any `Win32App` instance can be serialized to JSON
         /// and then deserialized back to an equivalent instance, preserving all
-        /// non-skipped fields (icon_data is intentionally skipped).
+        /// non-skipped fields (`icon_data` is intentionally skipped).
         #[test]
         fn prop_win32_app_serialization_roundtrip(app in win32_app_strategy()) {
             // Serialize to JSON
@@ -1614,11 +1614,11 @@ mod proptests {
             prop_assert!(deserialized.icon_data.is_none());
         }
 
-        /// Property test: UwpApp serialization is reversible
+        /// Property test: `UwpApp` serialization is reversible
         ///
-        /// This test verifies that any UwpApp instance can be serialized to JSON
+        /// This test verifies that any `UwpApp` instance can be serialized to JSON
         /// and then deserialized back to an equivalent instance, preserving all
-        /// non-skipped fields (icon_data is intentionally skipped).
+        /// non-skipped fields (`icon_data` is intentionally skipped).
         #[test]
         fn prop_uwp_app_serialization_roundtrip(app in uwp_app_strategy()) {
             // Serialize to JSON
@@ -1687,9 +1687,9 @@ mod proptests {
                 publisher_id);
         }
 
-        /// Property test: MonitoredApp enum serialization preserves variant type
+        /// Property test: `MonitoredApp` enum serialization preserves variant type
         ///
-        /// This test verifies that when a MonitoredApp is serialized and deserialized,
+        /// This test verifies that when a `MonitoredApp` is serialized and deserialized,
         /// the variant type (Win32 or Uwp) is preserved correctly.
         #[test]
         fn prop_monitored_app_variant_preservation(
