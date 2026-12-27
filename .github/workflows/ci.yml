@@ -32,18 +32,19 @@ jobs:
           $login = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes("x-access-token:$env:TOKEN"))
           Write-Output "::add-mask::$login"
           git init -q .
+          git config core.autocrlf false
           foreach ($wait in 5, 20, 0) {
             git -c "http.extraheader=AUTHORIZATION: basic $login" fetch -q --depth=1 "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY" $env:GITHUB_SHA
             if ($LASTEXITCODE -eq 0) { break }
             Start-Sleep $wait
           }
-          git -c core.autocrlf=false checkout -q --detach FETCH_HEAD
+          git checkout -q --detach FETCH_HEAD
       - &prepare
         run: bash scripts/ci-prepare.sh
       # The toolchain, the downloaded crates and everything built from them. Only main saves it, and
       # only from a clean build, so nothing outdated piles up. A pull request that changes
-      # dependencies starts from main's newest cache and builds what differs. Another linker or other
-      # flags would rebuild everything, so they are part of the key.
+      # dependencies starts from main's newest cache and builds what differs. Other compiler
+      # settings would rebuild everything, so they are part of the key.
       - &restore
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         id: cache
@@ -53,7 +54,7 @@ jobs:
             ${{ env.CARGO_HOME }}/registry/cache
             ${{ env.CARGO_HOME }}/registry/index
             target
-          key: rust-${{ github.job }}-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'compat/**') }}-${{ hashFiles('Cargo.lock', '**/Cargo.toml') }}-${{ env.CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER }}-${{ env.RUSTFLAGS }}
+          key: rust-${{ github.job }}-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'compat/**') }}-${{ hashFiles('Cargo.lock', '**/Cargo.toml') }}-${{ env.CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER }}-${{ env.RUSTFLAGS }}-${{ env.CARGO_PROFILE_TEST_OPT_LEVEL }}
           restore-keys: ${{ github.ref != 'refs/heads/main' && format('rust-{0}-{1}-{2}-', github.job, runner.os, hashFiles('rust-toolchain.toml', 'compat/**')) || '' }}
       - &toolchain
         run: rustup toolchain install
@@ -87,6 +88,8 @@ jobs:
     permissions: { contents: read }
     env:
       CARGO_INCREMENTAL: "0"
+      # Optimizing the dependencies takes minutes longer than it saves when the tests run.
+      CARGO_PROFILE_TEST_OPT_LEVEL: "0"
       CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER: rust-lld
       RUST_BACKTRACE: "1"
     steps:
