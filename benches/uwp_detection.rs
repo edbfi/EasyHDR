@@ -1,6 +1,7 @@
 //! Benchmarks for UWP detection and package family name extraction
 //!
-//! Targets: less than 2 ms per polling cycle, and 1.25 ms for 150 to 250 processes.
+//! The process monitor looks up each process only once, so this is not the cost of a scan. See
+//! `process_monitor_bench` for that.
 
 #[cfg(windows)]
 #[expect(clippy::unwrap_used)]
@@ -10,10 +11,7 @@ mod windows_benches {
     use easyhdr::uwp::{detect_uwp_process, extract_package_family_name};
     use std::hint::black_box;
     use windows::Win32::Foundation::HANDLE;
-    use windows::Win32::System::Diagnostics::ToolHelp::{
-        CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
-        TH32CS_SNAPPROCESS,
-    };
+    use windows::Win32::System::ProcessStatus::EnumProcesses;
     use windows::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
     use windows::core::Owned;
 
@@ -83,20 +81,18 @@ mod windows_benches {
     }
 
     fn process_ids() -> Vec<u32> {
-        let mut entry = PROCESSENTRY32W {
-            dwSize: size_of::<PROCESSENTRY32W>().try_into().unwrap(),
-            ..Default::default()
-        };
-        let mut process_ids = Vec::new();
-        // SAFETY: nothing else closes the snapshot, and `entry` has its size set.
+        let mut process_ids = vec![0; 4096];
+        let mut length = 0;
+        // SAFETY: the vector is writable for its size, and `length` is a live local variable.
         unsafe {
-            let snapshot = Owned::new(CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0).unwrap());
-            let mut next = Process32FirstW(*snapshot, &raw mut entry);
-            while next.is_ok() {
-                process_ids.push(entry.th32ProcessID);
-                next = Process32NextW(*snapshot, &raw mut entry);
-            }
+            EnumProcesses(
+                process_ids.as_mut_ptr(),
+                size_of_val(process_ids.as_slice()).try_into().unwrap(),
+                &raw mut length,
+            )
         }
+        .unwrap();
+        process_ids.truncate(length as usize / size_of::<u32>());
         process_ids
     }
 }

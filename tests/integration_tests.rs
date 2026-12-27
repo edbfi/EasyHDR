@@ -4,7 +4,7 @@ use easyhdr::{
     config::{AppConfig, MonitoredApp, Win32App},
     controller::AppController,
     hdr::NullHdrControl,
-    monitor::{HdrStateEvent, ProcessMonitor},
+    monitor::ProcessMonitor,
 };
 use parking_lot::Mutex;
 use std::sync::{Arc, mpsc};
@@ -29,17 +29,17 @@ fn running_app_switches_hdr_on() {
         ..Default::default()
     };
 
-    let (process_tx, process_rx) = mpsc::sync_channel(32);
-    let (_hdr_state_tx, hdr_state_rx) = mpsc::sync_channel::<HdrStateEvent>(32);
+    let (event_tx, event_rx) = mpsc::sync_channel(32);
     let (state_tx, state_rx) = mpsc::sync_channel(32);
-    let monitor = ProcessMonitor::new(Duration::from_millis(100), process_tx);
+    let monitor = ProcessMonitor::new(event_tx.clone());
     let controller = AppController::new(
         config,
         state_tx,
-        monitor.watch_state(),
+        event_tx,
+        monitor.watch_list(),
         Box::new(NullHdrControl::default()),
     );
-    AppController::spawn_event_loop(Arc::new(Mutex::new(controller)), process_rx, hdr_state_rx);
+    AppController::spawn_event_loop(Arc::new(Mutex::new(controller)), event_rx);
     monitor.start();
 
     let state = state_rx

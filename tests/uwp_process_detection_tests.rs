@@ -10,7 +10,7 @@
 
 use easyhdr::{
     config::{MonitoredApp, UwpApp, Win32App},
-    monitor::{AppIdentifier, ProcessEvent, ProcessMonitor},
+    monitor::{AppEvent, AppIdentifier, ProcessEvent, ProcessMonitor},
 };
 use std::process::Command;
 use std::sync::mpsc;
@@ -46,18 +46,18 @@ fn notepad_app() -> MonitoredApp {
     })
 }
 
-fn start_monitor(apps: &[MonitoredApp]) -> mpsc::Receiver<ProcessEvent> {
+fn start_monitor(apps: &[MonitoredApp]) -> mpsc::Receiver<AppEvent> {
     let (tx, rx) = mpsc::sync_channel(32);
-    let monitor = ProcessMonitor::new(Duration::from_millis(500), tx);
-    monitor.update_watch_list(apps);
+    let monitor = ProcessMonitor::new(tx);
+    monitor.watch_list().set_apps(apps);
     monitor.start();
     rx
 }
 
-fn wait_for(events: &mpsc::Receiver<ProcessEvent>, expected: &ProcessEvent) -> bool {
+fn wait_for(events: &mpsc::Receiver<AppEvent>, expected: &ProcessEvent) -> bool {
     let deadline = Instant::now() + TIMEOUT;
     while let Ok(event) = events.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
-        if event == *expected {
+        if matches!(event, AppEvent::Process { event, .. } if event == *expected) {
             return true;
         }
     }

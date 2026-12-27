@@ -13,6 +13,7 @@
 #[cfg(windows)]
 mod window;
 
+use super::AppEvent;
 use crate::hdr::{DisplayId, HdrControl};
 use std::sync::mpsc;
 use std::thread::{self, JoinHandle};
@@ -42,7 +43,7 @@ pub enum HdrStateEvent {
 /// Watches the displays for changes
 pub struct HdrStateMonitor {
     hdr: Box<dyn HdrControl>,
-    event_sender: mpsc::SyncSender<HdrStateEvent>,
+    event_sender: mpsc::SyncSender<AppEvent>,
     hdr_active: bool,
     /// HDR-capable displays found last. Comparing their number is not enough: Win+P can replace
     /// one display by another.
@@ -69,7 +70,7 @@ enum RecheckTimer {
 
 impl HdrStateMonitor {
     /// Create a monitor that reports changes from the current state of the displays.
-    pub fn new(hdr: Box<dyn HdrControl>, event_sender: mpsc::SyncSender<HdrStateEvent>) -> Self {
+    pub fn new(hdr: Box<dyn HdrControl>, event_sender: mpsc::SyncSender<AppEvent>) -> Self {
         Self {
             hdr_active: hdr.hdr_activity().is_on().unwrap_or(false),
             hdr_displays: hdr.hdr_displays(),
@@ -156,7 +157,7 @@ impl HdrStateMonitor {
 
     fn send_event(&self, event: HdrStateEvent) {
         debug!("Reporting {event:?}");
-        if let Err(e) = self.event_sender.send(event) {
+        if let Err(e) = self.event_sender.send(AppEvent::HdrState(event)) {
             warn!("Failed to send HDR state event: {e}");
         }
     }
@@ -167,13 +168,17 @@ mod tests {
     use super::*;
     use crate::hdr::fake::FakeHdr;
 
-    fn monitor(hdr: &FakeHdr) -> (HdrStateMonitor, mpsc::Receiver<HdrStateEvent>) {
+    fn monitor(hdr: &FakeHdr) -> (HdrStateMonitor, mpsc::Receiver<AppEvent>) {
         let (tx, rx) = mpsc::sync_channel(32);
         (HdrStateMonitor::new(Box::new(hdr.clone()), tx), rx)
     }
 
-    fn received(events: &mpsc::Receiver<HdrStateEvent>) -> Vec<HdrStateEvent> {
-        events.try_iter().collect()
+    fn received(events: &mpsc::Receiver<AppEvent>) -> Vec<HdrStateEvent> {
+        let hdr_state = |event| match event {
+            AppEvent::HdrState(event) => event,
+            other => panic!("unexpected event: {other:?}"),
+        };
+        events.try_iter().map(hdr_state).collect()
     }
 
     fn displays(hdr_capable_count: usize) -> HdrStateEvent {

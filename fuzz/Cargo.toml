@@ -28,3 +28,10 @@ path = "fuzz_targets/fuzz_process_name.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "fuzz_process_list"
+path = "fuzz_targets/fuzz_process_list.rs"
+test = false
+doc = false
+bench = false

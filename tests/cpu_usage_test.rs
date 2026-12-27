@@ -1,52 +1,54 @@
 //! Measures the CPU usage of the process monitor. The goal is less than 1%.
 //!
-//! The measurement covers the whole process, so run these tests with `--test-threads=1`.
+//! The measurement covers the whole process, so run this test alone.
 
 #![cfg(windows)]
 
+use easyhdr::config::{MonitoredApp, Win32App};
 use easyhdr::monitor::ProcessMonitor;
 use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
+use uuid::Uuid;
 use windows::Win32::Foundation::FILETIME;
 use windows::Win32::System::Threading::{GetCurrentProcess, GetProcessTimes};
 
 /// Above the goal, to leave room for measurement variance and other load on the machine
 const MAX_CPU_PERCENT: f64 = 2.0;
 
+const DURATION: Duration = Duration::from_secs(10);
+
 #[test]
 fn test_process_monitor_cpu_usage() {
-    assert_low_cpu_usage(Duration::from_secs(1), Duration::from_secs(10));
-}
-
-#[test]
-fn test_process_monitor_cpu_usage_different_intervals() {
-    for interval_ms in [500, 1000, 2000] {
-        assert_low_cpu_usage(Duration::from_millis(interval_ms), Duration::from_secs(5));
-    }
-}
-
-/// Run a monitor polling at `interval` and check the CPU usage during `duration`.
-fn assert_low_cpu_usage(interval: Duration, duration: Duration) {
     let (tx, _rx) = mpsc::sync_channel(32);
-    let monitor = ProcessMonitor::new(interval, tx);
+    let monitor = ProcessMonitor::new(tx);
+    // Nothing is scanned without an app to watch
+    monitor
+        .watch_list()
+        .set_apps(&[MonitoredApp::Win32(Win32App {
+            id: Uuid::new_v4(),
+            display_name: "Not running".to_string(),
+            exe_path: "C:\\test\\not_running.exe".into(),
+            process_name: "not_running".to_string(),
+            enabled: true,
+            icon_data: None,
+        })]);
     let polls = monitor.poll_cycle_count();
 
     let cpu_start = process_cpu_time();
     let wall_start = Instant::now();
     monitor.start();
-    thread::sleep(duration);
+    thread::sleep(DURATION);
     let cpu_time = process_cpu_time().saturating_sub(cpu_start);
     let cpu_percent = 100.0 * cpu_time.as_secs_f64() / wall_start.elapsed().as_secs_f64();
+    let polls = polls.load(std::sync::atomic::Ordering::Relaxed);
 
-    println!("Polling every {interval:?} uses {cpu_percent:.2}% CPU");
-    assert!(
-        polls.load(std::sync::atomic::Ordering::Relaxed) > 0,
-        "the process monitor did not complete a poll"
-    );
+    println!("{polls} polls in {DURATION:?} use {cpu_percent:.2}% CPU");
+    // Every 250 ms at the slowest; half of that is enough on a busy machine
+    assert!(polls >= 20, "only {polls} polls in {DURATION:?}");
     assert!(
         cpu_percent < MAX_CPU_PERCENT,
-        "polling every {interval:?} uses {cpu_percent:.2}% CPU"
+        "{polls} polls in {DURATION:?} use {cpu_percent:.2}% CPU"
     );
 }
 

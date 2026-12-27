@@ -1,56 +1,64 @@
-//! Benchmarks for the watch list, which every poll of the process monitor consults.
-//!
-//! Polling itself needs the real process list: see `tests/cpu_usage_test.rs` and the profiling
-//! workflow.
+//! Benchmarks for complete scans of the running processes: listing them, comparing each one with
+//! the watch list, and noticing changes.
 
-use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
-use easyhdr::config::{MonitoredApp, Win32App};
-use easyhdr::monitor::{AppIdentifier, WatchState};
-use std::hint::black_box;
-use uuid::Uuid;
+#[cfg(windows)]
+#[expect(clippy::unwrap_used)]
+mod windows_benches {
+    use criterion::{BenchmarkId, Criterion};
+    use easyhdr::config::{MonitoredApp, UwpApp, Win32App};
+    use easyhdr::monitor::ProcessMonitor;
+    use std::sync::mpsc;
+    use uuid::Uuid;
 
-fn monitored_apps(count: usize) -> Vec<MonitoredApp> {
-    (0..count)
-        .map(|i| {
-            MonitoredApp::Win32(Win32App {
-                id: Uuid::new_v4(),
-                display_name: format!("App {i}"),
-                exe_path: format!("C:\\Program Files\\App {i}\\App{i}.exe").into(),
-                process_name: format!("App{i}"),
-                enabled: true,
-                icon_data: None,
+    fn win32_apps(count: usize) -> Vec<MonitoredApp> {
+        (0..count)
+            .map(|i| {
+                MonitoredApp::Win32(Win32App {
+                    id: Uuid::new_v4(),
+                    display_name: format!("App {i}"),
+                    exe_path: format!("C:\\Program Files\\App {i}\\App{i}.exe").into(),
+                    process_name: format!("App{i}"),
+                    enabled: true,
+                    icon_data: None,
+                })
             })
-        })
-        .collect()
-}
-
-fn bench_watch_list(c: &mut Criterion) {
-    let mut group = c.benchmark_group("watch_list");
-    // Roughly what runs on a desktop system
-    let processes: Vec<_> = (0..250)
-        .map(|i| AppIdentifier::Win32(format!("process{i}")))
-        .collect();
-
-    for count in [1, 10, 50] {
-        let apps = monitored_apps(count);
-        group.bench_with_input(BenchmarkId::new("replace", count), &apps, |b, apps| {
-            let mut state = WatchState::default();
-            b.iter(|| state.set_apps(black_box(apps)));
-        });
-
-        let mut state = WatchState::default();
-        state.set_apps(&apps);
-        group.bench_with_input(BenchmarkId::new("look_up", count), &state, |b, state| {
-            b.iter(|| {
-                processes
-                    .iter()
-                    .filter(|process| state.identifiers.contains(black_box(process)))
-                    .count()
-            });
-        });
+            .collect()
     }
-    group.finish();
+
+    fn uwp_app() -> MonitoredApp {
+        MonitoredApp::Uwp(UwpApp {
+            id: Uuid::new_v4(),
+            display_name: "Test".to_string(),
+            package_family_name: "Test.App_8wekyb3d8bbwe".to_string(),
+            app_id: "App".to_string(),
+            enabled: true,
+            icon_data: None,
+        })
+    }
+
+    pub(super) fn bench_scan(c: &mut Criterion) {
+        let mut group = c.benchmark_group("scan");
+        let mut bench = |id: BenchmarkId, apps: &[MonitoredApp]| {
+            let (tx, _rx) = mpsc::sync_channel(32);
+            let mut monitor = ProcessMonitor::new(tx);
+            monitor.watch_list().set_apps(apps);
+            // Looks up all packages, if a UWP app is watched
+            monitor.poll().unwrap();
+            group.bench_function(id, |b| b.iter(|| monitor.poll().unwrap()));
+        };
+
+        for count in [1, 10, 50] {
+            bench(BenchmarkId::new("win32_apps", count), &win32_apps(count));
+        }
+        bench(BenchmarkId::new("uwp_apps", 1), &[uwp_app()]);
+        group.finish();
+    }
 }
 
-criterion_group!(benches, bench_watch_list);
-criterion_main!(benches);
+#[cfg(windows)]
+criterion::criterion_group!(benches, windows_benches::bench_scan);
+#[cfg(windows)]
+criterion::criterion_main!(benches);
+
+#[cfg(not(windows))]
+fn main() {}

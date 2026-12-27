@@ -133,7 +133,7 @@ unsafe extern "system" fn window_proc(
 mod tests {
     use super::*;
     use crate::hdr::fake::FakeHdr;
-    use crate::monitor::HdrStateEvent;
+    use crate::monitor::{AppEvent, HdrStateEvent};
     use std::sync::mpsc;
     use windows::Win32::UI::WindowsAndMessaging::{SendMessageW, WM_CLOSE};
 
@@ -158,7 +158,7 @@ mod tests {
 
         assert_eq!(
             events.try_iter().collect::<Vec<_>>(),
-            [HdrStateEvent::Enabled]
+            [AppEvent::HdrState(HdrStateEvent::Enabled)]
         );
     }
 }
