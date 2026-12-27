@@ -1,0 +1,15 @@
+[package]
+name = "chrono"
+version = "0.4.46+easyhdr"
+edition = "2024"
+publish = false
+license = "AGPL-3.0-or-later"
+
+[features]
+alloc = ["sad-chrono/alloc"]
+std = ["sad-chrono/std"]
+clock = ["sad-chrono/clock"]
+wasmbind = ["sad-chrono/wasmbind"]
+
+[dependencies]
+sad-chrono = { version = "=0.5.2", default-features = false }
