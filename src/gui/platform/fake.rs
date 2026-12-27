@@ -3,13 +3,14 @@
 use super::InstalledStoreApp;
 use crate::MainWindow;
 use easyhdr::error::{EasyHdrError, Result};
+use easyhdr::icons::Icon;
 use easyhdr::utils::{UpdateCheckResult, UpdateChecker};
 use slint::Color;
 use std::cell::RefCell;
 use std::path::PathBuf;
 
 /// Name and icon
-type FakeStoreApp = (&'static str, Option<Vec<u8>>);
+type FakeStoreApp = (&'static str, Option<Icon>);
 
 #[derive(Default)]
 struct Fake {

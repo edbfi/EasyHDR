@@ -1,19 +1,29 @@
 //! `EasyHDR` - Automatic HDR management for Windows
 //!
 //! Automatically toggles HDR on Windows displays when configured applications start/stop.
-//! Uses multi-threaded event-driven architecture with process monitoring and HDR control.
+//!
+//! Three threads work together, and only talk through the channel for [`event::AppEvent`]s:
+//!
+//! - [`monitor::ProcessMonitor`] reports watched applications that start and stop.
+//! - [`monitor::HdrStateMonitor`] reports changes of the displays.
+//! - [`controller::AppController`] handles all events in order. Nothing else switches HDR, so
+//!   nothing has to be locked while the displays take their time, and nothing waits for them.
+//!
+//! The GUI works with the [`library::AppLibrary`]: the applications, their icons and the settings.
+//! It tells both the monitor and the controller which applications to watch.
 
+pub mod app_dirs;
 pub mod config;
 pub mod controller;
 pub mod error;
+pub mod event;
 pub mod hdr;
+pub mod icons;
+pub mod library;
 pub mod monitor;
 pub mod utils;
 
 #[cfg(windows)]
 pub mod uwp;
-
-#[cfg(test)]
-pub(crate) mod test_utils;
 
 pub use error::{EasyHdrError, Result};

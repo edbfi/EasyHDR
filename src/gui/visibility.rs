@@ -1,8 +1,9 @@
 //! Showing the window, hiding it in the tray and exiting
 
 use super::window_state::Geometry;
-use super::{SharedController, app_list, icons, platform, read_config};
+use super::{SharedLibrary, app_list, icons, platform};
 use crate::MainWindow;
+use easyhdr::controller::ControllerHandle;
 use slint::{CloseRequestResponse, ComponentHandle, PlatformError, Timer, TimerMode, Weak};
 use std::cell::Cell;
 use std::rc::Rc;
@@ -17,7 +18,8 @@ const WATCH_INTERVAL: Duration = Duration::from_millis(50);
 /// minimizing. While it is hidden, there is nothing to watch, and the thread can sleep.
 pub(super) struct Visibility {
     window: Weak<MainWindow>,
-    controller: SharedController,
+    library: SharedLibrary,
+    controller: ControllerHandle,
     geometry: Geometry,
     watch: Timer,
     was_minimized: Cell<bool>,
@@ -28,12 +30,14 @@ pub(super) struct Visibility {
 impl Visibility {
     pub(super) fn connect(
         window: &MainWindow,
-        controller: &SharedController,
+        library: &SharedLibrary,
+        controller: ControllerHandle,
         geometry: &Geometry,
     ) -> Rc<Self> {
         let visibility = Rc::new(Self {
             window: window.as_weak(),
-            controller: controller.clone(),
+            library: library.clone(),
+            controller,
             geometry: geometry.clone(),
             watch: Timer::default(),
             was_minimized: Cell::new(false),
@@ -79,8 +83,8 @@ impl Visibility {
         };
         info!("Opening the window");
         if !window.window().is_visible() {
-            icons::reload(&self.controller);
-            app_list::refresh_icons(&window, &self.controller);
+            icons::load(&self.library);
+            app_list::refresh(&window, &self.library);
         }
         if let Err(e) = self.show() {
             error!("Failed to show the window: {e}");
@@ -101,9 +105,10 @@ impl Visibility {
         let is_minimized = window.window().is_minimized();
         if is_minimized
             && !self.was_minimized.get()
-            && read_config(&self.controller, |c| {
-                c.preferences.minimize_to_tray_on_minimize
-            })
+            && self
+                .library
+                .config
+                .read(|config| config.preferences.minimize_to_tray_on_minimize)
         {
             self.hide(window);
         }
@@ -119,9 +124,11 @@ impl Visibility {
 
     fn close(&self, window: &MainWindow) {
         self.geometry.remember(window);
-        if read_config(&self.controller, |c| {
-            c.preferences.minimize_to_tray_on_close
-        }) {
+        let stays_in_tray = self
+            .library
+            .config
+            .read(|config| config.preferences.minimize_to_tray_on_close);
+        if stays_in_tray {
             self.hide(window);
         } else {
             self.exit();
@@ -135,7 +142,7 @@ impl Visibility {
             warn!("Failed to hide window: {e}");
         }
         self.watch.stop();
-        icons::release(&self.controller);
+        icons::release(&self.library);
     }
 
     /// Save the window position, finish switching HDR off and end the process
@@ -144,8 +151,8 @@ impl Visibility {
     /// would not end the process promptly. All other changes are saved as they happen.
     fn exit(&self) {
         info!("Exiting");
-        self.geometry.save(&self.controller);
-        self.controller.lock().finish();
+        self.geometry.save(&self.library);
+        self.controller.finish();
         platform::exit();
     }
 

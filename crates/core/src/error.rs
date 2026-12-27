@@ -23,18 +23,6 @@ impl StringError {
 #[non_exhaustive]
 #[expect(missing_docs, reason = "the fields are self-explanatory")]
 pub enum IconCacheError {
-    /// Invalid icon data size (must be exactly 4096 bytes for 32x32 RGBA)
-    #[error("Invalid icon data size: expected 4096 bytes, got {actual}")]
-    InvalidIconSize { actual: usize },
-
-    /// Failed to create icon cache directory
-    #[error("Failed to create icon cache directory at {path}")]
-    CacheDirectoryCreationFailed {
-        path: PathBuf,
-        #[source]
-        source: std::io::Error,
-    },
-
     /// Failed to read cached icon file
     #[error("Failed to read cached icon for app {app_id} from {path}")]
     CacheReadError {
@@ -73,14 +61,6 @@ pub enum IconCacheError {
     #[error("Failed to remove cached icon for app {app_id} at {path}")]
     IconRemovalFailed {
         app_id: Uuid,
-        path: PathBuf,
-        #[source]
-        source: std::io::Error,
-    },
-
-    /// Failed to get file metadata for cache validation
-    #[error("Failed to get metadata for {path}")]
-    MetadataError {
         path: PathBuf,
         #[source]
         source: std::io::Error,

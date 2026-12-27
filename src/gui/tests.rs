@@ -1,19 +1,16 @@
 //! What happens when the user operates the window
 
 use super::platform;
-use super::test_support::{
-    TestApp, display, elapse, icon, program, state, store_app, store_app_with_icon,
-};
-use super::{icons, read_config, state_sync, store_app_picker};
+use super::test_support::{TestApp, display, elapse, icon, program, state, store_app};
+use super::{state_sync, store_app_picker};
 use crate::{
     Apps, Display, HdrStatus, MainWindow, Notice, Preferences, StoreAppPicker, UpdateState, Updates,
 };
-use easyhdr::config::MonitoredApp;
+use easyhdr::config::AppConfig;
 use easyhdr::controller::AppState;
 use slint::platform::duration_until_next_timer_update;
 use slint::platform::{Key, WindowEvent};
 use slint::{ComponentHandle, LogicalPosition, Model, Timer, TimerMode};
-use std::sync::mpsc;
 use std::time::Duration;
 
 const SECOND: Duration = Duration::from_secs(1);
@@ -52,7 +49,7 @@ fn open_picker(test: &mut TestApp) {
     test.click("Add Store app");
     store_app_picker::show_found(
         &test.window,
-        &test.controller,
+        &test.library,
         platform::installed_store_apps(),
     );
     test.settle();
@@ -67,9 +64,9 @@ fn the_window_says_whether_hdr_is_on_and_why() {
     assert!(test.shows(off));
     assert!(!displays(&test)[0].on);
 
-    let enshrouded = *test.controller.lock().config.read().monitored_apps[0].id();
+    let enshrouded = test.library.config.read(|c| (&c.monitored_apps[0]).into());
     test.receive(AppState {
-        active_apps: vec![enshrouded],
+        active_apps: [enshrouded].into(),
         ..state(true)
     });
     assert!(test.shows(
@@ -167,8 +164,11 @@ fn cancelling_the_file_dialog_changes_nothing() {
 fn the_switch_of_a_row_reacts_within_its_whole_target() {
     let mut test = TestApp::new(vec![program("mpv")]);
     let label = "Switch HDR for mpv";
-    let is_enabled =
-        |test: &TestApp| read_config(&test.controller, |c| c.monitored_apps[0].is_enabled());
+    let is_enabled = |test: &TestApp| {
+        test.library
+            .config
+            .read(|c| c.monitored_apps[0].is_enabled())
+    };
 
     for (x, y) in [
         (0.0, 0.0),
@@ -194,7 +194,7 @@ fn rows_keep_working_after_the_list_changed() {
     test.click("Switch HDR for c");
     test.click("Switch HDR for b");
 
-    let enabled = read_config(&test.controller, |config| {
+    let enabled = test.library.config.read(|config| {
         let apps = config.monitored_apps.iter();
         apps.map(|app| (app.display_name().to_string(), app.is_enabled()))
             .collect::<Vec<_>>()
@@ -204,8 +204,9 @@ fn rows_keep_working_after_the_list_changed() {
 
 #[test]
 fn removed_apps_can_be_restored_for_a_few_seconds() {
-    let apps = vec![program("a"), store_app_with_icon("b", 7), program("c")];
+    let apps = vec![program("a"), store_app("b"), program("c")];
     let mut test = TestApp::new(apps.clone());
+    test.library.icons.add(&apps[1], Some(icon(7)));
 
     test.click("Remove a");
     assert_eq!(notice(&test), "Removed a");
@@ -216,16 +217,14 @@ fn removed_apps_can_be_restored_for_a_few_seconds() {
     test.click("Undo");
     assert_eq!(listed(&test), ["a", "b", "c"]);
     assert_eq!(notice(&test), "");
-    let mut restored = read_config(&test.controller, |config| config.monitored_apps.clone());
+    let mut restored = test
+        .library
+        .config
+        .read(|config| config.monitored_apps.clone());
     restored.sort_by_key(|app| app.display_name().to_string());
     assert_eq!(restored, apps);
     // The icon is back on the disk as well
-    let saved = test.saved_config();
-    let icon_of_b = saved
-        .monitored_apps
-        .iter()
-        .find(|app| app.display_name() == "b");
-    assert_eq!(icon_of_b.unwrap().icon_data(), Some(icon(7).as_slice()));
+    assert_eq!(test.saved_icon(&apps[1]), Some(icon(7)));
 }
 
 #[test]
@@ -371,8 +370,8 @@ fn starting_with_windows_is_taken_back_if_it_cannot_be_saved() {
 
     assert_eq!(platform::auto_start(), Some(false));
     assert!(!test.is_checked(label));
-    let controller = test.controller.lock();
-    assert!(!controller.config.read().preferences.auto_start);
+    let auto_start = test.library.config.read(|c| c.preferences.auto_start);
+    assert!(!auto_start);
 }
 
 #[test]
@@ -429,7 +428,8 @@ fn the_window_behind_a_dialog_is_out_of_reach() {
     }
 
     assert_eq!(listed(&test), ["a"]);
-    assert!(read_config(&test.controller, |c| c.monitored_apps[0].is_enabled()));
+    let is_enabled = |c: &AppConfig| c.monitored_apps[0].is_enabled();
+    assert!(test.library.config.read(is_enabled));
     assert!(test.find("Cancel").is_none());
     assert!(test.find("Close").is_some());
 }
@@ -520,16 +520,11 @@ fn background_threads_reach_the_window_through_its_event_loop() {
         assert!(!picker.get_loading());
         assert_eq!(picker.get_error(), "Access is denied");
 
-        // The controller sends more states than fit into the channel, while it holds the lock that
-        // the window needs to apply them
-        let (sender, receiver) = mpsc::sync_channel(1);
-        let states = state_sync::announce(&test.window, receiver);
-        state_sync::connect(&test.window, &test.controller, platform::TrayIcon, states);
-        let controller = test.controller.clone();
+        let (send, states) = state_sync::channel(&test.window);
+        state_sync::connect(&test.window, &test.library, platform::TrayIcon, states);
         let sending = std::thread::spawn(move || {
-            let _lock = controller.lock();
-            for hdr_on in [false, false, false, false, true] {
-                sender.send(state(hdr_on)).unwrap();
+            for hdr_on in [false, false, true] {
+                send(state(hdr_on));
             }
         });
         let is_on = |window: &MainWindow| {
@@ -561,10 +556,7 @@ fn store_apps_are_added_with_their_icon() {
     assert_eq!(row.icon.size().width, 32);
     // The only place to load it from after a restart
     let saved = test.saved_config();
-    assert_eq!(
-        saved.monitored_apps[0].icon_data(),
-        Some(icon(9).as_slice())
-    );
+    assert_eq!(test.saved_icon(&saved.monitored_apps[0]), Some(icon(9)));
 }
 
 #[test]
@@ -636,7 +628,7 @@ fn a_failed_search_for_apps_can_be_repeated() {
     platform::install_store_apps(vec![]);
     store_app_picker::show_found(
         &test.window,
-        &test.controller,
+        &test.library,
         platform::installed_store_apps(),
     );
     test.settle();
@@ -713,9 +705,9 @@ fn exiting_from_the_tray_saves_how_the_window_was_before() {
 
 #[test]
 fn closing_hides_or_exits_as_configured() {
-    let photos = store_app_with_icon("Photos", 3);
+    let photos = store_app("Photos");
     let mut test = TestApp::new(vec![photos.clone()]);
-    icons::save(&photos);
+    test.library.icons.add(&photos, Some(icon(3)));
     let setting = "Keep running in the tray when I close the window";
     test.click("Settings");
     test.click(setting);
@@ -725,15 +717,7 @@ fn closing_hides_or_exits_as_configured() {
     window.window().dispatch_event(WindowEvent::CloseRequested);
     assert!(!window.window().is_visible());
     assert!(!platform::has_exited());
-    let has_icon = |test: &TestApp| {
-        read_config(&test.controller, |config| {
-            let icon = config
-                .monitored_apps
-                .first()
-                .and_then(MonitoredApp::icon_data);
-            icon.is_some()
-        })
-    };
+    let has_icon = |test: &TestApp| test.library.icons.get(photos.id()).is_some();
     assert!(!has_icon(&test));
 
     window.invoke_open();

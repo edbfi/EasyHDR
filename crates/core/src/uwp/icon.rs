@@ -1,35 +1,24 @@
-//! Icons of UWP packages, as 32x32 RGBA.
+//! Icons of UWP packages.
 //!
 //! Package directories are protected, so icons that cannot be read are normal and become a
 //! placeholder.
 
 use crate::error::{EasyHdrError, Result};
-use crate::utils::rgba_icon;
+use crate::icons::Icon;
 use image::{RgbaImage, imageops};
-use std::path::Path;
-use tracing::{debug, warn};
+use tracing::warn;
 use windows::Storage::Streams::{DataReader, RandomAccessStreamReference};
 
 const MAX_LOGO_BYTES: u64 = 10_000_000;
 
-/// Load a logo file. Returns a placeholder if that fails.
-pub fn extract_icon(logo_path: &Path) -> Result<Vec<u8>> {
-    let icon = std::fs::read(logo_path)
-        .map_err(EasyHdrError::from)
-        .and_then(|logo| decode(&logo));
-    Ok(icon.unwrap_or_else(|e| {
-        debug!("Using a placeholder for the logo {logo_path:?}: {e}");
-        rgba_icon::placeholder()
-    }))
-}
-
 /// Load a logo from a package. Returns a placeholder if that fails.
-pub fn extract_icon_from_stream(stream_ref: &RandomAccessStreamReference) -> Result<Vec<u8>> {
-    let icon = read(stream_ref).and_then(|logo| decode(&logo));
-    Ok(icon.unwrap_or_else(|e| {
-        warn!("Using a placeholder for a package logo: {e}");
-        rgba_icon::placeholder()
-    }))
+pub fn load_logo(stream_ref: &RandomAccessStreamReference) -> Icon {
+    read(stream_ref)
+        .and_then(|logo| decode(&logo))
+        .unwrap_or_else(|e| {
+            warn!("Using a placeholder for a package logo: {e}");
+            Icon::placeholder()
+        })
 }
 
 fn read(stream_ref: &RandomAccessStreamReference) -> Result<Vec<u8>> {
@@ -49,10 +38,10 @@ fn read(stream_ref: &RandomAccessStreamReference) -> Result<Vec<u8>> {
     Ok(logo)
 }
 
-fn decode(logo: &[u8]) -> Result<Vec<u8>> {
+fn decode(logo: &[u8]) -> Result<Icon> {
     let image = image::load_from_memory(logo)
         .map_err(|e| EasyHdrError::UwpIconExtractionError(e.to_string()))?;
-    Ok(rgba_icon::from_image(crop_transparent_padding(
+    Ok(Icon::from_image(&crop_transparent_padding(
         image.into_rgba8(),
     )))
 }
@@ -87,8 +76,8 @@ fn crop_transparent_padding(image: RgbaImage) -> RgbaImage {
 #[expect(clippy::unwrap_used)]
 mod tests {
     use super::*;
-    use crate::test_utils::create_test_dir;
-    use image::Rgba;
+    use image::{ImageFormat, Rgba};
+    use std::io::Cursor;
 
     const RED: Rgba<u8> = Rgba([255, 0, 0, 255]);
 
@@ -105,24 +94,17 @@ mod tests {
 
     #[test]
     fn logos_fill_the_icon() {
-        let dir = create_test_dir();
-        let logo_path = dir.path().join("logo.png");
-        padded(48, (16, 16), (16, 16)).save(&logo_path).unwrap();
-        assert_eq!(extract_icon(&logo_path).unwrap(), RED.0.repeat(32 * 32));
+        let mut logo = Cursor::new(Vec::new());
+        padded(48, (16, 16), (16, 16))
+            .write_to(&mut logo, ImageFormat::Png)
+            .unwrap();
+        let icon = decode(logo.get_ref()).unwrap();
+        assert_eq!(icon.as_rgba().as_slice(), RED.0.repeat(32 * 32));
     }
 
     #[test]
-    fn unreadable_logos_become_the_placeholder() {
-        let dir = create_test_dir();
-        let logo_path = dir.path().join("logo.png");
-        std::fs::write(&logo_path, "not a PNG").unwrap();
-        for path in [
-            logo_path.as_path(),
-            Path::new("/nonexistent/icon.png"),
-            Path::new(r"C:\System Volume Information\test.png"),
-        ] {
-            assert_eq!(extract_icon(path).unwrap(), rgba_icon::placeholder());
-        }
+    fn unreadable_logos_are_errors() {
+        assert!(decode(b"not a PNG").is_err());
     }
 
     #[test]

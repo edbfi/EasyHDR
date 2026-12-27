@@ -6,8 +6,9 @@
 use super::app_tracker::AppTracker;
 use super::process_list::{self, ProcessList};
 use super::process_records::Process;
-use super::{AppEvent, AppIdentifier, WatchList, WatchedApps};
+use super::{AppIdentifier, WatchList, WatchedApps};
 use crate::error::Result;
+use crate::event::AppEvent;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, mpsc};
 use std::thread::{self, JoinHandle};
@@ -38,7 +39,7 @@ pub(super) trait ProcessSource: Send {
 /// Scans the running processes and reports the monitored ones that start and stop
 pub struct ProcessMonitor {
     watch_list: Arc<WatchList>,
-    event_sender: mpsc::SyncSender<AppEvent>,
+    event_sender: mpsc::Sender<AppEvent>,
     source: Box<dyn ProcessSource>,
     tracker: AppTracker,
     /// Whether the last scan failed, to log only the first one of several failures
@@ -48,16 +49,13 @@ pub struct ProcessMonitor {
 
 impl ProcessMonitor {
     /// Create a monitor with an empty watch list.
-    pub fn new(event_sender: mpsc::SyncSender<AppEvent>) -> Self {
+    pub fn new(event_sender: mpsc::Sender<AppEvent>) -> Self {
         Self::with_source(event_sender, Box::new(ProcessList::default()))
     }
 
-    fn with_source(
-        event_sender: mpsc::SyncSender<AppEvent>,
-        source: Box<dyn ProcessSource>,
-    ) -> Self {
+    fn with_source(event_sender: mpsc::Sender<AppEvent>, source: Box<dyn ProcessSource>) -> Self {
         Self {
-            watch_list: Arc::default(),
+            watch_list: Arc::new(WatchList::new(event_sender.clone())),
             event_sender,
             source,
             tracker: AppTracker::default(),
@@ -224,29 +222,46 @@ mod tests {
             exe_path: format!("C:\\test\\{process_name}.exe").into(),
             process_name: process_name.to_string(),
             enabled,
-            icon_data: None,
         })
     }
 
-    fn started(generation: u64, name: &str) -> AppEvent {
-        AppEvent::Process {
-            event: ProcessEvent::Started(AppIdentifier::Win32(name.into())),
-            generation,
+    fn started(generation: u64, name: &str) -> (u64, ProcessEvent) {
+        let app = AppIdentifier::Win32(name.into());
+        (generation, ProcessEvent::Started(app))
+    }
+
+    fn stopped(generation: u64, name: &str) -> (u64, ProcessEvent) {
+        let app = AppIdentifier::Win32(name.into());
+        (generation, ProcessEvent::Stopped(app))
+    }
+
+    /// What a monitor reports about processes, with the generation of the watch list
+    struct Events(mpsc::Receiver<AppEvent>);
+
+    impl Events {
+        fn next(&self) -> (u64, ProcessEvent) {
+            loop {
+                let event = self.0.recv_timeout(TIMEOUT).unwrap();
+                if let AppEvent::Process { event, generation } = event {
+                    return (generation, event);
+                }
+            }
+        }
+
+        fn queued(&self) -> Vec<(u64, ProcessEvent)> {
+            let process_event = |event| match event {
+                AppEvent::Process { event, generation } => Some((generation, event)),
+                _ => None,
+            };
+            self.0.try_iter().filter_map(process_event).collect()
         }
     }
 
-    fn stopped(generation: u64, name: &str) -> AppEvent {
-        AppEvent::Process {
-            event: ProcessEvent::Stopped(AppIdentifier::Win32(name.into())),
-            generation,
-        }
-    }
-
-    fn monitor(source: &FakeSource) -> (ProcessMonitor, mpsc::Receiver<AppEvent>) {
-        let (tx, rx) = mpsc::sync_channel(32);
+    fn monitor(source: &FakeSource) -> (ProcessMonitor, Events) {
+        let (tx, rx) = mpsc::channel();
         (
             ProcessMonitor::with_source(tx, Box::new(source.clone())),
-            rx,
+            Events(rx),
         )
     }
 
@@ -257,21 +272,21 @@ mod tests {
         let (mut monitor, events) = monitor(&source);
         monitor.watch_list().set_apps(&[app("App", true)]);
         monitor.poll().unwrap();
-        assert_eq!(events.try_iter().collect::<Vec<_>>(), [started(1, "app")]);
+        assert_eq!(events.queued(), [started(1, "app")]);
 
         source.truncate();
         for _ in 0..3 {
             assert!(monitor.poll().is_err());
         }
-        assert_eq!(events.try_iter().count(), 0);
+        assert_eq!(events.queued(), []);
 
         // Still known as running, so it is neither announced again nor forgotten
         source.set(&["App.exe"]);
         monitor.poll().unwrap();
-        assert_eq!(events.try_iter().count(), 0);
+        assert_eq!(events.queued(), []);
         source.set(&["other.exe"]);
         monitor.poll().unwrap();
-        assert_eq!(events.try_iter().collect::<Vec<_>>(), [stopped(1, "app")]);
+        assert_eq!(events.queued(), [stopped(1, "app")]);
     }
 
     #[test]
@@ -284,9 +299,9 @@ mod tests {
         source.wait_for_scans(3);
 
         source.set(&["app.exe"]);
-        assert_eq!(events.recv_timeout(TIMEOUT).unwrap(), started(1, "app"));
+        assert_eq!(events.next(), started(1, "app"));
         source.set(&["other.exe"]);
-        assert_eq!(events.recv_timeout(TIMEOUT).unwrap(), stopped(1, "app"));
+        assert_eq!(events.next(), stopped(1, "app"));
     }
 
     #[test]
@@ -300,7 +315,7 @@ mod tests {
         assert_eq!(source.scans(), 0);
 
         watch_list.set_apps(&[app("app", true)]);
-        assert_eq!(events.recv_timeout(TIMEOUT).unwrap(), started(2, "app"));
+        assert_eq!(events.next(), started(2, "app"));
 
         watch_list.set_apps(&[]);
         // A scan may have been under way
@@ -317,10 +332,10 @@ mod tests {
         let watch_list = monitor.watch_list();
         watch_list.set_apps(&[app("app1", true)]);
         monitor.start();
-        assert_eq!(events.recv_timeout(TIMEOUT).unwrap(), started(1, "app1"));
+        assert_eq!(events.next(), started(1, "app1"));
 
         watch_list.set_apps(&[app("app2", true)]);
-        assert_eq!(events.recv_timeout(TIMEOUT).unwrap(), started(2, "app2"));
+        assert_eq!(events.next(), started(2, "app2"));
         assert_eq!(source.scans(), 2);
     }
 
@@ -342,17 +357,11 @@ mod tests {
             count
         }
 
-        let (tx, _rx) = mpsc::sync_channel(32);
+        let (tx, _rx) = mpsc::channel();
         let mut monitor = ProcessMonitor::new(tx);
         // Processes are only opened if a UWP app is watched
-        monitor.watch_list().set_apps(&[MonitoredApp::Uwp(UwpApp {
-            id: Uuid::new_v4(),
-            display_name: "Test".to_string(),
-            package_family_name: "Test.App_8wekyb3d8bbwe".to_string(),
-            app_id: "App".to_string(),
-            enabled: true,
-            icon_data: None,
-        })]);
+        let uwp_app = UwpApp::new("Test", "Test.App_8wekyb3d8bbwe", "App");
+        monitor.watch_list().set_apps(&[MonitoredApp::Uwp(uwp_app)]);
         monitor.poll().unwrap();
 
         let before = handle_count();
@@ -373,12 +382,12 @@ mod tests {
         let own_path = std::env::current_exe().unwrap();
         let own_name = own_path.file_stem().unwrap().to_str().unwrap();
 
-        let (tx, events) = mpsc::sync_channel(32);
+        let (tx, events) = mpsc::channel();
         let mut monitor = ProcessMonitor::new(tx);
         monitor.watch_list().set_apps(&[app(own_name, true)]);
         monitor.poll().unwrap();
         assert_eq!(
-            events.try_iter().collect::<Vec<_>>(),
+            Events(events).queued(),
             [started(1, &own_name.to_lowercase())]
         );
     }

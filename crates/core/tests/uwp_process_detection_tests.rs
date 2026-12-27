@@ -10,7 +10,8 @@
 
 use easyhdr::{
     config::{MonitoredApp, UwpApp, Win32App},
-    monitor::{AppEvent, AppIdentifier, ProcessEvent, ProcessMonitor},
+    event::AppEvent,
+    monitor::{AppIdentifier, ProcessEvent, ProcessMonitor},
 };
 use std::process::Command;
 use std::sync::mpsc;
@@ -31,7 +32,6 @@ fn calculator_app(enabled: bool) -> MonitoredApp {
         package_family_name: CALCULATOR.to_string(),
         app_id: "App".to_string(),
         enabled,
-        icon_data: None,
     })
 }
 
@@ -42,12 +42,11 @@ fn notepad_app() -> MonitoredApp {
         exe_path: "C:\\Windows\\notepad.exe".into(),
         process_name: "notepad".to_string(),
         enabled: true,
-        icon_data: None,
     })
 }
 
 fn start_monitor(apps: &[MonitoredApp]) -> mpsc::Receiver<AppEvent> {
-    let (tx, rx) = mpsc::sync_channel(32);
+    let (tx, rx) = mpsc::channel();
     let monitor = ProcessMonitor::new(tx);
     monitor.watch_list().set_apps(apps);
     monitor.start();
@@ -115,6 +114,9 @@ fn test_mixed_win32_and_uwp_detection() {
 fn test_disabled_uwp_app_not_monitored() {
     let events = start_monitor(&[calculator_app(false)]);
     launch_calculator();
-    let event = events.recv_timeout(Duration::from_secs(3));
-    assert!(event.is_err(), "unexpected event: {event:?}");
+    std::thread::sleep(Duration::from_secs(3));
+    let reported = events
+        .try_iter()
+        .find(|event| matches!(event, AppEvent::Process { .. }));
+    assert!(reported.is_none(), "unexpected event: {reported:?}");
 }

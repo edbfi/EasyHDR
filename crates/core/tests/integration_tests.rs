@@ -1,13 +1,12 @@
 //! Integration tests for the interaction of the monitors and the application controller
 
 use easyhdr::{
-    config::{AppConfig, MonitoredApp, Win32App},
-    controller::AppController,
+    config::{MonitoredApp, Win32App},
+    controller::{AppController, ControllerHandle},
     hdr::NullHdrControl,
     monitor::ProcessMonitor,
 };
-use parking_lot::Mutex;
-use std::sync::{Arc, mpsc};
+use std::sync::mpsc;
 use std::time::Duration;
 use uuid::Uuid;
 
@@ -17,35 +16,39 @@ use uuid::Uuid;
 fn running_app_switches_hdr_on() {
     let exe_path = std::env::current_exe().expect("the path of the test is known");
     let process_name = exe_path.file_stem().expect("the test has a name");
-    let id = Uuid::new_v4();
-    let config = AppConfig {
-        monitored_apps: vec![MonitoredApp::Win32(Win32App {
-            id,
-            display_name: "This test".to_string(),
-            process_name: process_name.to_string_lossy().into_owned(),
-            exe_path: exe_path.clone(),
-            enabled: true,
-            icon_data: None,
-        })],
-        ..Default::default()
+    let app = MonitoredApp::Win32(Win32App {
+        id: Uuid::new_v4(),
+        display_name: "This test".to_string(),
+        process_name: process_name.to_string_lossy().into_owned(),
+        exe_path: exe_path.clone(),
+        enabled: true,
+    });
+
+    let (event_sender, events) = mpsc::channel();
+    let (state_sender, states) = mpsc::channel();
+    let monitor = ProcessMonitor::new(event_sender.clone());
+    let watch_list = monitor.watch_list();
+    AppController::new(Box::new(NullHdrControl::default()), move |state| {
+        // The test ends before the controller does
+        let _ = state_sender.send(state);
+    })
+    .spawn(events);
+    monitor.start();
+    let next_state = || {
+        states
+            .recv_timeout(Duration::from_secs(10))
+            .expect("the controller sends a state")
     };
 
-    let (event_tx, event_rx) = mpsc::sync_channel(32);
-    let (state_tx, state_rx) = mpsc::sync_channel(32);
-    let monitor = ProcessMonitor::new(event_tx.clone());
-    let controller = AppController::new(
-        config,
-        state_tx,
-        event_tx,
-        monitor.watch_list(),
-        Box::new(NullHdrControl::default()),
-    );
-    AppController::spawn_event_loop(Arc::new(Mutex::new(controller)), event_rx);
-    monitor.start();
+    watch_list.set_apps(std::slice::from_ref(&app));
+    let state = next_state();
+    assert!(!state.hdr_enabled && !state.is_running(&app));
+    let state = next_state();
+    assert!(state.hdr_enabled && state.is_running(&app));
 
-    let state = state_rx
-        .recv_timeout(Duration::from_secs(10))
-        .expect("the running app is reported");
-    assert!(state.hdr_enabled);
-    assert_eq!(state.active_apps, [id]);
+    // Switches HDR off at once, so nothing is left to do at the end
+    watch_list.set_apps(&[]);
+    assert!(!next_state().is_running(&app));
+    ControllerHandle::new(event_sender).finish();
+    assert!(!next_state().hdr_enabled);
 }

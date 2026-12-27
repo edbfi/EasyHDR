@@ -24,29 +24,13 @@ mod window_state;
 pub use gui_controller::GuiController;
 
 use crate::MainWindow;
-use easyhdr::config::AppConfig;
-use easyhdr::controller::AppController;
 use easyhdr::error::EasyHdrError;
-use parking_lot::Mutex;
+use easyhdr::library::AppLibrary;
 use slint::ComponentHandle;
 use std::error::Error;
 use std::sync::Arc;
 
-type SharedController = Arc<Mutex<AppController>>;
-
-/// Read from the config, holding the controller lock only while `read` runs
-fn read_config<T>(controller: &SharedController, read: impl FnOnce(&AppConfig) -> T) -> T {
-    let controller = controller.lock();
-    let config = controller.config.read();
-    read(&config)
-}
-
-/// Change the config, holding the controller lock only while `update` runs
-fn update_config<T>(controller: &SharedController, update: impl FnOnce(&mut AppConfig) -> T) -> T {
-    let controller = controller.lock();
-    let mut config = controller.config.write();
-    update(&mut config)
-}
+type SharedLibrary = Arc<AppLibrary>;
 
 /// What went wrong, without the technical category that `error` starts with
 fn reason(error: &EasyHdrError) -> String {

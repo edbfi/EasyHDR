@@ -1,28 +1,27 @@
 //! Settings dialog, which applies every change at once
 
-use super::{SharedController, not_saved, platform, read_config, reason, with_window};
+use super::{SharedLibrary, not_saved, platform, reason, with_window};
 use crate::{IconReload, MainWindow, PreferenceValues, Preferences, UpdateState, Updates};
-use easyhdr::config::{ConfigManager, UserPreferences};
-use easyhdr::error::Result;
+use easyhdr::config::UserPreferences;
 use slint::ComponentHandle;
 use tracing::{info, warn};
 
-pub(super) fn connect(window: &MainWindow, controller: &SharedController) {
+pub(super) fn connect(window: &MainWindow, library: &SharedLibrary) {
     let preferences = window.global::<Preferences>();
 
-    let shared = controller.clone();
+    let shared = library.clone();
     preferences.on_opened(with_window(window, move |window| show(window, &shared)));
 
-    let controller = controller.clone();
+    let library = library.clone();
     preferences.on_apply(with_window(window, move |window| {
-        apply(window, &controller);
+        apply(window, &library);
     }));
 }
 
 /// Fill the dialog
-fn show(window: &MainWindow, controller: &SharedController) {
+fn show(window: &MainWindow, library: &SharedLibrary) {
     let preferences = window.global::<Preferences>();
-    preferences.set_values(read_config(controller, |c| values(&c.preferences)));
+    preferences.set_values(library.config.read(|config| values(&config.preferences)));
     preferences.set_error("".into());
     if preferences.get_icon_reload() == IconReload::Done {
         preferences.set_icon_reload(IconReload::Idle);
@@ -41,12 +40,12 @@ pub(super) fn show_error(window: &MainWindow, error: &str) {
     window.global::<Preferences>().set_error(error.into());
 }
 
-fn apply(window: &MainWindow, controller: &SharedController) {
+fn apply(window: &MainWindow, library: &SharedLibrary) {
     show_error(window, "");
     let preferences = window.global::<Preferences>();
     let mut values = preferences.get_values();
 
-    let auto_start = read_config(controller, |config| config.preferences.auto_start);
+    let auto_start = library.config.read(|config| config.preferences.auto_start);
     let changes_auto_start = values.auto_start != auto_start;
     if changes_auto_start && let Err(e) = platform::set_auto_start(values.auto_start) {
         warn!("Failed to change auto-start: {e}");
@@ -56,28 +55,26 @@ fn apply(window: &MainWindow, controller: &SharedController) {
         return;
     }
 
-    if let Err(e) = save(controller, &values) {
+    info!("Saving settings: {values:?}");
+    let save = |values: &PreferenceValues| {
+        library
+            .config
+            .update(|config| store(values, &mut config.preferences))
+    };
+    if let Err(e) = save(&values) {
         warn!("Failed to save settings: {e}");
         // Windows would remember this one, unlike EasyHDR, so take it back
         if changes_auto_start && platform::set_auto_start(auto_start).is_ok() {
             values.auto_start = auto_start;
-            store(&values, &mut controller.lock().config.write().preferences);
+            if let Err(e) = save(&values) {
+                warn!("Failed to save settings again: {e}");
+            }
             preferences.set_values(values);
             show_error(window, &format!("Nothing was changed. {}", reason(&e)));
         } else {
             show_error(window, &not_saved(&e));
         }
     }
-}
-
-/// Change the preferences, which stay in effect until exit even if writing them to disk fails
-fn save(controller: &SharedController, values: &PreferenceValues) -> Result<()> {
-    let controller = controller.lock();
-    store(values, &mut controller.config.write().preferences);
-
-    let config = controller.config.read();
-    info!("Saving settings: {:?}", config.preferences);
-    ConfigManager::save(&config)
 }
 
 fn values(preferences: &UserPreferences) -> PreferenceValues {

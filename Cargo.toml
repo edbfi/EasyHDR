@@ -56,7 +56,6 @@ slint = { version = "1.19.1", features = ["renderer-skia"] }
 
 anyhow = "1.0.103"  # 1.0.103+ fixes RUSTSEC-2026-0190 (unsound Error::downcast_mut)
 image.workspace = true
-parking_lot.workspace = true
 semver.workspace = true
 tracing.workspace = true
 uuid.workspace = true

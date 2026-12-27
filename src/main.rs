@@ -19,18 +19,20 @@ mod gui;
 
 use anyhow::{Context, Result, ensure};
 use easyhdr::{
-    config::{AppConfig, ConfigManager},
-    controller::AppController,
+    app_dirs::AppDirs,
+    config::{ConfigFile, ConfigStore},
+    controller::{AppController, ControllerHandle},
     error::{EasyHdrError, get_user_friendly_error},
     hdr::{HdrController, WindowsVersion, version},
+    icons::IconStore,
+    library::AppLibrary,
     monitor::{HdrStateMonitor, ProcessMonitor},
     utils::{
         self, AutoStartManager, memory_profiler,
-        startup_profiler::{self, StartupPhase},
+        startup_profiler::{StartupPhase, StartupProfiler},
     },
 };
 use gui::GuiController;
-use parking_lot::Mutex;
 use std::sync::{Arc, mpsc};
 use tracing::{error, info, warn};
 
@@ -40,15 +42,13 @@ slint::include_modules!();
 /// Minimum supported Windows build number (Windows 10 21H2)
 const MIN_WINDOWS_BUILD: u32 = 19044;
 
-/// Events that may queue up between two threads before the sender has to wait
-const CHANNEL_CAPACITY: usize = 32;
-
 /// Initializes `EasyHDR` and runs the application event loop.
 fn main() -> Result<()> {
-    let profiler = startup_profiler::get_profiler();
+    let mut profiler = StartupProfiler::start();
     profiler.record_phase(StartupPhase::AppStart);
 
-    utils::init_logging().context("Failed to initialize logging system")?;
+    let dirs = AppDirs::of_user();
+    utils::init_logging(dirs.root()).context("Failed to initialize logging system")?;
     profiler.record_phase(StartupPhase::LoggingInit);
     info!("EasyHDR v{} starting...", env!("CARGO_PKG_VERSION"));
 
@@ -72,21 +72,24 @@ fn main() -> Result<()> {
     }
     profiler.record_phase(StartupPhase::VersionDetection);
 
-    let config = ConfigManager::load().context("Failed to load application configuration")?;
+    let config = ConfigStore::open(ConfigFile::new(dirs.config_file()))
+        .context("Failed to load application configuration")?;
+    let (apps, auto_start) =
+        config.read(|config| (config.monitored_apps.clone(), config.preferences.auto_start));
+    info!("Configuration loaded with {} monitored apps", apps.len());
+    let icons = IconStore::new(dirs.icon_cache());
+    icons.load(&apps);
+    #[cfg(windows)]
+    icons.load_from_packages(&apps);
     profiler.record_phase(StartupPhase::ConfigLoad);
-    info!(
-        "Configuration loaded with {} monitored apps",
-        config.monitored_apps.len()
-    );
 
     // The executable may have moved since the entry was written
-    if config.preferences.auto_start
-        && let Err(e) = AutoStartManager::enable()
-    {
+    if auto_start && let Err(e) = AutoStartManager::enable() {
         warn!("Failed to update the auto-start entry: {e}");
     }
 
-    let (process_monitor, gui_controller) = initialize_components(config).unwrap_or_else(|e| {
+    let components = initialize_components(config, icons, &mut profiler);
+    let (process_monitor, library, gui_controller) = components.unwrap_or_else(|e| {
         error!("Failed to initialize components: {e:#}");
         let message = e
             .downcast_ref::<EasyHdrError>()
@@ -97,7 +100,7 @@ fn main() -> Result<()> {
         ))
     });
     profiler.record_phase(StartupPhase::GuiDisplay);
-    memory_profiler::get_profiler().log_stats();
+    memory_profiler::log_usage(library.icons.usage());
 
     process_monitor.start();
     profiler.record_phase(StartupPhase::AppReady);
@@ -109,7 +112,7 @@ fn main() -> Result<()> {
         .run()
         .context("GUI event loop terminated with error")?;
 
-    memory_profiler::get_profiler().log_stats();
+    memory_profiler::log_usage(library.icons.usage());
     info!("EasyHDR shutting down");
     Ok(())
 }
@@ -132,41 +135,36 @@ fn verify_windows_version() -> Result<()> {
 
 /// Creates and connects all components, and starts the background threads other than the process
 /// monitor.
-fn initialize_components(config: AppConfig) -> Result<(ProcessMonitor, GuiController)> {
-    let profiler = startup_profiler::get_profiler();
-
+fn initialize_components(
+    config: ConfigStore,
+    icons: IconStore,
+    profiler: &mut StartupProfiler,
+) -> Result<(ProcessMonitor, Arc<AppLibrary>, GuiController)> {
     let displays = HdrController::new().context("Failed to create HDR controller")?;
+    let hdr = HdrController::new().context("Failed to create HDR controller")?;
     profiler.record_phase(StartupPhase::HdrControllerInit);
     log_displays(&displays);
 
-    let (event_tx, event_rx) = mpsc::sync_channel(CHANNEL_CAPACITY);
-    let (app_state_tx, app_state_rx) = mpsc::sync_channel(CHANNEL_CAPACITY);
+    // Everything that the controller reacts to
+    let (event_sender, events) = mpsc::channel();
 
-    let process_monitor = ProcessMonitor::new(event_tx.clone());
+    let process_monitor = ProcessMonitor::new(event_sender.clone());
     profiler.record_phase(StartupPhase::ProcessMonitorInit);
 
-    let hdr_state_monitor = HdrStateMonitor::new(Box::new(displays), event_tx.clone());
+    let hdr_state_monitor = HdrStateMonitor::new(Box::new(displays), event_sender.clone());
     profiler.record_phase(StartupPhase::HdrMonitorInit);
 
-    let hdr = HdrController::new().context("Failed to create HDR controller")?;
-    let app_controller = Arc::new(Mutex::new(AppController::new(
-        config,
-        app_state_tx,
-        event_tx,
-        process_monitor.watch_list(),
-        Box::new(hdr),
-    )));
-    profiler.record_phase(StartupPhase::AppControllerInit);
-
-    let gui_controller = GuiController::new(Arc::clone(&app_controller), app_state_rx)
+    let library = Arc::new(AppLibrary::new(config, icons, process_monitor.watch_list()));
+    let controller = ControllerHandle::new(event_sender);
+    let (gui_controller, send_state) = GuiController::new(Arc::clone(&library), controller)
         .context("Failed to create GUI controller")?;
     profiler.record_phase(StartupPhase::GuiControllerInit);
 
-    AppController::spawn_event_loop(Arc::clone(&app_controller), event_rx);
-    app_controller.lock().send_initial_state();
+    AppController::new(Box::new(hdr), send_state).spawn(events);
+    profiler.record_phase(StartupPhase::AppControllerInit);
     hdr_state_monitor.start();
 
-    Ok((process_monitor, gui_controller))
+    Ok((process_monitor, library, gui_controller))
 }
 
 /// Logs the displays and their HDR state, for diagnosing problems from a log file.

@@ -1,11 +1,13 @@
-//! The applications to watch, shared between the application controller and the process monitor.
+//! The applications to watch, as the library tells the process monitor and the controller.
 
 use crate::config::MonitoredApp;
+use crate::event::AppEvent;
 use parking_lot::{Condvar, Mutex};
 use std::collections::HashSet;
 use std::fmt;
-use std::sync::Arc;
+use std::sync::{Arc, mpsc};
 use std::time::Duration;
+use tracing::{debug, warn};
 
 /// Identifies a monitored application among the running processes
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -44,14 +46,27 @@ pub struct WatchedApps {
 }
 
 /// The current watch list
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct WatchList {
     apps: Mutex<WatchedApps>,
     changed: Condvar,
+    event_sender: mpsc::Sender<AppEvent>,
 }
 
 impl WatchList {
+    /// Create an empty list, which announces its changes to the receiver of `event_sender`.
+    pub fn new(event_sender: mpsc::Sender<AppEvent>) -> Self {
+        Self {
+            apps: Mutex::default(),
+            changed: Condvar::new(),
+            event_sender,
+        }
+    }
+
     /// Watch the enabled ones of `apps` from now on, and wake up the process monitor.
+    ///
+    /// The controller hears of the new list before the process monitor can use it. It therefore
+    /// knows the list that a process event is based on, or one that has replaced it.
     pub fn set_apps(&self, apps: &[MonitoredApp]) {
         let identifiers = apps
             .iter()
@@ -62,6 +77,12 @@ impl WatchList {
             let mut current = self.apps.lock();
             current.identifiers = Arc::new(identifiers);
             current.generation += 1;
+            debug!("Watching {} application(s)", current.identifiers.len());
+            // The process monitor waits for the lock, and an unbounded channel never blocks
+            let event = AppEvent::WatchListChanged(current.clone());
+            if self.event_sender.send(event).is_err() {
+                warn!("Nothing reacts to the watch list, because the controller is gone");
+            }
         }
         self.changed.notify_all();
     }

@@ -30,12 +30,13 @@ mod fake;
 #[cfg(test)]
 pub use fake::*;
 
+use easyhdr::icons::Icon;
+
 /// Store app found on this computer, in a form that can move between threads
 pub struct InstalledStoreApp {
     pub package_family_name: String,
     pub app_id: String,
     pub display_name: String,
     pub publisher: String,
-    /// 32x32 RGBA
-    pub icon: Option<Vec<u8>>,
+    pub icon: Option<Icon>,
 }

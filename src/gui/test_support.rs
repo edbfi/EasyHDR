@@ -1,27 +1,27 @@
-//! The complete window on a testing backend, with a real controller that has no displays
-
-#[path = "../../crates/core/src/test_utils.rs"]
-mod test_utils;
+//! The complete window on a testing backend, with the tests in the place of the controller
 
 use super::platform::TrayIcon;
 use super::visibility::Visibility;
 use super::window_state::Geometry;
-use super::{SharedController, gui_controller, state_sync};
+use super::{SharedLibrary, gui_controller, state_sync};
 use crate::MainWindow;
-use easyhdr::config::{AppConfig, ConfigManager, MonitoredApp, UwpApp, Win32App};
-use easyhdr::controller::{AppController, AppState};
-use easyhdr::hdr::{DisplayState, NullHdrControl};
+use easyhdr::app_dirs::AppDirs;
+use easyhdr::config::{AppConfig, ConfigFile, ConfigStore, MonitoredApp, UwpApp, Win32App};
+use easyhdr::controller::{AppState, ControllerHandle};
+use easyhdr::hdr::DisplayState;
+use easyhdr::icons::{Icon, IconStore};
+use easyhdr::library::AppLibrary;
+use easyhdr::monitor::WatchList;
 use i_slint_backend_testing::{AccessibleRole, ElementHandle, ElementRoot};
-use parking_lot::Mutex;
 use slint::platform::{Key, PointerEventButton, WindowEvent};
 use slint::{ComponentHandle, Global, LogicalPosition, LogicalSize, SharedString};
 use std::cell::Cell;
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::{Arc, mpsc};
 use std::time::Duration;
-use tempfile::TempDir;
-use test_utils::{AppdataGuard, create_test_dir};
+use tempfile::{TempDir, tempdir};
 use uuid::Uuid;
 
 const INTERACTIVE: [AccessibleRole; 5] = [
@@ -40,32 +40,30 @@ pub fn program(name: &str) -> MonitoredApp {
         exe_path: format!("{name}.exe").into(),
         process_name: name.to_lowercase(),
         enabled: true,
-        icon_data: None,
     })
 }
 
 pub fn store_app(name: &str) -> MonitoredApp {
-    MonitoredApp::Uwp(UwpApp {
-        id: Uuid::new_v4(),
-        display_name: name.to_string(),
-        package_family_name: format!("{name}_123"),
-        app_id: "App".to_string(),
-        enabled: true,
-        icon_data: None,
-    })
+    MonitoredApp::Uwp(UwpApp::new(name, format!("{name}_123"), "App"))
 }
 
-pub fn store_app_with_icon(name: &str, value: u8) -> MonitoredApp {
-    let mut app = store_app(name);
-    if let MonitoredApp::Uwp(app) = &mut app {
-        app.icon_data = Some(icon(value));
-    }
-    app
+/// Icon with the same value everywhere
+pub fn icon(value: u8) -> Icon {
+    Icon::from_rgba(&[value; Icon::BYTES]).unwrap()
 }
 
-/// 32x32 RGBA, with the same value everywhere
-pub fn icon(value: u8) -> Vec<u8> {
-    vec![value; 32 * 32 * 4]
+/// Library with its files in `dir`. Nothing watches the applications.
+pub fn library(dir: &TempDir, monitored_apps: Vec<MonitoredApp>) -> AppLibrary {
+    let dirs = AppDirs::at(dir.path().join("EasyHDR"));
+    let config = AppConfig {
+        monitored_apps,
+        ..AppConfig::default()
+    };
+    AppLibrary::new(
+        ConfigStore::new(ConfigFile::new(dirs.config_file()), config),
+        IconStore::new(dirs.icon_cache()),
+        Arc::new(WatchList::new(mpsc::channel().0)),
+    )
 }
 
 /// Display of unknown size. `hdr_on` is `None` for one without HDR.
@@ -87,7 +85,7 @@ pub fn state(hdr_enabled: bool) -> AppState {
             display("OLED 34", Some(hdr_enabled)),
             display("Office 24", None),
         ],
-        active_apps: Vec::new(),
+        active_apps: HashSet::new(),
         show_hdr_available_notification: false,
         show_no_hdr_warning: false,
     }
@@ -108,10 +106,9 @@ fn init_backend() {
 
 pub struct TestApp {
     pub window: MainWindow,
-    pub controller: SharedController,
+    pub library: SharedLibrary,
     visibility: Rc<Visibility>,
-    states: mpsc::SyncSender<AppState>,
-    _appdata: AppdataGuard,
+    states: mpsc::Sender<AppState>,
     dir: TempDir,
 }
 
@@ -122,35 +119,23 @@ impl TestApp {
     }
 
     pub fn on_current_backend(apps: Vec<MonitoredApp>) -> Self {
-        let dir = create_test_dir();
-        let appdata = AppdataGuard::new(&dir);
-
-        let config = AppConfig {
-            monitored_apps: apps,
-            ..AppConfig::default()
-        };
-        let (states, state_receiver) = mpsc::sync_channel(32);
-        let controller = Arc::new(Mutex::new(AppController::new(
-            config,
-            states.clone(),
-            // Without an event loop, nothing has to wake it up
-            mpsc::sync_channel(1).0,
-            Arc::default(),
-            Box::new(NullHdrControl::default()),
-        )));
+        let dir = tempdir().unwrap();
+        let library = Arc::new(library(&dir, apps));
+        // There is no controller that the window would have to wait for when it exits
+        let controller = ControllerHandle::new(mpsc::channel().0);
 
         let window = MainWindow::new().unwrap();
-        let geometry = Geometry::restore(&window, &controller);
-        let visibility = gui_controller::connect(&window, &controller, &geometry);
+        let geometry = Geometry::restore(&window, &library);
+        let visibility = gui_controller::connect(&window, &library, controller, &geometry);
         let tray_icon = TrayIcon::new(&window).unwrap();
-        state_sync::connect(&window, &controller, tray_icon, state_receiver);
+        let (states, state_receiver) = mpsc::channel();
+        state_sync::connect(&window, &library, tray_icon, state_receiver);
 
         let mut test = Self {
             window,
-            controller,
+            library,
             visibility,
             states,
-            _appdata: appdata,
             dir,
         };
         test.visibility.show().unwrap();
@@ -172,20 +157,27 @@ impl TestApp {
 
     /// Make every attempt to save the configuration fail
     pub fn block_saving(&self) {
-        let directory = self.dir.path().join("EasyHDR");
-        if directory.exists() {
-            std::fs::remove_dir_all(&directory).unwrap();
+        let dirs = self.dirs();
+        if dirs.root().exists() {
+            std::fs::remove_dir_all(dirs.root()).unwrap();
         }
-        std::fs::write(directory, "").unwrap();
+        std::fs::write(dirs.root(), "").unwrap();
     }
 
     /// The configuration as it is on the disk
-    #[expect(
-        clippy::unused_self,
-        reason = "`APPDATA` only points to it while this exists"
-    )]
     pub fn saved_config(&self) -> AppConfig {
-        ConfigManager::load().unwrap()
+        ConfigFile::new(self.dirs().config_file()).load().unwrap()
+    }
+
+    /// The icon of an application as it is on the disk
+    pub fn saved_icon(&self, app: &MonitoredApp) -> Option<Icon> {
+        let icons = IconStore::new(self.dirs().icon_cache());
+        icons.load(std::slice::from_ref(app));
+        icons.get(app.id())
+    }
+
+    fn dirs(&self) -> AppDirs {
+        AppDirs::at(self.dir.path().join("EasyHDR"))
     }
 
     pub fn resize(&self, width: f32, height: f32) {

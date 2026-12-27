@@ -1,10 +1,7 @@
 //! Version display and update checks
 
-use super::{
-    SharedController, platform, read_config, reason, settings, update_config, with_window,
-};
+use super::{SharedLibrary, platform, reason, settings, with_window};
 use crate::{MainWindow, UpdateState, Updates};
-use easyhdr::config::ConfigManager;
 use easyhdr::error::Result;
 use easyhdr::utils::{UpdateCheckResult, UpdateChecker};
 use semver::Version;
@@ -28,16 +25,16 @@ enum Trigger {
     Button,
 }
 
-pub(super) fn connect(window: &MainWindow, controller: &SharedController) {
+pub(super) fn connect(window: &MainWindow, library: &SharedLibrary) {
     let updates = window.global::<Updates>();
     updates.set_version(env!("CARGO_PKG_VERSION").into());
     updates.set_build_id(env!("GIT_COMMIT_SHA").into());
 
-    let controller = controller.clone();
+    let library = library.clone();
     updates.on_check(with_window(window, move |window| {
         settings::show_error(window, "");
         window.global::<Updates>().set_state(UpdateState::Checking);
-        check_in_background(window, &controller, Trigger::Button, Duration::ZERO);
+        check_in_background(window, &library, Trigger::Button, Duration::ZERO);
     }));
     updates.on_open_download_page(with_window(window, |window| {
         settings::show_error(window, "");
@@ -52,10 +49,12 @@ pub(super) fn connect(window: &MainWindow, controller: &SharedController) {
 }
 
 /// Check for updates soon, unless the last check was moments ago
-pub(super) fn check_after_startup(window: &MainWindow, controller: &SharedController) {
-    let last_check = read_config(controller, |c| c.preferences.last_update_check_time);
+pub(super) fn check_after_startup(window: &MainWindow, library: &SharedLibrary) {
+    let last_check = library
+        .config
+        .read(|config| config.preferences.last_update_check_time);
     if checker().should_check(last_check) {
-        check_in_background(window, controller, Trigger::Startup, STARTUP_CHECK_DELAY);
+        check_in_background(window, library, Trigger::Startup, STARTUP_CHECK_DELAY);
     } else {
         info!("Skipping the automatic update check, the last one was moments ago");
     }
@@ -68,18 +67,18 @@ fn checker() -> UpdateChecker {
 
 fn check_in_background(
     window: &MainWindow,
-    controller: &SharedController,
+    library: &SharedLibrary,
     trigger: Trigger,
     delay: Duration,
 ) {
     let window = window.as_weak();
-    let controller = controller.clone();
+    let library = library.clone();
     thread::spawn(move || {
         thread::sleep(delay);
         let result = platform::check_for_updates(&checker());
         // `Weak::upgrade` returns `None` off the GUI thread
-        let reported = window
-            .upgrade_in_event_loop(move |window| report(&window, &controller, trigger, result));
+        let reported =
+            window.upgrade_in_event_loop(move |window| report(&window, &library, trigger, result));
         if let Err(e) = reported {
             warn!("Failed to report the update check: {e}");
         }
@@ -88,21 +87,21 @@ fn check_in_background(
 
 fn report(
     window: &MainWindow,
-    controller: &SharedController,
+    library: &SharedLibrary,
     trigger: Trigger,
     result: Result<UpdateCheckResult>,
 ) {
     let result = result
         .inspect_err(|e| warn!("Update check failed: {e}"))
         .ok();
-    record_check(controller, result.as_ref());
+    record_check(library, result.as_ref());
 
     let updates = window.global::<Updates>();
     let update = result.as_ref().filter(|result| result.update_available);
     if let Some(update) = update {
         updates.set_latest_version(update.latest_version.to_string().into());
         updates.set_state(UpdateState::Available);
-        notify(controller, trigger, update);
+        notify(library, trigger, update);
     } else if trigger == Trigger::Button {
         updates.set_state(if result.is_some() {
             UpdateState::UpToDate
@@ -113,20 +112,20 @@ fn report(
 }
 
 /// Remember the check across restarts, failed or not, so that rate limiting works
-fn record_check(controller: &SharedController, result: Option<&UpdateCheckResult>) {
-    update_config(controller, |config| {
+fn record_check(library: &SharedLibrary, result: Option<&UpdateCheckResult>) {
+    let saved = library.config.update(|config| {
         config.preferences.last_update_check_time = UpdateChecker::current_timestamp();
         if let Some(result) = result {
             config.preferences.cached_latest_version = result.latest_version.to_string();
         }
-        if let Err(e) = ConfigManager::save(config) {
-            warn!("Failed to save update check metadata: {e}");
-        }
     });
+    if let Err(e) = saved {
+        warn!("Failed to save update check metadata: {e}");
+    }
 }
 
-fn notify(controller: &SharedController, trigger: Trigger, update: &UpdateCheckResult) {
-    let (show_notifications, open_download_page) = read_config(controller, |config| {
+fn notify(library: &SharedLibrary, trigger: Trigger, update: &UpdateCheckResult) {
+    let (show_notifications, open_download_page) = library.config.read(|config| {
         (
             config.preferences.show_update_notifications,
             config.preferences.auto_open_release_page,
@@ -179,14 +178,14 @@ mod tests {
     fn the_automatic_check_is_silent_unless_there_is_an_update() {
         let test = TestApp::new(vec![]);
         for result in [Ok(found("0.1.0")), failed()] {
-            report(&test.window, &test.controller, Trigger::Startup, result);
+            report(&test.window, &test.library, Trigger::Startup, result);
             assert_eq!(test.global::<Updates>().get_state(), UpdateState::Idle);
         }
         assert_eq!(platform::toasts(), [""; 0]);
 
         report(
             &test.window,
-            &test.controller,
+            &test.library,
             Trigger::Startup,
             Ok(found("0.2.0")),
         );
@@ -202,7 +201,7 @@ mod tests {
             (failed(), UpdateState::Failed),
             (Ok(found("0.2.0")), UpdateState::Available),
         ] {
-            report(&test.window, &test.controller, Trigger::Button, result);
+            report(&test.window, &test.library, Trigger::Button, result);
             assert_eq!(test.global::<Updates>().get_state(), state);
         }
         assert_eq!(platform::toasts(), [""; 0]);
@@ -214,13 +213,14 @@ mod tests {
         for (notifications, open_page, opened) in
             [(true, false, 0), (false, true, 0), (true, true, 1)]
         {
-            update_config(&test.controller, |config| {
+            let preferences_saved = test.library.config.update(|config| {
                 config.preferences.show_update_notifications = notifications;
                 config.preferences.auto_open_release_page = open_page;
             });
+            preferences_saved.unwrap();
             report(
                 &test.window,
-                &test.controller,
+                &test.library,
                 Trigger::Startup,
                 Ok(found("0.2.0")),
             );

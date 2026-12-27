@@ -13,7 +13,7 @@
 #[cfg(windows)]
 mod window;
 
-use super::AppEvent;
+use crate::event::AppEvent;
 use crate::hdr::{DisplayId, DisplayState, HdrControl};
 use std::sync::mpsc;
 use std::thread::{self, JoinHandle};
@@ -45,7 +45,7 @@ pub enum HdrStateEvent {
 /// Watches the displays for changes
 pub struct HdrStateMonitor {
     hdr: Box<dyn HdrControl>,
-    event_sender: mpsc::SyncSender<AppEvent>,
+    event_sender: mpsc::Sender<AppEvent>,
     hdr_active: bool,
     /// HDR-capable displays found last. Comparing their number is not enough: Win+P can replace
     /// one display by another.
@@ -74,7 +74,7 @@ enum RecheckTimer {
 
 impl HdrStateMonitor {
     /// Create a monitor that reports changes from the current state of the displays.
-    pub fn new(hdr: Box<dyn HdrControl>, event_sender: mpsc::SyncSender<AppEvent>) -> Self {
+    pub fn new(hdr: Box<dyn HdrControl>, event_sender: mpsc::Sender<AppEvent>) -> Self {
         Self {
             hdr_active: hdr.hdr_activity().is_on().unwrap_or(false),
             display_states: hdr.display_states(),
@@ -190,7 +190,7 @@ mod tests {
     use crate::hdr::fake::FakeHdr;
 
     fn monitor(hdr: &FakeHdr) -> (HdrStateMonitor, mpsc::Receiver<AppEvent>) {
-        let (tx, rx) = mpsc::sync_channel(32);
+        let (tx, rx) = mpsc::channel();
         (HdrStateMonitor::new(Box::new(hdr.clone()), tx), rx)
     }
 

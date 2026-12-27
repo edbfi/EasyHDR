@@ -1,7 +1,7 @@
 //! Dialog for adding installed Store apps, which Windows calls UWP applications
 
 use super::platform::InstalledStoreApp;
-use super::{SharedController, app_list, icons, platform, read_config, reason, with_window};
+use super::{SharedLibrary, app_list, icons, platform, reason, with_window};
 use crate::{MainWindow, StoreApp, StoreAppPicker};
 use easyhdr::config::{MonitoredApp, UwpApp};
 use easyhdr::error::Result;
@@ -9,12 +9,11 @@ use slint::{ComponentHandle, Model, ModelRc, VecModel};
 use std::collections::HashSet;
 use std::thread;
 use tracing::{info, warn};
-use uuid::Uuid;
 
-pub(super) fn connect(window: &MainWindow, controller: &SharedController) {
+pub(super) fn connect(window: &MainWindow, library: &SharedLibrary) {
     let picker = window.global::<StoreAppPicker>();
 
-    let shared = controller.clone();
+    let shared = library.clone();
     picker.on_load(with_window(window, move |window| load(window, &shared)));
     picker.on_search(with_window(window, search));
 
@@ -36,14 +35,14 @@ pub(super) fn connect(window: &MainWindow, controller: &SharedController) {
     }));
     picker.on_clear_selection(with_window(window, |window| select(window, |_| false)));
 
-    let controller = controller.clone();
+    let library = library.clone();
     picker.on_add_selected(with_window(window, move |window| {
-        add_selected(window, &controller);
+        add_selected(window, &library);
     }));
 }
 
 /// Start with an empty dialog, and find the installed apps in the background
-fn load(window: &MainWindow, controller: &SharedController) {
+fn load(window: &MainWindow, library: &SharedLibrary) {
     let picker = window.global::<StoreAppPicker>();
     picker.set_query("".into());
     picker.set_error("".into());
@@ -55,12 +54,12 @@ fn load(window: &MainWindow, controller: &SharedController) {
     picker.set_loading(true);
 
     let window = window.as_weak();
-    let controller = controller.clone();
+    let library = library.clone();
     thread::spawn(move || {
         let found = platform::installed_store_apps();
         // `Weak::upgrade` returns `None` off the GUI thread
         let shown =
-            window.upgrade_in_event_loop(move |window| show_found(&window, &controller, found));
+            window.upgrade_in_event_loop(move |window| show_found(&window, &library, found));
         if let Err(e) = shown {
             warn!("Failed to show the installed Store apps: {e}");
         }
@@ -69,7 +68,7 @@ fn load(window: &MainWindow, controller: &SharedController) {
 
 pub(super) fn show_found(
     window: &MainWindow,
-    controller: &SharedController,
+    library: &SharedLibrary,
     found: Result<Vec<InstalledStoreApp>>,
 ) {
     let picker = window.global::<StoreAppPicker>();
@@ -77,7 +76,9 @@ pub(super) fn show_found(
     match found {
         Ok(found) => {
             info!("Found {} Store apps", found.len());
-            let listed = read_config(controller, |config| listed_packages(&config.monitored_apps));
+            let listed = library
+                .config
+                .read(|config| listed_packages(&config.monitored_apps));
             let mut apps: Vec<_> = found.into_iter().map(|app| row(app, &listed)).collect();
             // Those that cannot be chosen come last, where the arrow keys do not have to pass them
             apps.sort_by_cached_key(|app| (app.in_list, app.display_name.to_lowercase()));
@@ -101,7 +102,7 @@ fn listed_packages(apps: &[MonitoredApp]) -> HashSet<String> {
 fn row(app: InstalledStoreApp, listed: &HashSet<String>) -> StoreApp {
     StoreApp {
         in_list: listed.contains(&app.package_family_name),
-        icon: icons::to_image(app.icon.as_deref(), &app.display_name),
+        icon: icons::to_image(app.icon.as_ref()),
         package_family_name: app.package_family_name.into(),
         app_id: app.app_id.into(),
         display_name: app.display_name.into(),
@@ -166,19 +167,12 @@ fn row_count<T>(rows: impl Iterator<Item = T>) -> i32 {
     i32::try_from(rows.count()).unwrap_or(i32::MAX)
 }
 
-fn add_selected(window: &MainWindow, controller: &SharedController) {
+fn add_selected(window: &MainWindow, library: &SharedLibrary) {
     let found = window.global::<StoreAppPicker>().get_found();
     let apps = found.iter().filter(|app| app.selected).map(|app| {
-        let app = MonitoredApp::Uwp(UwpApp {
-            id: Uuid::new_v4(),
-            display_name: app.display_name.to_string(),
-            package_family_name: app.package_family_name.to_string(),
-            app_id: app.app_id.to_string(),
-            enabled: true,
-            icon_data: icons::to_rgba(&app.icon),
-        });
-        icons::save(&app);
-        (app.display_name().to_string(), Ok(app))
+        let icon = icons::from_image(&app.icon);
+        let app = UwpApp::new(app.display_name, app.package_family_name, app.app_id);
+        (app.display_name.clone(), Ok((MonitoredApp::Uwp(app), icon)))
     });
-    app_list::add_apps(window, controller, apps);
+    app_list::add_apps(window, library, apps);
 }

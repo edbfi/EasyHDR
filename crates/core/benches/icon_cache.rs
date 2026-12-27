@@ -5,7 +5,7 @@
 //! for 100.
 
 use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
-use easyhdr::utils::IconCache;
+use easyhdr::icons::{Icon, IconCache};
 use rayon::prelude::*;
 use std::hint::black_box;
 use tempfile::TempDir;
@@ -14,18 +14,19 @@ use uuid::Uuid;
 const APP_COUNTS: [u8; 3] = [10, 50, 100];
 
 /// Icon with a gradient, because a single color would compress unrealistically well
-fn icon(offset: u8) -> Vec<u8> {
-    (0..=u8::MAX)
+fn icon(offset: u8) -> Icon {
+    let rgba: Vec<_> = (0..=u8::MAX)
         .cycle()
-        .take(4096)
+        .take(Icon::BYTES)
         .map(|i| i.wrapping_add(offset))
-        .collect()
+        .collect();
+    Icon::from_rgba(&rgba).unwrap()
 }
 
 /// The directory exists until the `TempDir` is dropped.
 fn populated_cache(icon_count: u8) -> (TempDir, IconCache, Vec<Uuid>) {
     let dir = TempDir::new().unwrap();
-    let cache = IconCache::new(dir.path()).unwrap();
+    let cache = IconCache::new(dir.path());
     let app_ids = (0..icon_count)
         .map(|i| {
             let app_id = Uuid::new_v4();

@@ -5,11 +5,12 @@
 //! match by package family name. A process can match both ways: Notepad and Xbox app games, for
 //! example, are ordinary executables that also run with package identity.
 
+use super::package_cache::PackageCache;
 use super::process_records::{ImageName, Process};
 use super::{AppIdentifier, ProcessEvent, WatchedApps};
 use crate::error::Result;
-use std::collections::{HashMap, HashSet};
-use std::time::{Duration, Instant};
+use std::collections::HashSet;
+use std::time::Instant;
 use tracing::trace;
 
 /// Windows processes that run with the identity of a package they work for.
@@ -18,40 +19,14 @@ use tracing::trace;
 /// of Notepad, so it does not mean that the app itself is running.
 const PACKAGE_HOST_PROCESSES: [&str; 3] = ["backgroundtaskhost", "dllhost", "runtimebroker"];
 
-/// Time until a failed package lookup is repeated. It doubles with every further failure.
-const FIRST_LOOKUP_RETRY: Duration = Duration::from_millis(250);
-const MAX_LOOKUP_RETRY: Duration = Duration::from_secs(60);
-
 /// Remembers which watched applications run
 #[derive(Default)]
 pub struct AppTracker {
-    /// Package lookups by PID, so that a process is not opened for every scan
-    packages: HashMap<u32, PackageLookup>,
+    packages: PackageCache,
     /// Watched applications found by the last scan
     running: HashSet<AppIdentifier>,
     /// Watch list generation the last events were based on
     synced_generation: u64,
-    /// Number of the current scan
-    scan: u64,
-}
-
-/// Result of a package lookup for one process
-struct PackageLookup {
-    /// Used to notice that a PID was reused
-    instance: u64,
-    package: Package,
-    /// Last scan that found the process
-    seen_in: u64,
-}
-
-enum Package {
-    /// Family name, or `None` for processes without package identity
-    Known(Option<String>),
-    /// Expected for protected processes, and for a moment also for others
-    Unknown {
-        retry_at: Instant,
-        retry_delay: Duration,
-    },
 }
 
 impl AppTracker {
@@ -99,7 +74,6 @@ impl AppTracker {
         now: Instant,
         mut query_package: impl FnMut(u32) -> Result<Option<String>>,
     ) -> HashSet<AppIdentifier> {
-        self.scan += 1;
         let watches_packages = watched.iter().any(|id| matches!(id, AppIdentifier::Uwp(_)));
         let mut running = HashSet::new();
 
@@ -111,7 +85,7 @@ impl AppTracker {
             let name = process.name.stem();
             // The package of a host process does not count
             let family_name = if watches_packages && !is_package_host(name) {
-                self.package_family_name(process, now, &mut query_package)
+                self.packages.family_name(process, now, &mut query_package)
             } else {
                 None
             };
@@ -122,63 +96,8 @@ impl AppTracker {
                 }
             }
         }
-
-        // Only processes that still exist stay cached
-        self.packages
-            .retain(|_, lookup| lookup.seen_in == self.scan);
+        self.packages.finish_scan();
         running
-    }
-
-    /// Package family name of a process, if it has one and it is known.
-    fn package_family_name(
-        &mut self,
-        process: &Process,
-        now: Instant,
-        mut query_package: impl FnMut(u32) -> Result<Option<String>>,
-    ) -> Option<&str> {
-        let mut query = |retry_delay: Duration| {
-            query_package(process.pid).map_or_else(
-                |e| {
-                    trace!(
-                        "Failed to look up the package of process {}, trying again in \
-                         {retry_delay:?}: {e}",
-                        process.pid
-                    );
-                    Package::Unknown {
-                        retry_at: now + retry_delay,
-                        retry_delay,
-                    }
-                },
-                Package::Known,
-            )
-        };
-
-        let lookup = self
-            .packages
-            .entry(process.pid)
-            .and_modify(|lookup| {
-                if lookup.instance != process.instance {
-                    lookup.instance = process.instance;
-                    lookup.package = query(FIRST_LOOKUP_RETRY);
-                } else if let Package::Unknown {
-                    retry_at,
-                    retry_delay,
-                } = lookup.package
-                    && now >= retry_at
-                {
-                    lookup.package = query((2 * retry_delay).min(MAX_LOOKUP_RETRY));
-                }
-            })
-            .or_insert_with(|| PackageLookup {
-                instance: process.instance,
-                package: query(FIRST_LOOKUP_RETRY),
-                seen_in: self.scan,
-            });
-        lookup.seen_in = self.scan;
-        match &lookup.package {
-            Package::Known(family_name) => family_name.as_deref(),
-            Package::Unknown { .. } => None,
-        }
     }
 }
 
@@ -202,10 +121,12 @@ fn matching_apps<'a>(
 #[cfg(target_pointer_width = "64")]
 #[expect(clippy::unwrap_used)]
 mod tests {
+    use super::super::package_cache::FIRST_RETRY;
     use super::super::process_records::{Layout, fake, parse};
     use super::*;
     use crate::error::{EasyHdrError, StringError};
     use std::sync::Arc;
+    use std::time::Duration;
 
     const PACKAGE: &str = "Test.App_8wekyb3d8bbwe";
 
@@ -401,7 +322,7 @@ mod tests {
         let mut fixture = Fixture::new([uwp()]);
         assert_eq!(fixture.scan(&process, |_| Err(protected())), []);
 
-        fixture.now += FIRST_LOOKUP_RETRY;
+        fixture.now += FIRST_RETRY;
         assert_eq!(
             fixture.scan(&process, |_| Ok(Some(PACKAGE.into()))),
             [ProcessEvent::Started(uwp())]

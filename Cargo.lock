@@ -1390,7 +1390,6 @@ dependencies = [
  "i-slint-backend-testing",
  "image",
  "open",
- "parking_lot 0.13.0",
  "raw-window-handle",
  "rfd",
  "semver",
