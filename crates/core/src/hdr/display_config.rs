@@ -155,7 +155,7 @@ pub fn hdr_status(version: WindowsVersion, id: DisplayId) -> Result<HdrStatus> {
 
 fn read_color_info_2(id: DisplayId) -> Result<HdrStatus> {
     let info: ColorInfo2 = get(id)?;
-    debug!("{id}: {info:?}");
+    debug!("{id}: {info:x?}");
     Ok(HdrStatus::from_color_info_2(
         info.flags,
         info.active_color_mode,
@@ -164,7 +164,7 @@ fn read_color_info_2(id: DisplayId) -> Result<HdrStatus> {
 
 fn read_color_info(id: DisplayId) -> Result<HdrStatus> {
     let info: ColorInfo = get(id)?;
-    debug!("{id}: {info:?}");
+    debug!("{id}: {info:x?}");
     Ok(HdrStatus::from_color_info(info.flags))
 }
 
@@ -182,8 +182,8 @@ pub fn set_hdr(version: WindowsVersion, id: DisplayId, enable: bool) -> Result<(
 
 /// The fields that follow the header in the structure for one kind of request
 ///
-/// `Pod` means that they are plain integers without gaps, so any value that Windows writes is
-/// valid. If they do not fit the kind, Windows refuses the request because of its size.
+/// `Pod` means that they have no gaps, and that any value that Windows writes is valid. Windows
+/// refuses a request of the wrong size, but does not notice a wrong kind or order of the same size.
 trait Request: Pod {
     const KIND: DISPLAYCONFIG_DEVICE_INFO_TYPE;
     /// For error messages
@@ -285,10 +285,20 @@ const _: () = {
 
     assert!(size_of::<Packet<ColorInfo>>() == size_of::<Color>());
     assert!(offset_of!(Packet<ColorInfo>, fields.flags) == offset_of!(Color, Anonymous));
+    assert!(offset_of!(Packet<ColorInfo>, fields.encoding) == offset_of!(Color, colorEncoding));
+    assert!(
+        offset_of!(Packet<ColorInfo>, fields.bits_per_channel)
+            == offset_of!(Color, bitsPerColorChannel)
+    );
 
     assert!(size_of::<Packet<AdvancedColorState>>() == size_of::<State>());
 
+    // The `windows` crate lacks these two
     assert!(size_of::<Packet<ColorInfo2>>() == 36);
+    assert!(offset_of!(Packet<ColorInfo2>, fields.flags) == 20);
+    assert!(offset_of!(Packet<ColorInfo2>, fields.encoding) == 24);
+    assert!(offset_of!(Packet<ColorInfo2>, fields.bits_per_channel) == 28);
+    assert!(offset_of!(Packet<ColorInfo2>, fields.active_color_mode) == 32);
     assert!(size_of::<Packet<HdrState>>() == 24);
 };
 
@@ -298,6 +308,10 @@ impl<T: Request> Packet<T> {
         reason = "The packets are at most a few hundred bytes long"
     )]
     fn new(id: DisplayId, fields: T) -> Self {
+        const {
+            // A gap would not be initialized
+            assert!(offset_of!(Self, fields) == size_of::<DISPLAYCONFIG_DEVICE_INFO_HEADER>());
+        }
         Self {
             header: DISPLAYCONFIG_DEVICE_INFO_HEADER {
                 r#type: T::KIND,

@@ -31,26 +31,28 @@ fn first_icon_in(path: &HSTRING) -> Option<Owned<HICON>> {
     let mut icon = Owned::<HICON>::default();
     // SAFETY: `path` is null-terminated, and `icon` has room for the one icon requested, which the
     // caller has to destroy.
-    unsafe { ExtractIconExW(path, 0, Some(&raw mut *icon), None, 1) };
-    (!icon.is_invalid()).then_some(icon)
+    let count = unsafe { ExtractIconExW(path, 0, Some(&raw mut *icon), None, 1) };
+    (count == 1 && !icon.is_invalid()).then_some(icon)
 }
 
 /// The icon that Explorer shows for a file
 fn icon_shown_for(path: &HSTRING) -> Option<Owned<HICON>> {
     let mut info = SHFILEINFOW::default();
-    // SAFETY: `path` is null-terminated, and `info` is as large as the size passed. The caller has
-    // to destroy the icon, which is null on failure.
-    let icon = unsafe {
+    // SAFETY: `path` is null-terminated, and `info` is as large as the size passed.
+    let found = unsafe {
         SHGetFileInfoW(
             path,
             FILE_FLAGS_AND_ATTRIBUTES(0),
             Some(&raw mut info),
             size_of_u32::<SHFILEINFOW>(),
             SHGFI_ICON | SHGFI_LARGEICON,
-        );
-        Owned::new(info.hIcon)
+        )
     };
-    (!icon.is_invalid()).then_some(icon)
+    if found == 0 || info.hIcon.is_invalid() {
+        return None;
+    }
+    // SAFETY: the call succeeded, so the caller has to destroy the icon.
+    Some(unsafe { Owned::new(info.hIcon) })
 }
 
 fn image_from(icon: HICON) -> Result<RgbaImage> {

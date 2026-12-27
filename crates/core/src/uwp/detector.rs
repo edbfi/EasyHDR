@@ -12,7 +12,8 @@ use windows::core::PWSTR;
 /// Fails for protected processes and for processes that have exited.
 #[expect(unsafe_code, reason = "Windows FFI for opening a process")]
 pub fn open_process(pid: u32) -> Result<OwnedHandle> {
-    // SAFETY: `OpenProcess` takes no pointers, and nothing else owns the new handle.
+    // SAFETY: `OpenProcess` takes no pointers. If it succeeds, the handle is valid, and nothing else
+    // owns it.
     let process = unsafe {
         OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
             .map(|process| OwnedHandle::from_raw_handle(process.0))
