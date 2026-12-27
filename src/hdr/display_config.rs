@@ -24,15 +24,18 @@ use windows::Win32::Devices::Display::{
 };
 use windows::Win32::Foundation::{ERROR_INSUFFICIENT_BUFFER, LUID, WIN32_ERROR};
 
+/// How often to ask for the displays if more of them appear while asking
+const QUERY_ATTEMPTS: usize = 3;
+
 /// List the displays that are part of the desktop.
 pub fn active_displays() -> Result<Vec<DisplayId>> {
-    let (result, paths) = loop {
-        let (result, paths) = query_active_paths()?;
-        // Displays were connected between the two calls
+    let (mut result, mut paths) = query_active_paths()?;
+    for _ in 1..QUERY_ATTEMPTS {
         if result != ERROR_INSUFFICIENT_BUFFER {
-            break (result, paths);
+            break;
         }
-    };
+        (result, paths) = query_active_paths()?;
+    }
     check("QueryDisplayConfig", result)?;
 
     Ok(paths

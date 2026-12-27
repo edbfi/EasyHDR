@@ -160,7 +160,8 @@ impl ProcessMonitor {
 
         for Process { pid, exe_name } in processes {
             let process_name = process_name(&exe_name);
-            if !watches_packages {
+            // The package of a host process does not count, so it need not be opened either
+            if !watches_packages || PACKAGE_HOST_PROCESSES.contains(&process_name.as_str()) {
                 running.extend(matching_apps(&process_name, None, watched));
                 continue;
             }

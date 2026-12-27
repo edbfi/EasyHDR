@@ -70,11 +70,17 @@ impl HdrController {
         display_config::hdr_status(self.windows_version, id).map(|status| status.enabled)
     }
 
+    /// Whether a display supports HDR.
+    ///
+    /// If Windows does not tell, for example while a driver restarts, the last answer counts, so
+    /// that a display which is in HDR does not seem to be gone.
     fn supports_hdr(&self, id: DisplayId) -> bool {
         display_config::hdr_status(self.windows_version, id).map_or_else(
             |e| {
-                debug!("Assuming that {id} does not support HDR: {e}");
-                false
+                let known = self.displays.iter().find(|display| display.id == id);
+                let supported = known.is_some_and(|display| display.supports_hdr);
+                debug!("Assuming that HDR support of {id} is {supported}: {e}");
+                supported
             },
             |status| status.supported,
         )

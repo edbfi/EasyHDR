@@ -113,11 +113,10 @@ To detect performance regressions, compare new benchmark results against these b
 
 ### Fuzzing
 
-Three fuzz targets are available to test robustness:
+Two fuzz targets are available to test robustness:
 
 1. **`fuzz_config_json`** - Tests configuration JSON parsing for crashes/panics
 2. **`fuzz_process_name`** - Tests process name extraction from arbitrary paths
-3. **`fuzz_windows_api`** - Tests Windows API structures and bit field logic
 
 **Running fuzzing targets:**
 
@@ -131,7 +130,6 @@ cargo +nightly fuzz run fuzz_config_json -- -max_total_time=60
 # Run all targets sequentially
 cargo +nightly fuzz run fuzz_config_json -- -max_total_time=60
 cargo +nightly fuzz run fuzz_process_name -- -max_total_time=60
-cargo +nightly fuzz run fuzz_windows_api -- -max_total_time=60
 ```
 
 ## License
