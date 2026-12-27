@@ -54,7 +54,7 @@ pub struct HdrController {
     ///
     /// Uses `SmallVec` with inline capacity of 4 to avoid heap allocation for typical
     /// 1-4 display setups.
-    display_cache: SmallVec<[DisplayTarget; 4]>,
+    display_cache: SmallVec<DisplayTarget, 4>,
 }
 
 impl HdrController {

@@ -367,14 +367,11 @@ impl AppController {
                         }
                     }
 
-                    // Rust 1.95 renamed this to `try_update`, but EasyHDR's MSRV is 1.93.
-                    #[allow(deprecated)]
-                    let prev_count = self
-                        .active_process_count
-                        .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |count| {
-                            Some(count.saturating_sub(1))
-                        })
-                        .expect("fetch_update with Some(_) never fails");
+                    let prev_count = self.active_process_count.update(
+                        Ordering::SeqCst,
+                        Ordering::SeqCst,
+                        |count| count.saturating_sub(1),
+                    );
                     debug!(
                         "Active process count: {} -> {}",
                         prev_count,

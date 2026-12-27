@@ -2,7 +2,7 @@
 name = "easyhdr"
 version = "0.1.15"
 edition = "2024"
-rust-version = "1.93"
+rust-version = "1.100"
 authors = ["engels74"]
 description = "Automatic HDR management for Windows"
 license = "AGPL-3.0-or-later"
@@ -36,7 +36,7 @@ bench = false  # Disable libtest benchmark harness to allow Criterion args (--sa
 # GUI
 # Use Skia renderer for better font rendering quality on Windows
 # The default FemtoVG renderer has poor font rasterization (see: https://github.com/slint-ui/slint/issues/6365)
-slint = { version = "1.18.1", features = ["renderer-skia"] }
+slint = { version = "1.19.1", features = ["renderer-skia"] }
 
 # Serialization
 serde = { version = "1.0", features = ["derive"] }
@@ -57,8 +57,8 @@ tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 tracing-appender = "0.2"
 
 # Concurrency
-parking_lot = "0.12"
-smallvec = { version = "1.15.1", features = ["union"] }
+parking_lot = "0.13"
+smallvec = "2"
 rayon = "1.11"  # Parallel iterator processing for icon cache loading
 
 # Image processing (for icon cache PNG encoding/decoding)
@@ -97,7 +97,7 @@ tauri-winrt-notification = "0.9"  # Windows toast notifications; 0.8 drops the q
 open = "5.3"  # Open URLs in default browser
 
 [build-dependencies]
-slint-build = "1.18.1"
+slint-build = "1.19.1"
 
 [target.'cfg(windows)'.build-dependencies]
 winres = "0.1"
