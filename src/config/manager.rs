@@ -4,6 +4,8 @@ use crate::config::icons;
 use crate::config::models::AppConfig;
 use crate::error::Result;
 use crate::utils::app_data_dir;
+use serde::Deserialize;
+use serde_json::{Map, Value};
 use std::fs;
 use std::path::{Path, PathBuf};
 use tracing::{error, info, warn};
@@ -59,10 +61,9 @@ impl ConfigManager {
 
 /// Read as much of the configuration as possible, and back up the file if that is not all of it.
 fn parse(json: &str, path: &Path) -> AppConfig {
-    match serde_json::from_str::<AppConfig>(json) {
-        Ok(config) => {
-            // Entries that cannot be read are skipped
-            if count_apps(json) > config.monitored_apps.len() {
+    match read(json) {
+        Ok((config, is_complete)) => {
+            if !is_complete {
                 back_up(path);
             }
             config
@@ -75,12 +76,17 @@ fn parse(json: &str, path: &Path) -> AppConfig {
     }
 }
 
-/// Number of application entries in the raw configuration, readable or not.
-fn count_apps(json: &str) -> usize {
-    serde_json::from_str::<serde_json::Value>(json)
-        .ok()
-        .and_then(|config| Some(config.get("monitored_apps")?.as_array()?.len()))
-        .unwrap_or(0)
+/// Read a configuration, and tell whether that includes all of its applications: entries that
+/// cannot be read are skipped.
+fn read(json: &str) -> serde_json::Result<(AppConfig, bool)> {
+    let fields: Map<String, Value> = serde_json::from_str(json)?;
+    let app_count = fields
+        .get("monitored_apps")
+        .and_then(Value::as_array)
+        .map_or(0, Vec::len);
+    let config = AppConfig::deserialize(Value::Object(fields))?;
+    let is_complete = config.monitored_apps.len() == app_count;
+    Ok((config, is_complete))
 }
 
 /// Keep a copy of a configuration that could not be read completely, because the next save
@@ -208,6 +214,7 @@ mod tests {
 
         for json in [
             "{ not json",
+            "[]",
             r#"{"monitored_apps":[{"app_type":"future"}]}"#,
         ] {
             fs::write(&path, json).unwrap();
