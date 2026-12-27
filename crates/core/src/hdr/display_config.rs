@@ -11,9 +11,9 @@ use super::status::HdrStatus;
 use super::version::WindowsVersion;
 use super::windows_api::{
     DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO_2, DISPLAYCONFIG_DEVICE_INFO_SET_HDR_STATE,
-    DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO_2, DISPLAYCONFIG_SET_HDR_STATE,
 };
 use crate::error::{EasyHdrError, Result, StringError};
+use std::mem::offset_of;
 use tracing::{debug, warn};
 use windows::Win32::Devices::Display::{
     DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO, DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME,
@@ -23,8 +23,8 @@ use windows::Win32::Devices::Display::{
     DISPLAYCONFIG_OUTPUT_TECHNOLOGY_INTERNAL, DISPLAYCONFIG_OUTPUT_TECHNOLOGY_LVDS,
     DISPLAYCONFIG_OUTPUT_TECHNOLOGY_UDI_EMBEDDED, DISPLAYCONFIG_PATH_INFO,
     DISPLAYCONFIG_ROTATION_ROTATE90, DISPLAYCONFIG_ROTATION_ROTATE270,
-    DISPLAYCONFIG_SET_ADVANCED_COLOR_STATE, DISPLAYCONFIG_SET_ADVANCED_COLOR_STATE_0,
-    DISPLAYCONFIG_TARGET_DEVICE_NAME, DisplayConfigGetDeviceInfo, DisplayConfigSetDeviceInfo,
+    DISPLAYCONFIG_SET_ADVANCED_COLOR_STATE, DISPLAYCONFIG_TARGET_DEVICE_NAME,
+    DISPLAYCONFIG_VIDEO_OUTPUT_TECHNOLOGY, DisplayConfigGetDeviceInfo, DisplayConfigSetDeviceInfo,
     GetDisplayConfigBufferSizes, QDC_ONLY_ACTIVE_PATHS, QueryDisplayConfig,
 };
 use windows::Win32::Foundation::{ERROR_INSUFFICIENT_BUFFER, LUID, WIN32_ERROR};
@@ -88,22 +88,13 @@ fn resolution(
 
 /// Read what a display calls itself.
 pub fn target_name(id: DisplayId) -> Result<TargetName> {
-    let mut info = DISPLAYCONFIG_TARGET_DEVICE_NAME {
-        header: header::<DISPLAYCONFIG_TARGET_DEVICE_NAME>(
-            DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME,
-            id,
-        ),
-        ..Default::default()
-    };
-    // SAFETY: the pointer covers the whole structure, and its header holds the matching type and
-    // size. Every field is an integer, so any value Windows writes is valid.
-    let result = unsafe { DisplayConfigGetDeviceInfo((&raw mut info).cast()) };
-    check(
+    // `DISPLAYCONFIG_TARGET_DEVICE_NAME`. The text is the name (64 UTF-16 units) and the device path.
+    let [_flags, technology, _edid_ids, _connector, text @ ..]: [u32; 100] = get(
         "Reading the name of a display",
-        WIN32_ERROR(result.cast_unsigned()),
+        DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME,
+        id,
     )?;
-
-    let name = info.monitorFriendlyDeviceName;
+    let name = &bytemuck::cast_slice::<u32, u16>(&text)[..64];
     let length = name.iter().position(|&c| c == 0).unwrap_or(name.len());
     Ok(TargetName {
         friendly: String::from_utf16_lossy(&name[..length]).trim().to_string(),
@@ -113,7 +104,9 @@ pub fn target_name(id: DisplayId) -> Result<TargetName> {
             DISPLAYCONFIG_OUTPUT_TECHNOLOGY_UDI_EMBEDDED,
             DISPLAYCONFIG_OUTPUT_TECHNOLOGY_LVDS,
         ]
-        .contains(&info.outputTechnology),
+        .contains(&DISPLAYCONFIG_VIDEO_OUTPUT_TECHNOLOGY(
+            technology.cast_signed(),
+        )),
     })
 }
 
@@ -168,103 +161,104 @@ pub fn hdr_status(version: WindowsVersion, id: DisplayId) -> Result<HdrStatus> {
 }
 
 fn read_color_info_2(id: DisplayId) -> Result<HdrStatus> {
-    let mut info = DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO_2 {
-        header: header::<DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO_2>(
-            DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO_2,
-            id,
-        ),
-        ..Default::default()
-    };
-    // SAFETY: the pointer covers the whole structure, and its header holds the matching type and
-    // size. Every field is an integer, so any value Windows writes is valid.
-    let result = unsafe { DisplayConfigGetDeviceInfo((&raw mut info).cast()) };
-    check(
+    let [flags, encoding, bits, color_mode] = get(
         "Reading the advanced color info 2",
-        WIN32_ERROR(result.cast_unsigned()),
+        DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO_2,
+        id,
     )?;
-
     debug!(
-        "{id}: color info 2: flags={:#010x}, encoding={}, bits per channel={}, color mode={}",
-        info.value, info.colorEncoding, info.bitsPerColorChannel, info.activeColorMode
+        "{id}: color info 2: flags={flags:#010x}, encoding={encoding}, bits per channel={bits}, \
+         color mode={color_mode}"
     );
-    Ok(HdrStatus::from_color_info_2(
-        info.value,
-        info.activeColorMode,
-    ))
+    Ok(HdrStatus::from_color_info_2(flags, color_mode))
 }
 
 fn read_color_info(id: DisplayId) -> Result<HdrStatus> {
-    let mut info = DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO {
-        header: header::<DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO>(
-            DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO,
-            id,
-        ),
-        ..Default::default()
-    };
-    // SAFETY: as in `read_color_info_2`.
-    let result = unsafe { DisplayConfigGetDeviceInfo((&raw mut info).cast()) };
-    check(
+    // `DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO`
+    let [flags, encoding, bits] = get(
         "Reading the advanced color info",
-        WIN32_ERROR(result.cast_unsigned()),
+        DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO,
+        id,
     )?;
-
-    // SAFETY: both union members are views of the same `u32`.
-    let flags = unsafe { info.Anonymous.value };
-    debug!(
-        "{id}: color info: flags={flags:#010x}, encoding={}, bits per channel={}",
-        info.colorEncoding.0, info.bitsPerColorChannel
-    );
+    debug!("{id}: color info: flags={flags:#010x}, encoding={encoding}, bits per channel={bits}");
     Ok(HdrStatus::from_color_info(flags))
 }
 
 /// Switch HDR on one display. Windows applies the change shortly after this returns.
 pub fn set_hdr(version: WindowsVersion, id: DisplayId, enable: bool) -> Result<()> {
-    let value = u32::from(enable);
-    let result = match version {
-        WindowsVersion::Windows11_24H2 => {
-            let request = DISPLAYCONFIG_SET_HDR_STATE {
-                header: header::<DISPLAYCONFIG_SET_HDR_STATE>(
-                    DISPLAYCONFIG_DEVICE_INFO_SET_HDR_STATE,
-                    id,
-                ),
-                value,
-            };
-            // SAFETY: the pointer covers the whole structure, and its header holds the matching
-            // type and size.
-            unsafe { DisplayConfigSetDeviceInfo((&raw const request).cast()) }
-        }
+    let kind = match version {
+        WindowsVersion::Windows11_24H2 => DISPLAYCONFIG_DEVICE_INFO_SET_HDR_STATE,
         WindowsVersion::Windows10 | WindowsVersion::Windows11 => {
-            let request = DISPLAYCONFIG_SET_ADVANCED_COLOR_STATE {
-                header: header::<DISPLAYCONFIG_SET_ADVANCED_COLOR_STATE>(
-                    DISPLAYCONFIG_DEVICE_INFO_SET_ADVANCED_COLOR_STATE,
-                    id,
-                ),
-                Anonymous: DISPLAYCONFIG_SET_ADVANCED_COLOR_STATE_0 { value },
-            };
-            // SAFETY: as above.
-            unsafe { DisplayConfigSetDeviceInfo((&raw const request).cast()) }
+            DISPLAYCONFIG_DEVICE_INFO_SET_ADVANCED_COLOR_STATE
         }
     };
+    // Bit 0 is the wanted state for both kinds
+    let packet = Packet::new(kind, id, [u32::from(enable)]);
+    // SAFETY: the pointer covers the whole packet, and Windows reads no more than the size in its
+    // header.
+    let result = unsafe { DisplayConfigSetDeviceInfo((&raw const packet).cast()) };
     check("Setting the HDR state", WIN32_ERROR(result.cast_unsigned()))
 }
 
-/// Header of a request whose complete structure is `T`.
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "The structures are a few dozen bytes long"
-)]
-fn header<T>(
+/// Read the fields that follow the header in the structure for this kind of request.
+///
+/// Windows refuses the request if their number does not fit the kind.
+fn get<const N: usize>(
+    operation: &str,
     kind: DISPLAYCONFIG_DEVICE_INFO_TYPE,
     id: DisplayId,
-) -> DISPLAYCONFIG_DEVICE_INFO_HEADER {
-    DISPLAYCONFIG_DEVICE_INFO_HEADER {
-        r#type: kind,
-        size: size_of::<T>() as u32,
-        adapterId: LUID {
-            LowPart: id.adapter_low,
-            HighPart: id.adapter_high,
-        },
-        id: id.target,
+) -> Result<[u32; N]> {
+    let mut packet = Packet::new(kind, id, [0; N]);
+    // SAFETY: the pointer covers the whole packet, and Windows writes no more than the size in its
+    // header. Every field is an integer, so any value is valid.
+    let result = unsafe { DisplayConfigGetDeviceInfo((&raw mut packet).cast()) };
+    check(operation, WIN32_ERROR(result.cast_unsigned()))?;
+    Ok(packet.fields)
+}
+
+/// What `DisplayConfigGetDeviceInfo` and `DisplayConfigSetDeviceInfo` take
+///
+/// All structures for them consist of a header and fields of 32 bits, or pairs of 16 bits. As an
+/// array, they need neither unions nor a structure that has to match the kind of the request.
+#[repr(C)]
+struct Packet<const N: usize> {
+    header: DISPLAYCONFIG_DEVICE_INFO_HEADER,
+    fields: [u32; N],
+}
+
+// The packets against the structures that the `windows` crate knows
+const _: () = {
+    type Name = DISPLAYCONFIG_TARGET_DEVICE_NAME;
+    type ColorInfo = DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO;
+
+    assert!(size_of::<Packet<100>>() == size_of::<Name>());
+    assert!(offset_of!(Packet<100>, fields) + 4 == offset_of!(Name, outputTechnology));
+    assert!(offset_of!(Packet<100>, fields) + 16 == offset_of!(Name, monitorFriendlyDeviceName));
+
+    assert!(size_of::<Packet<3>>() == size_of::<ColorInfo>());
+    assert!(offset_of!(Packet<3>, fields) == offset_of!(ColorInfo, Anonymous));
+
+    assert!(size_of::<Packet<1>>() == size_of::<DISPLAYCONFIG_SET_ADVANCED_COLOR_STATE>());
+};
+
+impl<const N: usize> Packet<N> {
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "The packets are at most a few hundred bytes long"
+    )]
+    fn new(kind: DISPLAYCONFIG_DEVICE_INFO_TYPE, id: DisplayId, fields: [u32; N]) -> Self {
+        Self {
+            header: DISPLAYCONFIG_DEVICE_INFO_HEADER {
+                r#type: kind,
+                size: size_of::<Self>() as u32,
+                adapterId: LUID {
+                    LowPart: id.adapter_low,
+                    HighPart: id.adapter_high,
+                },
+                id: id.target,
+            },
+            fields,
+        }
     }
 }
 
