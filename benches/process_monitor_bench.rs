@@ -172,8 +172,7 @@ fn bench_string_allocations(c: &mut Criterion) {
                 let filename = PathBuf::from(path)
                     .file_stem()
                     .and_then(|s| s.to_str())
-                    .map(std::string::ToString::to_string)
-                    .unwrap_or_default();
+                    .map_or_default(std::string::ToString::to_string);
                 black_box(filename);
             }
         });
