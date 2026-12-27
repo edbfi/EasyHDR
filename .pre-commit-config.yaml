@@ -1,5 +1,6 @@
 # .pre-commit-config.yaml — pre-commit hooks configuration (prek)
 # Docs: https://prek.j178.dev/configuration/
+# The privileged-jobs hook requires uv on PATH when checking GitHub Actions workflows.
 # The manual stage is the CI set: CI runs `prek run --all-files --hook-stage manual`.
 
 minimum_prek_version: "0.5.0"
