@@ -29,8 +29,10 @@ macro_rules! artwork {
     };
 }
 
-/// Rendered from `assets/svg/tray-*.svg`; the smallest one has its own drawing, on the pixel grid.
 /// For a scale of 100, 125, 150 and 200 %. Windows would blur a single one that it has to resize.
+///
+/// Rendered from `assets/svg/tray-*.svg`. The smallest ones have their own drawing, on the pixel
+/// grid.
 const ARTWORKS: [Artwork; 4] = [artwork!(16), artwork!(20), artwork!(24), artwork!(32)];
 
 /// Tray icon with a context menu: "Open", the HDR state, and "Exit"

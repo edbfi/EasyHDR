@@ -110,19 +110,21 @@ fn show_when_read(window: &Weak<MainWindow>, controller: SharedController, resul
 }
 
 fn show_read(window: &MainWindow, controller: &SharedController, result: Result<()>) {
-    let preferences = window.global::<Preferences>();
-    if let Err(e) = result {
-        warn!("Failed to reload icons: {e}");
-        preferences.set_icon_reload(IconReload::Failed);
-        return;
-    }
-    // With the window hidden in the meantime, the icons are loaded once it returns
+    // Even after a failure, some icons may be new. With the window hidden in the meantime, the
+    // icons are loaded once it returns.
     if window.window().is_visible() {
         release(controller);
         reload(controller);
         app_list::refresh_icons(window, controller);
     }
-    preferences.set_icon_reload(IconReload::Done);
+    let state = match result {
+        Ok(()) => IconReload::Done,
+        Err(e) => {
+            warn!("Failed to reload icons: {e}");
+            IconReload::Failed
+        }
+    };
+    window.global::<Preferences>().set_icon_reload(state);
 }
 
 /// Icons that cannot be read stay as they are, and so do those of apps added in the meantime.
