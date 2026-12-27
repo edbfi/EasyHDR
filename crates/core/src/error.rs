@@ -139,12 +139,13 @@ impl EasyHdrError {
     /// Message for the dialog about a failed start, with hints on how to solve the problem
     pub fn startup_advice(&self) -> String {
         match self {
-            Self::HdrControl(_) => "Unable to control HDR.\n\n\
+            Self::HdrControl(e) => format!(
+                "Unable to control HDR:\n\n{e}\n\n\
                  Please ensure:\n\
                  - Your display drivers are up to date\n\
                  - HDR is enabled in Windows display settings\n\
                  - Your display is properly connected"
-                .to_string(),
+            ),
             #[cfg(windows)]
             Self::Windows(e) => format!(
                 "A Windows API error occurred:\n\n{e}\n\n\
@@ -173,12 +174,11 @@ mod tests {
     }
 
     #[test]
-    fn the_startup_dialog_gives_advice_or_the_reason() {
+    fn the_startup_dialog_gives_the_reason() {
         let advice = EasyHdrError::HdrControl("rejected".into()).startup_advice();
-        assert!(
-            advice.contains("display drivers are up to date"),
-            "{advice}"
-        );
+        for part in ["rejected", "display drivers are up to date"] {
+            assert!(advice.contains(part), "{advice}");
+        }
 
         let advice = EasyHdrError::Gui("no tray".into()).startup_advice();
         assert_eq!(advice, "no tray");
