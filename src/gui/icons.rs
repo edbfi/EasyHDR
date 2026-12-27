@@ -142,6 +142,8 @@ fn replace_saved(apps: &[MonitoredApp], cache_dir: &Path) -> Result<()> {
     let mut replaced = 0;
     for app in apps {
         let icon = match app {
+            // Its drive may be unplugged
+            MonitoredApp::Win32(app) if !app.exe_path.exists() => None,
             MonitoredApp::Win32(app) => extract_icon_from_exe(&app.exe_path),
             MonitoredApp::Uwp(app) => store_icons.remove(&app.package_family_name),
         };
