@@ -414,7 +414,8 @@ impl AppController {
         tracing::info!("Toggling HDR: {}", if enable { "ON" } else { "OFF" });
         self.last_toggle = Some(Instant::now());
         if enable {
-            self.enabled_displays = capable;
+            // Displays missing since an earlier session still have to be switched off
+            self.enabled_displays = self.enabled_displays.max(capable);
         }
         self.hdr.set_hdr(enable)
     }
@@ -507,14 +508,11 @@ impl AppController {
                 }
 
                 // If HDR displays are now available and we have active monitored processes,
-                // attempt to enable HDR
+                // make sure that HDR is on for all of them
                 let active_count = self.active_apps.len();
-                let current_hdr = self.current_hdr_state.load(Ordering::SeqCst);
-
-                if now_available && active_count > 0 && !current_hdr {
+                if now_available && active_count > 0 {
                     info!(
-                        "HDR displays now available with {} active monitored process(es), enabling HDR",
-                        active_count
+                        "HDR displays now available with {active_count} active monitored process(es)"
                     );
                     self.switch_hdr(true, SWITCH_RETRIES);
                 }
@@ -2279,6 +2277,12 @@ mod tests {
                 .for_each(|display| display.disconnected = true);
             controller.handle_process_event(ProcessEvent::Stopped(app()));
             controller.run_pending_switch(Instant::now() + RETRY_DELAY);
+            assert!(hdr.active()[0]);
+
+            // Running the app again in the meantime makes no difference
+            controller.handle_process_event(ProcessEvent::Started(app()));
+            controller.last_toggle = None;
+            controller.handle_process_event(ProcessEvent::Stopped(app()));
             assert!(hdr.active()[0]);
 
             hdr.edit(|display| display.disconnected = false);

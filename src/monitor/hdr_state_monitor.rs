@@ -334,9 +334,10 @@ thread_local! {
 
 /// Window procedure for the hidden window
 ///
-/// Handles `WM_DISPLAYCHANGE`/`WM_SETTINGCHANGE`. Immediate check, then periodic rechecks
-/// (500ms × 10 max) if state unchanged. Handles race condition where Windows messages
-/// arrive before `DisplayConfig` APIs reflect state change.
+/// Checks at once after `WM_DISPLAYCHANGE`/`WM_SETTINGCHANGE` and then every 500ms for 5s,
+/// because Windows can send these messages before the `DisplayConfig` APIs reflect the change.
+/// The rechecks always run to the end: a display may return, or its HDR mode be restored, after
+/// a first change was already seen.
 ///
 /// # Safety
 ///
@@ -360,74 +361,33 @@ unsafe extern "system" fn window_proc(
         WM_DISPLAYCHANGE => {
             debug!("Received WM_DISPLAYCHANGE message");
 
-            // First check if display configuration changed (HDR displays added/removed)
-            // This must happen before HDR state check since it refreshes the display cache
-            let config_changed = check_display_configuration_change();
-
-            // Then check HDR state change
-            if check_hdr_state_change() {
-                // State changed immediately - cancel any pending rechecks
-                stop_periodic_rechecks(hwnd);
-            } else if !config_changed {
-                // Only start rechecks if neither config nor state changed
-                // If config changed but state didn't, the display cache was refreshed
-                // which is sufficient
-                debug!(
-                    "HDR state unchanged on WM_DISPLAYCHANGE, starting periodic rechecks ({}ms interval, max {} rechecks)",
-                    RECHECK_INTERVAL_MS, MAX_RECHECK_COUNT
-                );
-                start_periodic_rechecks(hwnd);
-            }
+            // Refreshes the displays that the state check queries
+            check_display_configuration_change();
+            check_hdr_state_change();
+            start_periodic_rechecks(hwnd);
             LRESULT(0)
         }
         WM_SETTINGCHANGE => {
             debug!("Received WM_SETTINGCHANGE message");
 
-            // Try immediate check
-            if check_hdr_state_change() {
-                // State changed immediately - cancel any pending rechecks
-                stop_periodic_rechecks(hwnd);
-            } else {
-                // State didn't change - start periodic rechecks
-                debug!(
-                    "HDR state unchanged on WM_SETTINGCHANGE, starting periodic rechecks ({}ms interval, max {} rechecks)",
-                    RECHECK_INTERVAL_MS, MAX_RECHECK_COUNT
-                );
-                start_periodic_rechecks(hwnd);
-            }
+            check_hdr_state_change();
+            start_periodic_rechecks(hwnd);
             LRESULT(0)
         }
         WM_TIMER if wparam.0 == TIMER_ID_HDR_RECHECK => {
-            // Displays can return while re-enumeration is debounced, so look for them again
             check_display_configuration_change();
+            check_hdr_state_change();
 
-            // Periodic recheck
-            if check_hdr_state_change() {
-                // State changed - stop rechecking
-                debug!("HDR state change detected during periodic recheck");
+            // `stop_periodic_rechecks` locks the counter too, so it must be released first
+            let exhausted = MONITOR_STATE_TLS.with(|cell| {
+                cell.borrow().as_ref().is_some_and(|state| {
+                    let mut count = state.recheck_count.lock();
+                    *count = count.saturating_sub(1);
+                    *count == 0
+                })
+            });
+            if exhausted {
                 stop_periodic_rechecks(hwnd);
-            } else {
-                // `stop_periodic_rechecks` locks the counter too, so it must be released first
-                let exhausted = MONITOR_STATE_TLS.with(|cell| {
-                    cell.borrow().as_ref().is_some_and(|state| {
-                        let mut count = state.recheck_count.lock();
-                        if *count == 0 {
-                            return true;
-                        }
-                        *count -= 1;
-                        debug!("HDR state still unchanged, {} rechecks remaining", *count);
-                        false
-                    })
-                });
-                if exhausted {
-                    // Expected: most setting changes have nothing to do with HDR
-                    debug!(
-                        "HDR state unchanged after {} rechecks ({}ms total)",
-                        MAX_RECHECK_COUNT,
-                        MAX_RECHECK_COUNT * RECHECK_INTERVAL_MS
-                    );
-                    stop_periodic_rechecks(hwnd);
-                }
             }
             LRESULT(0)
         }
@@ -508,12 +468,9 @@ const DISPLAY_REFRESH_DEBOUNCE_MS: u64 = 1000;
 /// Re-enumerates displays and compares HDR-capable count with cached value.
 /// Sends `DisplayConfigurationChanged` event if count changed.
 ///
-/// # Returns
-///
-/// Returns `true` if configuration changed and event was sent, `false` otherwise.
 /// Uses debouncing to prevent excessive API calls during rapid display changes.
 #[cfg(windows)]
-fn check_display_configuration_change() -> bool {
+fn check_display_configuration_change() {
     MONITOR_STATE_TLS.with(|cell| {
         if let Some(state) = cell.borrow().as_ref() {
             // Check debounce - don't refresh too frequently
@@ -526,14 +483,14 @@ fn check_display_configuration_change() -> bool {
                     "Display refresh debounced ({}ms since last)",
                     last_refresh.elapsed().as_millis()
                 );
-                return false;
+                return;
             }
 
             // Re-enumerate displays
             let mut controller = state.hdr_controller.lock();
             if let Err(e) = controller.enumerate_displays() {
                 warn!("Failed to re-enumerate displays: {}", e);
-                return false;
+                return;
             }
 
             let new_hdr_count = controller
@@ -548,7 +505,12 @@ fn check_display_configuration_change() -> bool {
 
             // Check if HDR-capable count changed
             let mut cached_count = state.cached_hdr_capable_count.lock();
-            if new_hdr_count != *cached_count {
+            if new_hdr_count == *cached_count {
+                debug!(
+                    "Display configuration unchanged: {} HDR-capable displays",
+                    new_hdr_count
+                );
+            } else {
                 info!(
                     "Display configuration changed: HDR-capable displays {} -> {}",
                     *cached_count, new_hdr_count
@@ -564,30 +526,16 @@ fn check_display_configuration_change() -> bool {
                 } else {
                     debug!("Sent display configuration change event: {:?}", event);
                 }
-                return true;
             }
-
-            debug!(
-                "Display configuration unchanged: {} HDR-capable displays",
-                new_hdr_count
-            );
-            false
-        } else {
-            false
         }
-    })
+    });
 }
 
 /// Check HDR state and send event if changed
 ///
 /// This function is called from the window procedure when display configuration changes.
-///
-/// # Returns
-///
-/// Returns `true` if the HDR state changed and an event was sent, `false` if the state
-/// remained unchanged. This allows callers to schedule rechecks if needed.
 #[cfg(windows)]
-fn check_hdr_state_change() -> bool {
+fn check_hdr_state_change() {
     MONITOR_STATE_TLS.with(|cell| {
         if let Some(state) = cell.borrow().as_ref() {
             // Query current HDR state
@@ -599,7 +547,6 @@ fn check_hdr_state_change() -> bool {
             let mut cached_state = state.cached_hdr_state.lock();
             if current_state == *cached_state {
                 debug!("HDR state unchanged: {}", current_state);
-                false // State unchanged
             } else {
                 info!(
                     "HDR state changed: {} -> {}",
@@ -622,13 +569,9 @@ fn check_hdr_state_change() -> bool {
                 } else {
                     debug!("Sent HDR state event: {event:?}");
                 }
-
-                true // State changed
             }
-        } else {
-            false // No state available
         }
-    })
+    });
 }
 
 #[cfg(test)]
