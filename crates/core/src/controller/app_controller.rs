@@ -148,7 +148,7 @@ impl AppController {
                 // may have stopped since this event, which would then not be reported.
                 if self.watched.generation != generation || !self.watched.identifiers.contains(&app)
                 {
-                    debug!("Ignoring start of {app}, which the watch list has changed since");
+                    debug!("Ignoring start of {app}, which is not based on the current watch list");
                     return;
                 }
                 let was_idle = self.active_apps.is_empty();
