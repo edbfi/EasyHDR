@@ -1386,41 +1386,54 @@ name = "easyhdr"
 version = "0.2.0"
 dependencies = [
  "anyhow",
- "criterion",
- "crossbeam-channel",
- "dhat",
+ "easyhdr-core",
  "i-slint-backend-testing",
  "image",
  "open",
  "parking_lot 0.13.0",
- "proptest",
  "raw-window-handle",
- "rayon",
- "reqwest",
  "rfd",
  "semver",
- "serde",
- "serde_json",
  "slint",
  "slint-build",
  "tauri-winrt-notification",
+ "tempfile",
+ "tracing",
+ "tray-icon",
+ "uuid",
+ "windows 0.101.0",
+ "winres",
+]
+
+[[package]]
+name = "easyhdr-core"
+version = "0.2.0"
+dependencies = [
+ "criterion",
+ "dhat",
+ "image",
+ "parking_lot 0.13.0",
+ "proptest",
+ "rayon",
+ "reqwest",
+ "semver",
+ "serde",
+ "serde_json",
  "tempfile",
  "thiserror 2.0.24",
  "tracing",
  "tracing-appender",
  "tracing-subscriber",
- "tray-icon",
  "uuid",
  "windows 0.101.0",
  "winreg",
- "winres",
 ]
 
 [[package]]
 name = "easyhdr-fuzz"
 version = "0.0.0"
 dependencies = [
- "easyhdr",
+ "easyhdr-core",
  "libfuzzer-sys",
  "serde_json",
 ]

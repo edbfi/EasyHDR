@@ -1,0 +1,6 @@
+[profile.default]
+# Two of these profile for 30 seconds, and the last one opens the Windows Calculator, which CI
+# runners lack. Run them by name with `cargo test --test`.
+default-filter = """
+not (binary(=cpu_profiling_test) | binary(=dhat_profiling_test) | binary(=uwp_process_detection_tests))
+"""

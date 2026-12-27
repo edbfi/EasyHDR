@@ -21,12 +21,10 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
-      # On Linux, Slint's font stack (yeslogic-fontconfig-sys) probes fontconfig through pkg-config.
-      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libfontconfig1-dev
       - run: rustup toolchain install "$TOOLCHAIN" --profile minimal --component miri,rust-src
       - run: cargo "+$TOOLCHAIN" miri setup
       # A filter that matches nothing passes, so require the tests to have run.
       - run: |
           set -euo pipefail
-          cargo "+$TOOLCHAIN" miri test --locked --lib -- error::tests:: --test-threads=1 | tee "$RUNNER_TEMP/miri.log"
+          cargo "+$TOOLCHAIN" miri test --locked -p easyhdr-core --lib -- error::tests:: --test-threads=1 | tee "$RUNNER_TEMP/miri.log"
           grep -Eq '^test result: ok\. [1-9][0-9]* passed' "$RUNNER_TEMP/miri.log"

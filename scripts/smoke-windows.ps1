@@ -1,7 +1,8 @@
-# Build the release executable, then launch it with disposable application state.
-# CI runs this script as is (.github/workflows/ci.yml, smoke job).
+# Build the executable with a Cargo profile, then launch it with disposable application state.
+# Releases use the default; the smoke job in .github/workflows/ci.yml uses the faster ci profile.
 param(
-    [string]$Executable = "target/release/easyhdr.exe",
+    [string]$CargoProfile = "release",
+    [string]$Executable = "target/$CargoProfile/easyhdr.exe",
     [int]$TimeoutSeconds = 30
 )
 $ErrorActionPreference = "Stop"
@@ -10,8 +11,8 @@ if ($TimeoutSeconds -lt 1 -or $TimeoutSeconds -gt 120) { throw "Invalid startup 
 if (Get-Process -Name easyhdr -ErrorAction SilentlyContinue) {
     throw "An EasyHDR instance already exists; refusing to test or stop it."
 }
-cargo build --release --locked
-if ($LASTEXITCODE -ne 0) { throw "Release build failed (exit $LASTEXITCODE)." }
+cargo build --profile $CargoProfile --locked
+if ($LASTEXITCODE -ne 0) { throw "Build failed (exit $LASTEXITCODE)." }
 $binary = (Resolve-Path $Executable).Path
 $state = Join-Path ([IO.Path]::GetTempPath()) ("easyhdr-smoke-" + [guid]::NewGuid())
 New-Item -ItemType Directory -Path $state | Out-Null
@@ -42,7 +43,7 @@ try {
     if ($app.HasExited -or $app.MainWindowHandle -eq 0 -or -not $app.Responding) {
         throw "EasyHDR lost its responsive main window after startup."
     }
-    Write-Output "EasyHDR release executable reached its responsive GUI in $($watch.Elapsed.TotalMilliseconds) ms."
+    Write-Output "EasyHDR ($CargoProfile profile) reached its responsive GUI in $($watch.Elapsed.TotalMilliseconds) ms."
 } finally {
     try {
         if ($null -ne $app) {

@@ -13,3 +13,6 @@ wasmbind = ["sad-chrono/wasmbind"]
 
 [dependencies]
 sad-chrono = { version = "=0.5.2", default-features = false }
+
+# Not held to the lints of the app.
+[lints]
