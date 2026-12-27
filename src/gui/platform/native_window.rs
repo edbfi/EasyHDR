@@ -19,7 +19,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 /// Make the native title bar part of the window: in its color, and without the name and the icon,
 /// which the window shows right below.
 ///
-/// Returns whether there is a native window already. Its title and icon stay, for the taskbar and Alt+Tab. Windows 10 cannot change the color.
+/// Returns whether there is a native window already. Its title and icon stay, for the taskbar and
+/// Alt+Tab. Windows 10 cannot change the color.
 #[expect(
     clippy::cast_possible_truncation,
     reason = "The structures are a few bytes long"
@@ -34,7 +35,8 @@ pub fn style_title_bar(window: &MainWindow, color: Color) -> bool {
         dwFlags: hidden,
         dwMask: hidden,
     };
-    // SAFETY: the window exists, see `native_window`. The pointer and the size describe a live `WTA_OPTIONS`, which this attribute takes.
+    // SAFETY: the window exists, see `native_window`. The pointer and the size describe a live
+    // `WTA_OPTIONS`, which this attribute takes.
     let without_name = unsafe {
         SetWindowThemeAttribute(
             window,

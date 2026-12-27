@@ -78,14 +78,6 @@ pub enum IconCacheError {
         source: std::io::Error,
     },
 
-    /// Failed to calculate cache statistics
-    #[error("Failed to calculate cache statistics for {path}")]
-    CacheStatsFailed {
-        path: PathBuf,
-        #[source]
-        source: std::io::Error,
-    },
-
     /// Failed to get file metadata for cache validation
     #[error("Failed to get metadata for {path}")]
     MetadataError {

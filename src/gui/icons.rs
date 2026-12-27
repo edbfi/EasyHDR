@@ -130,14 +130,20 @@ fn replace_saved(apps: &[MonitoredApp], cache_dir: &Path) -> Result<()> {
     let cache = IconCache::new(cache_dir)?;
     // Enumerating takes hundreds of milliseconds, so only do it if needed
     let has_store_apps = apps.iter().any(|app| matches!(app, MonitoredApp::Uwp(_)));
-    let mut store_icons: HashMap<_, _> = if has_store_apps {
-        platform::installed_store_apps()?
-            .into_iter()
-            .filter_map(|app| Some((app.package_family_name, app.icon?)))
-            .collect()
+    let store_apps = if has_store_apps {
+        platform::installed_store_apps()
     } else {
-        HashMap::new()
+        Ok(Vec::new())
     };
+    let (store_apps, result) = match store_apps {
+        Ok(apps) => (apps, Ok(())),
+        // The icons of the other apps can still be replaced
+        Err(e) => (Vec::new(), Err(e)),
+    };
+    let mut store_icons: HashMap<_, _> = store_apps
+        .into_iter()
+        .filter_map(|app| Some((app.package_family_name, app.icon?)))
+        .collect();
 
     let mut replaced = 0;
     for app in apps {
@@ -153,7 +159,7 @@ fn replace_saved(apps: &[MonitoredApp], cache_dir: &Path) -> Result<()> {
         }
     }
     info!("Reloaded {replaced} of {} icons", apps.len());
-    Ok(())
+    result
 }
 
 #[cfg(test)]

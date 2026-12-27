@@ -15,10 +15,10 @@ use std::process::Command;
 
 fn main() {
     // Compile Slint UI files, with the same widgets on every platform. Tests find elements through
-    // the debug information, which release builds do not need.
+    // the debug information.
     let ui_config = slint_build::CompilerConfiguration::new()
         .with_style("fluent".to_string())
-        .with_debug_info(std::env::var("PROFILE").is_ok_and(|profile| profile == "debug"));
+        .with_debug_info(true);
     slint_build::compile_with_config("ui/main.slint", ui_config)
         .expect("Failed to compile Slint UI files. Check ui/main.slint for syntax errors.");
 

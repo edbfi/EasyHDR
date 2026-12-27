@@ -25,7 +25,7 @@ use easyhdr::{
     hdr::{HdrController, WindowsVersion, version},
     monitor::{HdrStateMonitor, ProcessMonitor},
     utils::{
-        self, memory_profiler,
+        self, AutoStartManager, memory_profiler,
         startup_profiler::{self, StartupPhase},
     },
 };
@@ -78,6 +78,13 @@ fn main() -> Result<()> {
         "Configuration loaded with {} monitored apps",
         config.monitored_apps.len()
     );
+
+    // The executable may have moved since the entry was written
+    if config.preferences.auto_start
+        && let Err(e) = AutoStartManager::enable()
+    {
+        warn!("Failed to update the auto-start entry: {e}");
+    }
 
     let (process_monitor, gui_controller) = initialize_components(config).unwrap_or_else(|e| {
         error!("Failed to initialize components: {e:#}");

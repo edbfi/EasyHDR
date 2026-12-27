@@ -168,7 +168,6 @@ mod tests {
             update_available: latest_version > current_version,
             current_version,
             latest_version,
-            releases_url: RELEASES_URL.to_string(),
         }
     }
 
