@@ -2,7 +2,7 @@
 name = "easyhdr-core"
 description = "Configuration, process monitoring and HDR control of EasyHDR"
 publish = false
-version.workspace = true
+version = "0.0.0"  # Only the app has a version
 edition.workspace = true
 rust-version.workspace = true
 authors.workspace = true

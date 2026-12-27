@@ -10,3 +10,11 @@ not (binary(=cpu_profiling_test) | binary(=dhat_profiling_test) | binary(=uwp_pr
 filter = "binary(=cpu_usage_test)"
 priority = 100
 success-output = "final"  # Shows the measured CPU usage
+
+# These switch the HDR of real displays, if there are any, so they have to take turns.
+[test-groups]
+real-displays = { max-threads = 1 }
+
+[[profile.default.overrides]]
+filter = "test(/::real_displays::/)"
+test-group = "real-displays"

@@ -1,7 +1,7 @@
 [package]
 name = "easyhdr"
 description = "Automatic HDR management for Windows"
-version.workspace = true
+version = "0.2.0"
 edition.workspace = true
 rust-version.workspace = true
 authors.workspace = true
@@ -15,7 +15,6 @@ members = ["crates/core", "fuzz", "compat/chrono", "compat/spin_on"]
 default-members = [".", "crates/core"]
 
 [workspace.package]
-version = "0.2.0"
 edition = "2024"
 rust-version = "1.100"
 authors = ["engels74"]

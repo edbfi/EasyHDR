@@ -95,23 +95,15 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
-      - run: bash scripts/ci-prepare.sh
+      - run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        id: cache
-        with:
-          key: ${{ hashFiles('compat/**') }}
-          cache-workspace-crates: true
-          cache-bin: false
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+        with: { cache-bin: false, save-if: "${{ github.ref == 'refs/heads/main' }}" }
       - uses: taiki-e/install-action@fa9a24974447b01f323a039fb99616ba813a2037 # v2.91.10
         with: { tool: cargo-deny, fallback: none }
       # --workspace: without it cargo-deny roots the graph at easyhdr alone and skips fuzz/.
       # Advisories run off-PR (audit job): a new RustSec advisory must not turn unrelated PRs red.
       - run: cargo deny --locked --workspace check bans licenses sources
       - run: cargo check --locked --manifest-path fuzz/Cargo.toml
-      # The app itself is always rebuilt, so keep it out of a cache that is about to be saved.
-      - if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
-        run: cargo clean --locked -p easyhdr-core -p easyhdr-fuzz
   # The executable exactly as release.yml builds it, on main only: full LTO takes minutes and can't
   # be cached. release.yml runs the same script again before it publishes.
   release-smoke:
@@ -119,11 +111,14 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 60
     permissions: { contents: read }
+    env: { RUSTFLAGS: -C target-cpu=x86-64 }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
       - run: bash scripts/ci-prepare.sh
       - run: ./scripts/smoke-windows.ps1
+      # The tests job measures unoptimized code; this is what users get.
+      - run: cargo test --locked --release -p easyhdr-core --test cpu_usage_test -- --nocapture
   ci-ok:
     if: always()
     needs: [checks, tests, smoke, deny, release-smoke]

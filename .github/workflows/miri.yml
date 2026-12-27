@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Miri over the error module's tests: weekly and on dispatch, outside the required
-# checks. The rest of the crate calls Windows APIs or Slint, which Miri can't run.
+# checks. The rest of the crate calls Windows APIs, which Miri can't run.
 # Miri needs nightly, pinned here; bump it by hand.
 name: Miri
 on:

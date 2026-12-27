@@ -1,7 +1,7 @@
 # Build the executable with a Cargo profile, then launch it with disposable application state.
 # Releases use the default; the smoke job in .github/workflows/ci.yml uses the faster ci profile.
 param(
-    [string]$CargoProfile = "release",
+    [ValidateSet("release", "ci")][string]$CargoProfile = "release",
     [string]$Executable = "target/$CargoProfile/easyhdr.exe",
     [int]$TimeoutSeconds = 30
 )

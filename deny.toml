@@ -27,9 +27,10 @@ ignore = [
     "RUSTSEC-2026-0371", # zbus_names
     "RUSTSEC-2026-0372", # zvariant_derive
 
-    # zbus - a D-Bus peer can cut a program off from the bus with an unknown header field. Same
-    # Linux-only path as above, so no Windows build contains it. Fixed in zbus 6, which slint's
-    # accessibility stack does not accept yet; drop this together with the three above.
+    # zbus - a D-Bus peer can cut a program off from the bus with an unknown header field.
+    # Reachable only on Linux: accesskit_unix, ksni and i-slint-backend-winit, which all still
+    # require zbus 5; `cargo tree -i zbus --target x86_64-pc-windows-msvc` prints nothing. Drop
+    # this once they accept zbus 6.9.0, the first fixed version.
     "RUSTSEC-2026-0724", # zbus
 ] # end of advisories.ignore
 

@@ -4,7 +4,7 @@
 //! cargo test --release --test dhat_profiling_test -- --exact --nocapture profile_production_allocation_patterns
 //! ```
 //!
-//! Writes `dhat-heap.json`, to be viewed at <https://nnethercote.github.io/dh_view/dh_view.html>.
+//! Writes `crates/core/dhat-heap.json`, to be viewed at <https://nnethercote.github.io/dh_view/dh_view.html>.
 //! Expect one allocation or a few per scan, but none per process.
 
 #![cfg(windows)]
