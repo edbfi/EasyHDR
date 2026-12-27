@@ -15,7 +15,7 @@ impl SingleInstanceGuard {
     #[expect(unsafe_code, reason = "Windows FFI for mutex creation")]
     pub fn new() -> Result<Self> {
         use crate::error::EasyHdrError;
-        use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError};
+        use std::io::{Error, ErrorKind};
         use windows::Win32::System::Threading::CreateMutexW;
         use windows::core::{Owned, w};
 
@@ -28,8 +28,7 @@ impl SingleInstanceGuard {
             )?)
         };
         // For an existing mutex, `CreateMutexW` succeeds and sets this error.
-        // SAFETY: reading the last error has no preconditions.
-        if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
+        if Error::last_os_error().kind() == ErrorKind::AlreadyExists {
             return Err(EasyHdrError::ConfigError(
                 "Another instance of EasyHDR is already running".into(),
             ));

@@ -4,10 +4,11 @@
 
 use crate::utils::rgba_icon;
 use image::RgbaImage;
+use std::mem::DropGuard;
 use std::path::Path;
 use windows::Win32::Graphics::Gdi::{
     BI_RGB, BITMAP, BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleDC, DIB_RGB_COLORS, DeleteDC,
-    GetDIBits, GetObjectW, HDC,
+    GetDIBits, GetObjectW,
 };
 use windows::Win32::Storage::FileSystem::FILE_FLAGS_AND_ATTRIBUTES;
 use windows::Win32::UI::Shell::{
@@ -27,41 +28,29 @@ pub(super) fn icon_of(path: &Path) -> Result<Vec<u8>> {
 
 /// The first icon resource of an executable
 fn first_icon_in(path: &HSTRING) -> Option<Owned<HICON>> {
-    let mut icon = HICON::default();
-    // SAFETY: `path` is null-terminated, and `icon` has room for the one icon requested.
-    unsafe { ExtractIconExW(path, 0, Some(&raw mut icon), None, 1) };
-    own(icon)
+    let mut icon = Owned::<HICON>::default();
+    // SAFETY: `path` is null-terminated, and `icon` has room for the one icon requested, which the
+    // caller has to destroy.
+    unsafe { ExtractIconExW(path, 0, Some(&raw mut *icon), None, 1) };
+    (!icon.is_invalid()).then_some(icon)
 }
 
 /// The icon that Explorer shows for a file
 fn icon_shown_for(path: &HSTRING) -> Option<Owned<HICON>> {
     let mut info = SHFILEINFOW::default();
-    // SAFETY: `path` is null-terminated, and `info` is as large as the size passed.
-    unsafe {
+    // SAFETY: `path` is null-terminated, and `info` is as large as the size passed. The caller has
+    // to destroy the icon, which is null on failure.
+    let icon = unsafe {
         SHGetFileInfoW(
             path,
             FILE_FLAGS_AND_ATTRIBUTES(0),
             Some(&raw mut info),
             size_of_u32::<SHFILEINFOW>(),
             SHGFI_ICON | SHGFI_LARGEICON,
-        )
+        );
+        Owned::new(info.hIcon)
     };
-    own(info.hIcon)
-}
-
-/// Take ownership of an icon that the shell created for us.
-fn own(icon: HICON) -> Option<Owned<HICON>> {
-    // SAFETY: the callers pass an icon that they have to destroy, and do not use it again.
-    (!icon.is_invalid()).then(|| unsafe { Owned::new(icon) })
-}
-
-struct DeviceContext(HDC);
-
-impl Drop for DeviceContext {
-    fn drop(&mut self) {
-        // SAFETY: this is the only owner of the device context.
-        let _ = unsafe { DeleteDC(self.0) };
-    }
+    (!icon.is_invalid()).then_some(icon)
 }
 
 fn image_from(icon: HICON) -> Result<RgbaImage> {
@@ -85,10 +74,14 @@ fn image_from(icon: HICON) -> Result<RgbaImage> {
     }
 
     // SAFETY: creating a device context has no preconditions.
-    let device = DeviceContext(unsafe { CreateCompatibleDC(None) });
-    if device.0.is_invalid() {
+    let device = unsafe { CreateCompatibleDC(None) };
+    if device.is_invalid() {
         return Err(Error::from_thread());
     }
+    let device = DropGuard::new(device, |device| {
+        // SAFETY: the guard is the only owner of the device context.
+        let _ = unsafe { DeleteDC(device) };
+    });
 
     let mut format = BITMAPINFO {
         bmiHeader: BITMAPINFOHEADER {
@@ -109,7 +102,7 @@ fn image_from(icon: HICON) -> Result<RgbaImage> {
     // selected into a device context.
     let rows_copied = unsafe {
         GetDIBits(
-            device.0,
+            *device,
             *color,
             0,
             height,
