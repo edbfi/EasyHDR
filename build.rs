@@ -29,9 +29,11 @@ fn main() {
         "cargo::rustc-env=GIT_COMMIT_SHA={}",
         git_commit.as_deref().unwrap_or("unknown")
     );
-    // HEAD changes with the branch, and its log with every commit. The log may be switched off, and
-    // reftable repositories have a list instead of both.
-    for file in ["HEAD", "logs/HEAD", "reftable/tables.list"] {
+    // HEAD changes with the branch, and its log with every commit. The log may be switched off, but
+    // then the branch has a file. Reftable repositories have a list instead of all of them.
+    let branch = git(&["symbolic-ref", "--quiet", "HEAD"]);
+    let files = ["HEAD", "logs/HEAD", "reftable/tables.list"];
+    for file in files.into_iter().chain(branch.as_deref()) {
         // Git knows where it is, also in a linked worktree
         if let Some(path) = git(&["rev-parse", "--git-path", file])
             && Path::new(&path).exists()

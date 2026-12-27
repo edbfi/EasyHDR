@@ -97,10 +97,7 @@ fn main() -> Result<()> {
         let message = e
             .downcast_ref::<EasyHdrError>()
             .map_or_else(|| format!("{e:#}"), EasyHdrError::startup_advice);
-        show_error_and_exit(&format!(
-            "Failed to initialize EasyHDR:\n\n{message}\n\n\
-             Please ensure your display drivers are up to date."
-        ))
+        show_error_and_exit(&format!("Failed to initialize EasyHDR:\n\n{message}"))
     });
     memory_profiler::log_usage(library.icons.usage());
 

@@ -45,15 +45,16 @@ impl SingleInstanceGuard {
 mod tests {
     use super::SingleInstanceGuard;
     use crate::error::EasyHdrError;
+    use std::assert_matches;
 
     #[test]
     fn only_one_guard_exists_at_a_time() {
         let first = SingleInstanceGuard::new();
-        assert!(first.is_ok());
-        assert!(matches!(
-            SingleInstanceGuard::new(),
-            Err(EasyHdrError::AlreadyRunning)
-        ));
+        assert!(first.is_ok(), "{:?}", first.err());
+        assert_matches!(
+            SingleInstanceGuard::new().err(),
+            Some(EasyHdrError::AlreadyRunning)
+        );
 
         drop(first);
         assert!(SingleInstanceGuard::new().is_ok());
