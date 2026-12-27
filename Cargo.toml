@@ -99,11 +99,19 @@ panic = "abort"     # Smaller binary
 strip = false
 debug = 1
 
-# The smoke test of a PR: as release, but quick to build. Main and releases test the real thing.
+# The smoke test of a PR: quick to build, with only our own code optimized. Main and releases test
+# the real thing.
 [profile.ci]
 inherits = "release"
+opt-level = 0
 lto = "off"
-codegen-units = 16
+codegen-units = 256
+
+[profile.ci.package.easyhdr]
+opt-level = 3
+
+[profile.ci.package.easyhdr-core]
+opt-level = 3
 
 [profile.dev]
 opt-level = 1       # Some optimization for dev builds

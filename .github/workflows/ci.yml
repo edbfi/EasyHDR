@@ -13,50 +13,90 @@ concurrency:
   group: ${{ github.event_name == 'pull_request' && format('ci-pr-{0}-{1}', github.event.pull_request.number, github.event.pull_request.head.sha) || format('ci-{0}', github.sha) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
-  # Only main saves Rust caches: PRs start from its caches, and saving their own took minutes and
-  # evicted main's.
+  # The Windows jobs share their steps through YAML anchors.
   checks:
     runs-on: windows-latest
     timeout-minutes: 30
     permissions: { contents: read }
+    env:
+      CARGO_INCREMENTAL: "0"
+      # Comes with Rust and links faster than link.exe, which the smoke jobs use, as releases do.
+      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER: rust-lld
     steps:
-      # Git for Windows checks out CRLF by default; the line-ending hooks expect the committed LF bytes.
-      - run: git config --global core.autocrlf false
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { persist-credentials: false }
+      # actions/checkout takes 9 seconds on Windows, most of them for submodules, and has no option
+      # to skip those. The line-ending hooks expect LF.
+      - &checkout
+        name: Check out
+        env: { TOKEN: "${{ github.token }}" }
+        run: |
+          $login = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes("x-access-token:$env:TOKEN"))
+          Write-Output "::add-mask::$login"
+          git init -q .
+          git config core.autocrlf false
+          foreach ($wait in 5, 20, 0) {
+            git -c "http.extraheader=AUTHORIZATION: basic $login" fetch -q --depth=1 "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY" $env:GITHUB_SHA
+            if ($LASTEXITCODE -eq 0) { break }
+            Start-Sleep $wait
+          }
+          git checkout -q --detach FETCH_HEAD
+      - &prepare
+        run: bash scripts/ci-prepare.sh
+      # The toolchain, the downloaded crates and everything built from them. Only main saves it, and
+      # only from a clean build, so nothing outdated piles up. A pull request that changes
+      # dependencies starts from main's newest cache and builds what differs. Other compiler
+      # settings would rebuild everything, so they are part of the key.
+      - &restore
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: cache
+        with:
+          path: |
+            ${{ env.RUSTUP_HOME }}
+            ${{ env.CARGO_HOME }}/registry/cache
+            ${{ env.CARGO_HOME }}/registry/index
+            target
+          key: rust-${{ github.job }}-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'compat/**') }}-${{ hashFiles('Cargo.lock', '**/Cargo.toml') }}-${{ env.CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER }}-${{ env.RUSTFLAGS }}-${{ env.CARGO_PROFILE_TEST_OPT_LEVEL }}
+          restore-keys: ${{ github.ref != 'refs/heads/main' && format('rust-{0}-{1}-{2}-', github.job, runner.os, hashFiles('rust-toolchain.toml', 'compat/**')) || '' }}
+      - &toolchain
+        run: rustup toolchain install
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with: { version: latest-known, require-checksums: true, enable-cache: false }
       - run: uv python install 3.15
-      - run: bash scripts/ci-prepare.sh
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        id: cache
-        with:
-          key: ${{ hashFiles('compat/**') }}
-          cache-workspace-crates: true
-          cache-bin: false
-          save-if: ${{ github.ref == 'refs/heads/main' }}
       # The tests job runs the tests.
       - uses: j178/prek-action@a823005f58e444f53aa44082571ac2cc45c38a87 # v3.1.3
         with: { prek-version: latest-known, extra-args: "--all-files --hook-stage manual --skip cargo-test" }
-      # The app itself is always rebuilt, so keep it out of a cache that is about to be saved.
-      - if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
-        run: cargo clean --locked -p easyhdr -p easyhdr-core
+      # The app itself is always rebuilt, so it would only make the cache larger.
+      - &clean
+        if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          foreach ($cargoProfile in "dev", "ci", "release") {
+            cargo clean --locked -p easyhdr -p easyhdr-core --profile $cargoProfile
+          }
+      - &save
+        if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ env.RUSTUP_HOME }}
+            ${{ env.CARGO_HOME }}/registry/cache
+            ${{ env.CARGO_HOME }}/registry/index
+            target
+          key: ${{ steps.cache.outputs.cache-primary-key }}
   tests:
     runs-on: windows-latest
     timeout-minutes: 30
     permissions: { contents: read }
-    env: { RUST_BACKTRACE: "1" }
+    env:
+      CARGO_INCREMENTAL: "0"
+      # Optimizing the dependencies takes minutes longer than it saves when the tests run.
+      CARGO_PROFILE_TEST_OPT_LEVEL: "0"
+      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER: rust-lld
+      RUST_BACKTRACE: "1"
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { persist-credentials: false }
-      - run: bash scripts/ci-prepare.sh
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        id: cache
-        with:
-          key: ${{ hashFiles('compat/**') }}
-          cache-workspace-crates: true
-          cache-bin: false
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - *checkout
+      - *prepare
+      - *restore
+      - *toolchain
       - uses: taiki-e/install-action@fa9a24974447b01f323a039fb99616ba813a2037 # v2.91.10
         with: { tool: cargo-nextest, fallback: none }
       # Some runner VMs start without HKCU\...\CurrentVersion\Run, which every Windows profile
@@ -65,29 +105,22 @@ jobs:
       # Every test runs in its own process. .config/nextest.toml lists the tests that CI leaves out.
       - run: cargo nextest run --locked
       - run: cargo test --locked --doc
-      # The app itself is always rebuilt, so keep it out of a cache that is about to be saved.
-      - if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
-        run: cargo clean --locked -p easyhdr -p easyhdr-core
+      - *clean
+      - *save
   smoke:
     runs-on: windows-latest
     timeout-minutes: 30
     permissions: { contents: read }
+    env: { CARGO_INCREMENTAL: "0" }
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { persist-credentials: false }
-      - run: bash scripts/ci-prepare.sh
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        id: cache
-        with:
-          key: ${{ hashFiles('compat/**') }}
-          cache-workspace-crates: true
-          cache-bin: false
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - *checkout
+      - *prepare
+      - *restore
+      - *toolchain
       # Without LTO, which takes minutes. The release-smoke job covers the exact release build.
       - run: ./scripts/smoke-windows.ps1 -CargoProfile ci
-      # The app itself is always rebuilt, so keep it out of a cache that is about to be saved.
-      - if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
-        run: cargo clean --locked -p easyhdr -p easyhdr-core --profile ci
+      - *clean
+      - *save
   deny:
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -104,8 +137,9 @@ jobs:
       # Advisories run off-PR (audit job): a new RustSec advisory must not turn unrelated PRs red.
       - run: cargo deny --locked --workspace check bans licenses sources
       - run: cargo check --locked --manifest-path fuzz/Cargo.toml
-  # The executable exactly as release.yml builds it, on main only: full LTO takes minutes and can't
-  # be cached. release.yml runs the same script again before it publishes.
+  # The executable exactly as release.yml builds it, but not for PRs: full LTO takes minutes, even
+  # with the dependencies cached. release.yml builds and smoke-tests it again, without a cache,
+  # before it publishes.
   release-smoke:
     if: github.event_name != 'pull_request'
     runs-on: windows-latest
@@ -113,12 +147,15 @@ jobs:
     permissions: { contents: read }
     env: { RUSTFLAGS: -C target-cpu=x86-64 }
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { persist-credentials: false }
-      - run: bash scripts/ci-prepare.sh
+      - *checkout
+      - *prepare
+      - *restore
+      - *toolchain
       - run: ./scripts/smoke-windows.ps1
       # The tests job measures unoptimized code; this is as optimized as a release.
       - run: cargo test --locked --release -p easyhdr-core --test cpu_usage_test -- --nocapture
+      - *clean
+      - *save
   ci-ok:
     if: always()
     needs: [checks, tests, smoke, deny, release-smoke]
