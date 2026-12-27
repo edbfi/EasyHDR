@@ -155,7 +155,7 @@ pub fn hdr_status(version: WindowsVersion, id: DisplayId) -> Result<HdrStatus> {
 
 fn read_color_info_2(id: DisplayId) -> Result<HdrStatus> {
     let info: ColorInfo2 = get(id)?;
-    debug!("{id}: {info:x?}");
+    debug!("{id}: flags={:#010x}, {info:?}", info.flags);
     Ok(HdrStatus::from_color_info_2(
         info.flags,
         info.active_color_mode,
@@ -164,7 +164,7 @@ fn read_color_info_2(id: DisplayId) -> Result<HdrStatus> {
 
 fn read_color_info(id: DisplayId) -> Result<HdrStatus> {
     let info: ColorInfo = get(id)?;
-    debug!("{id}: {info:x?}");
+    debug!("{id}: flags={:#010x}, {info:?}", info.flags);
     Ok(HdrStatus::from_color_info(info.flags))
 }
 
@@ -309,8 +309,10 @@ impl<T: Request> Packet<T> {
     )]
     fn new(id: DisplayId, fields: T) -> Self {
         const {
-            // A gap would not be initialized
-            assert!(offset_of!(Self, fields) == size_of::<DISPLAYCONFIG_DEVICE_INFO_HEADER>());
+            // A gap, before or after the fields, would not be initialized
+            assert!(
+                size_of::<Self>() == size_of::<DISPLAYCONFIG_DEVICE_INFO_HEADER>() + size_of::<T>()
+            );
         }
         Self {
             header: DISPLAYCONFIG_DEVICE_INFO_HEADER {
