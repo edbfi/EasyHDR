@@ -7,8 +7,6 @@ use tauri_winrt_notification::{Duration, Toast};
 use tracing::{info, warn};
 
 /// Let the user choose executables, returning none if they cancel
-///
-/// Never call this with the controller lock held: monitoring would stop until the user responds.
 pub fn pick_executables() -> Vec<PathBuf> {
     rfd::FileDialog::new()
         .add_filter("Programs", &["exe"])

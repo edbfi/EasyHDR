@@ -56,7 +56,6 @@ impl GuiController {
     pub fn run(self) -> Result<()> {
         let starts_hidden = self
             .library
-            .config
             .read(|config| config.preferences.start_minimized_to_tray);
         if starts_hidden {
             info!("Starting minimized to tray");

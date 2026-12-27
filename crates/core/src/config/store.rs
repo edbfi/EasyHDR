@@ -31,6 +31,11 @@ impl ConfigStore {
         read(&self.config.lock())
     }
 
+    /// Change the configuration without saving it. The next change that is saved includes this one.
+    pub fn change_unsaved(&self, change: impl FnOnce(&mut AppConfig)) {
+        change(&mut self.config.lock());
+    }
+
     /// Change the configuration and save it. `change` must not use the store itself.
     ///
     /// If saving fails, the change applies all the same, until the process ends.

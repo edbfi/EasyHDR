@@ -6,10 +6,11 @@ use crate::event::AppEvent;
 use crate::hdr::{DisplayState, HdrControl};
 use crate::monitor::{AppIdentifier, HdrStateEvent, ProcessEvent, WatchedApps};
 use std::collections::HashSet;
+use std::ops::ControlFlow;
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread::{self, JoinHandle};
-use std::time::Instant;
-use tracing::{debug, info};
+use std::time::{Duration, Instant};
+use tracing::{debug, info, warn};
 
 /// Application state for GUI updates
 #[derive(Debug, Clone)]
@@ -44,7 +45,7 @@ impl AppState {
 /// Application logic controller
 ///
 /// Belongs to the thread that handles the events. A switch can take a while, and more so if a
-/// driver does not answer, but nobody else has to wait for it.
+/// driver does not answer. Only exiting has to wait for that, see [`ControllerHandle::finish`].
 pub struct AppController {
     hdr: HdrSwitch,
     /// Receives every new state
@@ -77,8 +78,7 @@ impl AppController {
         }
     }
 
-    /// Handle events and delayed switches in a background thread, for as long as anything can
-    /// send events.
+    /// Handle events and delayed switches in a background thread, until the application exits.
     pub fn spawn(mut self, events: mpsc::Receiver<AppEvent>) -> JoinHandle<()> {
         thread::spawn(move || {
             info!("Entering main event loop");
@@ -95,7 +95,11 @@ impl AppController {
             Some(at) => events.recv_timeout(at.saturating_duration_since(Instant::now())),
         };
         match event {
-            Ok(event) => self.handle(event, Instant::now()),
+            Ok(event) => {
+                if self.handle(event, Instant::now()).is_break() {
+                    return false;
+                }
+            }
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => return false,
         }
@@ -103,7 +107,7 @@ impl AppController {
         true
     }
 
-    fn handle(&mut self, event: AppEvent, now: Instant) {
+    fn handle(&mut self, event: AppEvent, now: Instant) -> ControlFlow<()> {
         match event {
             AppEvent::WatchListChanged(watched) => self.handle_watch_list(watched, now),
             AppEvent::Process { event, generation } => {
@@ -114,8 +118,11 @@ impl AppController {
                 self.finish();
                 // Nobody waits any more if this fails
                 let _ = done.send(());
+                // An application that starts now must not switch HDR on again
+                return ControlFlow::Break(());
             }
         }
+        ControlFlow::Continue(())
     }
 
     /// Applications that are no longer watched stop counting as active, because the monitor does
@@ -139,7 +146,8 @@ impl AppController {
             ProcessEvent::Started(app) => {
                 // The monitor announces all running apps again after the list has changed. The app
                 // may have stopped since this event, which would then not be reported.
-                if self.watched.generation != generation {
+                if self.watched.generation != generation || !self.watched.identifiers.contains(&app)
+                {
                     debug!("Ignoring start of {app}, which the watch list has changed since");
                     return;
                 }
@@ -219,6 +227,10 @@ impl AppController {
     }
 }
 
+/// How long to wait for the controller before the process ends. Far more than it needs, unless a
+/// driver hangs.
+const EXIT_TIMEOUT: Duration = Duration::from_secs(10);
+
 /// Lets the rest of the application wait for the controller before the process ends
 #[derive(Debug, Clone)]
 pub struct ControllerHandle {
@@ -236,8 +248,10 @@ impl ControllerHandle {
     pub fn finish(&self) {
         let (done, finished) = mpsc::channel();
         if self.event_sender.send(AppEvent::Exiting { done }).is_ok() {
-            // Fails if the controller is gone, and then there is nothing to wait for
-            let _ = finished.recv();
+            // If the controller is gone, there is nothing to wait for
+            if finished.recv_timeout(EXIT_TIMEOUT) == Err(RecvTimeoutError::Timeout) {
+                warn!("Exiting although the controller is still busy");
+            }
         }
     }
 }

@@ -107,7 +107,6 @@ impl Visibility {
             && !self.was_minimized.get()
             && self
                 .library
-                .config
                 .read(|config| config.preferences.minimize_to_tray_on_minimize)
         {
             self.hide(window);
@@ -126,7 +125,6 @@ impl Visibility {
         self.geometry.remember(window);
         let stays_in_tray = self
             .library
-            .config
             .read(|config| config.preferences.minimize_to_tray_on_close);
         if stays_in_tray {
             self.hide(window);

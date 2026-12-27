@@ -18,7 +18,7 @@ pub(super) struct Geometry(Rc<RefCell<WindowState>>);
 impl Geometry {
     /// Give the window the position and size it had in the last session
     pub(super) fn restore(window: &MainWindow, library: &SharedLibrary) -> Self {
-        let saved = library.config.read(|config| config.window_state.clone());
+        let saved = library.read(|config| config.window_state.clone());
         let state = clamp(&saved);
         if state == saved {
             info!("Restoring window state: {state:?}");
@@ -50,7 +50,7 @@ impl Geometry {
     pub(super) fn save(&self, library: &SharedLibrary) {
         let state = self.0.borrow().clone();
         info!("Saving window state: {state:?}");
-        if let Err(e) = library.config.update(|config| config.window_state = state) {
+        if let Err(e) = library.set_window_state(state) {
             error!("Failed to save window state: {e}");
         }
     }

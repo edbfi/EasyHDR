@@ -50,9 +50,7 @@ pub(super) fn connect(window: &MainWindow, library: &SharedLibrary) {
 
 /// Check for updates soon, unless the last check was moments ago
 pub(super) fn check_after_startup(window: &MainWindow, library: &SharedLibrary) {
-    let last_check = library
-        .config
-        .read(|config| config.preferences.last_update_check_time);
+    let last_check = library.read(|config| config.preferences.last_update_check_time);
     if checker().should_check(last_check) {
         check_in_background(window, library, Trigger::Startup, STARTUP_CHECK_DELAY);
     } else {
@@ -113,10 +111,10 @@ fn report(
 
 /// Remember the check across restarts, failed or not, so that rate limiting works
 fn record_check(library: &SharedLibrary, result: Option<&UpdateCheckResult>) {
-    let saved = library.config.update(|config| {
-        config.preferences.last_update_check_time = UpdateChecker::current_timestamp();
+    let saved = library.update_preferences(|preferences| {
+        preferences.last_update_check_time = UpdateChecker::current_timestamp();
         if let Some(result) = result {
-            config.preferences.cached_latest_version = result.latest_version.to_string();
+            preferences.cached_latest_version = result.latest_version.to_string();
         }
     });
     if let Err(e) = saved {
@@ -125,7 +123,7 @@ fn record_check(library: &SharedLibrary, result: Option<&UpdateCheckResult>) {
 }
 
 fn notify(library: &SharedLibrary, trigger: Trigger, update: &UpdateCheckResult) {
-    let (show_notifications, open_download_page) = library.config.read(|config| {
+    let (show_notifications, open_download_page) = library.read(|config| {
         (
             config.preferences.show_update_notifications,
             config.preferences.auto_open_release_page,
@@ -213,11 +211,11 @@ mod tests {
         for (notifications, open_page, opened) in
             [(true, false, 0), (false, true, 0), (true, true, 1)]
         {
-            let preferences_saved = test.library.config.update(|config| {
-                config.preferences.show_update_notifications = notifications;
-                config.preferences.auto_open_release_page = open_page;
+            let saved = test.library.update_preferences(|preferences| {
+                preferences.show_update_notifications = notifications;
+                preferences.auto_open_release_page = open_page;
             });
-            preferences_saved.unwrap();
+            saved.unwrap();
             report(
                 &test.window,
                 &test.library,

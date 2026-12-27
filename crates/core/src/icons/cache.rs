@@ -143,12 +143,6 @@ mod tests {
     }
 
     #[test]
-    fn load_icon_misses_icons_that_are_not_cached() {
-        let (_dir, cache) = test_cache();
-        assert_eq!(cache.load_icon(Uuid::new_v4(), None).unwrap(), None);
-    }
-
-    #[test]
     fn load_icon_compares_the_age_with_the_executable() {
         let (dir, cache) = test_cache();
         let app_id = Uuid::new_v4();

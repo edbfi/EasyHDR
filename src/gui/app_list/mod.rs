@@ -85,7 +85,7 @@ pub(super) fn refresh(window: &MainWindow, library: &SharedLibrary) {
     });
 }
 
-/// Only touches the rows that changed: a new row loses the keyboard focus and its animations.
+/// Keeps the rows that stay: a new row loses the keyboard focus and its animations.
 fn show(window: &MainWindow, library: &SharedLibrary, is_running: impl Fn(&MonitoredApp) -> bool) {
     let items = rows::items(library, is_running);
     debug!("Showing {} application(s)", items.len());
@@ -115,10 +115,7 @@ pub(super) fn add_apps(
             }
         };
         let name = app.display_name().to_string();
-        if library
-            .config
-            .read(|config| is_listed(&config.monitored_apps, &app))
-        {
+        if library.read(|config| is_listed(&config.monitored_apps, &app)) {
             outcome.already_listed.push(name);
             continue;
         }

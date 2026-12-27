@@ -67,7 +67,7 @@ struct StateSync {
 impl StateSync {
     fn apply(&self, window: &MainWindow, state: &AppState) {
         debug!("Applying state update: {state:?}");
-        let (status, show_changes) = self.library.config.read(|config| {
+        let (status, show_changes) = self.library.read(|config| {
             let running: Vec<_> = config
                 .monitored_apps
                 .iter()

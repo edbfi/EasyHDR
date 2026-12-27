@@ -4,7 +4,6 @@ use super::super::hdr_switch::{DISABLE_DEBOUNCE, RETRY_DELAY};
 use super::*;
 use crate::hdr::fake::FakeHdr;
 use std::sync::Arc;
-use std::time::Duration;
 
 const TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -49,7 +48,8 @@ impl Fixture {
     fn watch(&mut self, apps: impl IntoIterator<Item = AppIdentifier>) {
         self.generation += 1;
         let watched = watched(self.generation, apps);
-        self.controller
+        let _ = self
+            .controller
             .handle(AppEvent::WatchListChanged(watched), Instant::now());
     }
 
@@ -63,7 +63,8 @@ impl Fixture {
     }
 
     fn handle(&mut self, event: ProcessEvent, generation: u64) {
-        self.controller
+        let _ = self
+            .controller
             .handle(AppEvent::Process { event, generation }, Instant::now());
     }
 
@@ -77,7 +78,8 @@ impl Fixture {
     }
 
     fn report(&mut self, event: HdrStateEvent) {
-        self.controller
+        let _ = self
+            .controller
             .handle(AppEvent::HdrState(event), Instant::now());
     }
 
@@ -179,6 +181,13 @@ fn state_updates_show_each_display_in_its_own_mode() {
         states,
         [vec![(first, Some(false)), second.clone()], vec![second]]
     );
+}
+
+#[test]
+fn apps_that_are_not_watched_are_ignored() {
+    let mut fixture = Fixture::new([win32("app")]);
+    fixture.start(win32("other"));
+    assert_eq!(fixture.hdr.active(), [false; 2]);
 }
 
 #[test]
@@ -441,7 +450,6 @@ fn event_loop_handles_all_kinds_of_events() {
     let hdr = fixture.hdr;
     fixture.states.try_iter().for_each(drop);
     let (event_sender, events) = mpsc::channel();
-    let handle = ControllerHandle::new(event_sender.clone());
     let event_loop = fixture.controller.spawn(events);
     let send = |event| event_sender.send(event).unwrap();
     let next_state = || fixture.states.recv_timeout(TIMEOUT).unwrap();
@@ -465,7 +473,7 @@ fn event_loop_handles_all_kinds_of_events() {
     assert_eq!(hdr.active(), [false; 2]);
 
     // Nothing can send events any more
-    drop((event_sender, handle));
+    drop(event_sender);
     event_loop.join().unwrap();
 }
 
@@ -544,12 +552,30 @@ fn finishing_waits_until_hdr_is_off() {
     let hdr = fixture.hdr.clone();
     let (event_sender, events) = mpsc::channel();
     let handle = ControllerHandle::new(event_sender);
-    fixture.controller.spawn(events);
+    let event_loop = fixture.controller.spawn(events);
 
     handle.finish();
     assert_eq!(hdr.active(), [false; 2]);
     // The window and the end of the GUI event loop may both ask for it
     handle.finish();
+    event_loop.join().unwrap();
+}
+
+#[test]
+fn nothing_switches_hdr_on_again_while_exiting() {
+    let fixture = Fixture::new([win32("app")]);
+    let hdr = fixture.hdr.clone();
+    let (event_sender, events) = mpsc::channel();
+    let (done, _finished) = mpsc::channel();
+    event_sender.send(AppEvent::Exiting { done }).unwrap();
+    let started = AppEvent::Process {
+        event: ProcessEvent::Started(win32("app")),
+        generation: fixture.generation,
+    };
+    event_sender.send(started).unwrap();
+
+    fixture.controller.spawn(events).join().unwrap();
+    assert_eq!(hdr.active(), [false; 2]);
 }
 
 #[test]

@@ -33,7 +33,7 @@ pub(super) fn items(
     library: &AppLibrary,
     is_running: impl Fn(&MonitoredApp) -> bool,
 ) -> Vec<AppListItem> {
-    let mut items: Vec<_> = library.config.read(|config| {
+    let mut items: Vec<_> = library.read(|config| {
         let apps = config.monitored_apps.iter();
         apps.map(|app| item(app, is_running(app), library.icons.get(app.id()).as_ref()))
             .collect()

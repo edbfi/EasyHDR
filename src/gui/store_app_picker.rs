@@ -76,9 +76,7 @@ pub(super) fn show_found(
     match found {
         Ok(found) => {
             info!("Found {} Store apps", found.len());
-            let listed = library
-                .config
-                .read(|config| listed_packages(&config.monitored_apps));
+            let listed = library.read(|config| listed_packages(&config.monitored_apps));
             let mut apps: Vec<_> = found.into_iter().map(|app| row(app, &listed)).collect();
             // Those that cannot be chosen come last, where the arrow keys do not have to pass them
             apps.sort_by_cached_key(|app| (app.in_list, app.display_name.to_lowercase()));

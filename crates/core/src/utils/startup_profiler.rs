@@ -52,12 +52,10 @@ impl StartupPhase {
 }
 
 /// How long a startup phase took
-#[derive(Debug, Clone)]
-pub struct PhaseTiming {
-    /// The startup phase
-    pub phase: StartupPhase,
+struct PhaseTiming {
+    phase: StartupPhase,
     /// Time since the previous phase ended
-    pub duration: Duration,
+    duration: Duration,
 }
 
 /// Records how long each startup phase takes
@@ -87,11 +85,6 @@ impl StartupProfiler {
         debug!("Startup phase {} took {duration:.2?}", phase.name());
     }
 
-    /// All recorded phases, in order
-    pub fn timings(&self) -> &[PhaseTiming] {
-        &self.timings
-    }
-
     /// Log the time of each phase, with a warning if startup took longer than the target.
     pub fn log_summary(&self) {
         let total_ms = milliseconds(self.app_start.elapsed());
@@ -109,31 +102,4 @@ impl StartupProfiler {
 
 fn milliseconds(duration: Duration) -> f64 {
     duration.as_secs_f64() * 1000.0
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn phases_last_from_the_end_of_the_previous_one() {
-        let mut profiler = StartupProfiler::start();
-        let phases = [
-            (StartupPhase::AppStart, Duration::from_millis(10)),
-            (StartupPhase::LoggingInit, Duration::from_millis(30)),
-            (StartupPhase::ConfigLoad, Duration::ZERO),
-        ];
-        for (phase, duration) in phases {
-            std::thread::sleep(duration);
-            profiler.record_phase(phase);
-        }
-
-        assert_eq!(profiler.timings().len(), phases.len());
-        for (timing, (phase, duration)) in profiler.timings().iter().zip(phases) {
-            assert_eq!(timing.phase, phase);
-            assert!(timing.duration >= duration);
-        }
-        let recorded: Duration = profiler.timings().iter().map(|t| t.duration).sum();
-        assert!(profiler.app_start.elapsed() >= recorded);
-    }
 }

@@ -74,17 +74,20 @@ fn main() -> Result<()> {
 
     let config = ConfigStore::open(ConfigFile::new(dirs.config_file()))
         .context("Failed to load application configuration")?;
-    let (apps, auto_start) =
-        config.read(|config| (config.monitored_apps.clone(), config.preferences.auto_start));
-    info!("Configuration loaded with {} monitored apps", apps.len());
     let icons = IconStore::new(dirs.icon_cache());
-    icons.load(&apps);
-    #[cfg(windows)]
-    icons.load_from_packages(&apps);
+    config.read(|config| {
+        let apps = &config.monitored_apps;
+        info!("Configuration loaded with {} monitored apps", apps.len());
+        icons.load(apps);
+        #[cfg(windows)]
+        icons.load_from_packages(apps);
+    });
     profiler.record_phase(StartupPhase::ConfigLoad);
 
     // The executable may have moved since the entry was written
-    if auto_start && let Err(e) = AutoStartManager::enable() {
+    if config.read(|config| config.preferences.auto_start)
+        && let Err(e) = AutoStartManager::enable()
+    {
         warn!("Failed to update the auto-start entry: {e}");
     }
 

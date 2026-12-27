@@ -47,8 +47,7 @@ pub(super) fn release(library: &SharedLibrary) {
 
 /// Load the icons freed by [`release`]
 pub(super) fn load(library: &SharedLibrary) {
-    let apps = library.config.read(|config| config.monitored_apps.clone());
-    library.icons.load(&apps);
+    library.load_icons();
     info!("Loaded application icons");
     memory_profiler::log_usage(library.icons.usage());
 }
@@ -98,7 +97,7 @@ fn show_read(window: &MainWindow, library: &SharedLibrary, result: Result<()>) {
 
 /// Icons that cannot be read stay as they are, and so do those of apps added in the meantime.
 fn renew(library: &AppLibrary) -> Result<()> {
-    let apps = library.config.read(|config| config.monitored_apps.clone());
+    let apps = library.read(|config| config.monitored_apps.clone());
     // Enumerating takes hundreds of milliseconds, so only do it if needed
     let has_store_apps = apps.iter().any(|app| matches!(app, MonitoredApp::Uwp(_)));
     let (store_apps, result) = if has_store_apps {

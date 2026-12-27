@@ -1,6 +1,6 @@
 //! What the user has set up, and everything that has to follow when they change it.
 
-use crate::config::{ConfigStore, MonitoredApp};
+use crate::config::{AppConfig, ConfigStore, MonitoredApp, UserPreferences, WindowState};
 use crate::error::Result;
 use crate::icons::{Icon, IconStore};
 use crate::monitor::WatchList;
@@ -13,9 +13,8 @@ use uuid::Uuid;
 /// Has nothing to do with switching HDR, so using it never means waiting for a display. The
 /// controller and the process monitor learn about changes through the watch list.
 pub struct AppLibrary {
-    /// The settings and the list of applications. Use the methods of the library to change the
-    /// list.
-    pub config: ConfigStore,
+    /// Private, so that nobody changes the list of applications without watching them
+    config: ConfigStore,
     /// Icons of the applications in the list
     pub icons: IconStore,
     watch_list: Arc<WatchList>,
@@ -33,10 +32,37 @@ impl AppLibrary {
         library
     }
 
-    /// Add an application and watch it. Without an `icon`, it gets the one of its executable.
+    /// Read the settings and the list of applications. `read` must not use the library itself.
+    pub fn read<T>(&self, read: impl FnOnce(&AppConfig) -> T) -> T {
+        self.config.read(read)
+    }
+
+    /// Change the settings.
     ///
-    /// This and the other changes fail if they cannot be saved. They apply all the same, until
-    /// the process ends.
+    /// This and all other changes fail if they cannot be saved. They apply all the same, until the
+    /// process ends.
+    pub fn update_preferences(&self, change: impl FnOnce(&mut UserPreferences)) -> Result<()> {
+        self.config.update(|config| change(&mut config.preferences))
+    }
+
+    /// Change the settings without saving them, to take back a change that could not be saved.
+    pub fn revert_preferences(&self, change: impl FnOnce(&mut UserPreferences)) {
+        self.config
+            .change_unsaved(|config| change(&mut config.preferences));
+    }
+
+    /// Remember where the window is.
+    pub fn set_window_state(&self, state: WindowState) -> Result<()> {
+        self.config.update(|config| config.window_state = state)
+    }
+
+    /// Load the icons of all applications that are not loaded, see [`IconStore::load`].
+    pub fn load_icons(&self) {
+        let apps = self.read(|config| config.monitored_apps.clone());
+        self.icons.load(&apps);
+    }
+
+    /// Add an application and watch it. Without an `icon`, it gets the one of its executable.
     pub fn add_app(&self, app: MonitoredApp, icon: Option<Icon>) -> Result<()> {
         info!("Adding application: {app}");
         self.icons.add(&app, icon);
@@ -88,7 +114,7 @@ impl AppLibrary {
 mod tests {
     use super::*;
     use crate::app_dirs::AppDirs;
-    use crate::config::{AppConfig, ConfigFile, UwpApp, Win32App};
+    use crate::config::{ConfigFile, UwpApp, Win32App};
     use crate::event::AppEvent;
     use crate::monitor::AppIdentifier;
     use std::collections::HashSet;

@@ -21,7 +21,7 @@ pub(super) fn connect(window: &MainWindow, library: &SharedLibrary) {
 /// Fill the dialog
 fn show(window: &MainWindow, library: &SharedLibrary) {
     let preferences = window.global::<Preferences>();
-    preferences.set_values(library.config.read(|config| values(&config.preferences)));
+    preferences.set_values(library.read(|config| values(&config.preferences)));
     preferences.set_error("".into());
     if preferences.get_icon_reload() == IconReload::Done {
         preferences.set_icon_reload(IconReload::Idle);
@@ -45,7 +45,7 @@ fn apply(window: &MainWindow, library: &SharedLibrary) {
     let preferences = window.global::<Preferences>();
     let mut values = preferences.get_values();
 
-    let auto_start = library.config.read(|config| config.preferences.auto_start);
+    let auto_start = library.read(|config| config.preferences.auto_start);
     let changes_auto_start = values.auto_start != auto_start;
     if changes_auto_start && let Err(e) = platform::set_auto_start(values.auto_start) {
         warn!("Failed to change auto-start: {e}");
@@ -56,19 +56,12 @@ fn apply(window: &MainWindow, library: &SharedLibrary) {
     }
 
     info!("Saving settings: {values:?}");
-    let save = |values: &PreferenceValues| {
-        library
-            .config
-            .update(|config| store(values, &mut config.preferences))
-    };
-    if let Err(e) = save(&values) {
+    if let Err(e) = library.update_preferences(|preferences| store(&values, preferences)) {
         warn!("Failed to save settings: {e}");
         // Windows would remember this one, unlike EasyHDR, so take it back
         if changes_auto_start && platform::set_auto_start(auto_start).is_ok() {
             values.auto_start = auto_start;
-            if let Err(e) = save(&values) {
-                warn!("Failed to save settings again: {e}");
-            }
+            library.revert_preferences(|preferences| preferences.auto_start = auto_start);
             preferences.set_values(values);
             show_error(window, &format!("Nothing was changed. {}", reason(&e)));
         } else {

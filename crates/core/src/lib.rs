@@ -2,12 +2,12 @@
 //!
 //! Automatically toggles HDR on Windows displays when configured applications start/stop.
 //!
-//! Three threads work together, and only talk through the channel for [`event::AppEvent`]s:
+//! Two threads report what happens, through the channel for [`event::AppEvent`]s, and one reacts:
 //!
 //! - [`monitor::ProcessMonitor`] reports watched applications that start and stop.
 //! - [`monitor::HdrStateMonitor`] reports changes of the displays.
 //! - [`controller::AppController`] handles all events in order. Nothing else switches HDR, so
-//!   nothing has to be locked while the displays take their time, and nothing waits for them.
+//!   nothing has to be locked while the displays take their time. Only exiting waits for them.
 //!
 //! The GUI works with the [`library::AppLibrary`]: the applications, their icons and the settings.
 //! It tells both the monitor and the controller which applications to watch.

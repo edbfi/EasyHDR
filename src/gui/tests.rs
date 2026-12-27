@@ -64,7 +64,7 @@ fn the_window_says_whether_hdr_is_on_and_why() {
     assert!(test.shows(off));
     assert!(!displays(&test)[0].on);
 
-    let enshrouded = test.library.config.read(|c| (&c.monitored_apps[0]).into());
+    let enshrouded = test.library.read(|c| (&c.monitored_apps[0]).into());
     test.receive(AppState {
         active_apps: [enshrouded].into(),
         ..state(true)
@@ -164,11 +164,7 @@ fn cancelling_the_file_dialog_changes_nothing() {
 fn the_switch_of_a_row_reacts_within_its_whole_target() {
     let mut test = TestApp::new(vec![program("mpv")]);
     let label = "Switch HDR for mpv";
-    let is_enabled = |test: &TestApp| {
-        test.library
-            .config
-            .read(|c| c.monitored_apps[0].is_enabled())
-    };
+    let is_enabled = |test: &TestApp| test.library.read(|c| c.monitored_apps[0].is_enabled());
 
     for (x, y) in [
         (0.0, 0.0),
@@ -194,7 +190,7 @@ fn rows_keep_working_after_the_list_changed() {
     test.click("Switch HDR for c");
     test.click("Switch HDR for b");
 
-    let enabled = test.library.config.read(|config| {
+    let enabled = test.library.read(|config| {
         let apps = config.monitored_apps.iter();
         apps.map(|app| (app.display_name().to_string(), app.is_enabled()))
             .collect::<Vec<_>>()
@@ -217,10 +213,7 @@ fn removed_apps_can_be_restored_for_a_few_seconds() {
     test.click("Undo");
     assert_eq!(listed(&test), ["a", "b", "c"]);
     assert_eq!(notice(&test), "");
-    let mut restored = test
-        .library
-        .config
-        .read(|config| config.monitored_apps.clone());
+    let mut restored = test.library.read(|config| config.monitored_apps.clone());
     restored.sort_by_key(|app| app.display_name().to_string());
     assert_eq!(restored, apps);
     // The icon is back on the disk as well
@@ -370,7 +363,7 @@ fn starting_with_windows_is_taken_back_if_it_cannot_be_saved() {
 
     assert_eq!(platform::auto_start(), Some(false));
     assert!(!test.is_checked(label));
-    let auto_start = test.library.config.read(|c| c.preferences.auto_start);
+    let auto_start = test.library.read(|c| c.preferences.auto_start);
     assert!(!auto_start);
 }
 
@@ -429,7 +422,7 @@ fn the_window_behind_a_dialog_is_out_of_reach() {
 
     assert_eq!(listed(&test), ["a"]);
     let is_enabled = |c: &AppConfig| c.monitored_apps[0].is_enabled();
-    assert!(test.library.config.read(is_enabled));
+    assert!(test.library.read(is_enabled));
     assert!(test.find("Cancel").is_none());
     assert!(test.find("Close").is_some());
 }
