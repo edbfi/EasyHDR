@@ -38,7 +38,7 @@ A lightweight Windows utility that automatically enables HDR when you launch con
 
 ## How It Works
 
-EasyHDR monitors running processes at regular intervals (500-1000ms). When a configured application starts, HDR is enabled globally across all capable displays within 1-2 seconds. When the last monitored application closes, HDR is automatically disabled. A 500ms debounce delay prevents rapid toggling if applications restart quickly.
+EasyHDR checks the list of running processes every 100 ms on Windows 11 build 26100.4770 and later, and every 250 ms on older versions, where the check takes more CPU time. It does not check at all while no application is enabled. When a configured application starts, HDR is enabled on all capable displays. When the last monitored application closes, HDR is disabled, but not within 500 ms of the last switch, so that an application that restarts quickly does not make the displays flicker.
 
 The application uses Windows Display Configuration APIs to control HDR state, with version-specific implementations for Windows 10, Windows 11, and Windows 11 24H2+.
 
@@ -113,10 +113,11 @@ To detect performance regressions, compare new benchmark results against these b
 
 ### Fuzzing
 
-Two fuzz targets are available to test robustness:
+Three fuzz targets are available to test robustness:
 
 1. **`fuzz_config_json`** - Tests configuration JSON parsing for crashes/panics
 2. **`fuzz_process_name`** - Tests process name extraction from arbitrary paths
+3. **`fuzz_process_list`** - Tests parsing the list of running processes for crashes/panics
 
 **Running fuzzing targets:**
 
@@ -130,6 +131,7 @@ cargo +nightly fuzz run fuzz_config_json -- -max_total_time=60
 # Run all targets sequentially
 cargo +nightly fuzz run fuzz_config_json -- -max_total_time=60
 cargo +nightly fuzz run fuzz_process_name -- -max_total_time=60
+cargo +nightly fuzz run fuzz_process_list -- -max_total_time=60
 ```
 
 ## License

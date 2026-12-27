@@ -57,7 +57,6 @@ pub(super) fn connect(window: &MainWindow, controller: &SharedController) {
 fn save(controller: &SharedController, edit: impl FnOnce(&mut UserPreferences)) -> Result<()> {
     let controller = controller.lock();
     edit(&mut controller.config.write().preferences);
-    controller.apply_monitoring_interval();
 
     let config = controller.config.read();
     info!("Saving settings: {:?}", config.preferences);

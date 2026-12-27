@@ -4,15 +4,14 @@
 //! cargo flamegraph --profile profiling --test cpu_profiling_test --output cpu-flamegraph.svg -- --exact --nocapture profile_process_monitoring_hot_paths
 //! ```
 //!
-//! Expect most of the time in listing the processes: `CreateToolhelp32Snapshot`,
-//! `Process32FirstW` and `Process32NextW`.
+//! Expect most of the time in listing the processes with `NtQuerySystemInformation`.
 
 #![cfg(windows)]
 
-use easyhdr::config::{AppConfig, MonitoredApp, UserPreferences, Win32App};
+use easyhdr::config::{AppConfig, MonitoredApp, Win32App};
 use easyhdr::controller::AppController;
 use easyhdr::hdr::NullHdrControl;
-use easyhdr::monitor::{HdrStateEvent, ProcessMonitor};
+use easyhdr::monitor::ProcessMonitor;
 use parking_lot::Mutex;
 use std::sync::{Arc, mpsc};
 use std::thread;
@@ -28,28 +27,23 @@ fn profile_process_monitoring_hot_paths() {
         monitored_apps: ["chrome", "firefox", "obs64", "code", "notepad"]
             .map(monitored_app)
             .into(),
-        preferences: UserPreferences {
-            // The shortest supported interval
-            monitoring_interval_ms: 500,
-            ..Default::default()
-        },
         ..Default::default()
     };
 
-    let (process_tx, process_rx) = mpsc::sync_channel(32);
-    let (_hdr_state_tx, hdr_state_rx) = mpsc::sync_channel::<HdrStateEvent>(32);
+    let (event_tx, event_rx) = mpsc::sync_channel(32);
     let (state_tx, state_rx) = mpsc::sync_channel(32);
-    let monitor = ProcessMonitor::new(Duration::from_millis(500), process_tx);
+    let monitor = ProcessMonitor::new(event_tx.clone());
     let polls = monitor.poll_cycle_count();
     // Must not switch the displays of the machine that is being profiled
     let controller = AppController::new(
         config,
         state_tx,
-        monitor.watch_state(),
+        event_tx,
+        monitor.watch_list(),
         Box::new(NullHdrControl::default()),
     );
 
-    AppController::spawn_event_loop(Arc::new(Mutex::new(controller)), process_rx, hdr_state_rx);
+    AppController::spawn_event_loop(Arc::new(Mutex::new(controller)), event_rx);
     monitor.start();
     thread::spawn(move || state_rx.iter().for_each(drop));
 

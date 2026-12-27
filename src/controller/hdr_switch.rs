@@ -96,6 +96,11 @@ impl HdrSwitch {
         });
     }
 
+    /// When [`Self::run_pending`] has something to do.
+    pub fn pending_at(&self) -> Option<Instant> {
+        self.pending.as_ref().map(|pending| pending.at)
+    }
+
     /// Perform a delayed switch once its time has come, if it leads to the `wanted` state.
     ///
     /// Returns whether it was attempted.

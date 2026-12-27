@@ -32,7 +32,6 @@ use easyhdr::{
 use gui::GuiController;
 use parking_lot::Mutex;
 use std::sync::{Arc, mpsc};
-use std::time::Duration;
 use tracing::{error, info, warn};
 
 // Include Slint-generated code
@@ -133,35 +132,30 @@ fn initialize_components(config: AppConfig) -> Result<(ProcessMonitor, GuiContro
     profiler.record_phase(StartupPhase::HdrControllerInit);
     log_displays(&displays);
 
-    let (process_event_tx, process_event_rx) = mpsc::sync_channel(CHANNEL_CAPACITY);
-    let (hdr_state_tx, hdr_state_rx) = mpsc::sync_channel(CHANNEL_CAPACITY);
+    let (event_tx, event_rx) = mpsc::sync_channel(CHANNEL_CAPACITY);
     let (app_state_tx, app_state_rx) = mpsc::sync_channel(CHANNEL_CAPACITY);
 
-    let monitoring_interval = Duration::from_millis(config.preferences.monitoring_interval_ms);
-    let process_monitor = ProcessMonitor::new(monitoring_interval, process_event_tx);
+    let process_monitor = ProcessMonitor::new(event_tx.clone());
     profiler.record_phase(StartupPhase::ProcessMonitorInit);
 
-    let hdr_state_monitor = HdrStateMonitor::new(Box::new(displays), hdr_state_tx);
+    let hdr_state_monitor = HdrStateMonitor::new(Box::new(displays), event_tx.clone());
     profiler.record_phase(StartupPhase::HdrMonitorInit);
 
     let hdr = HdrController::new().context("Failed to create HDR controller")?;
     let app_controller = Arc::new(Mutex::new(AppController::new(
         config,
         app_state_tx,
-        process_monitor.watch_state(),
+        event_tx,
+        process_monitor.watch_list(),
         Box::new(hdr),
     )));
     profiler.record_phase(StartupPhase::AppControllerInit);
-    info!(
-        "Checking for monitored applications every {:?}",
-        process_monitor.poll_interval()
-    );
 
     let gui_controller = GuiController::new(Arc::clone(&app_controller), app_state_rx)
         .context("Failed to create GUI controller")?;
     profiler.record_phase(StartupPhase::GuiControllerInit);
 
-    AppController::spawn_event_loop(Arc::clone(&app_controller), process_event_rx, hdr_state_rx);
+    AppController::spawn_event_loop(Arc::clone(&app_controller), event_rx);
     app_controller.lock().send_initial_state();
     hdr_state_monitor.start();
 

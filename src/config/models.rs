@@ -210,7 +210,9 @@ fn readable_apps<'de, D: Deserializer<'de>>(
 pub struct UserPreferences {
     /// Whether to auto-start on Windows login
     pub auto_start: bool,
-    /// Process monitoring interval in milliseconds (500-2000)
+    /// Has no effect any more: the process monitor chooses its interval itself.
+    ///
+    /// Still saved, so that older versions keep their setting when they read the file.
     pub monitoring_interval_ms: u64,
     /// Whether to show tray notifications on HDR changes
     pub show_tray_notifications: bool,

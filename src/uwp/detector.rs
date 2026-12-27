@@ -1,13 +1,13 @@
 //! Detection of UWP processes by their package name.
 
 use crate::error::{EasyHdrError, Result};
-use windows::Win32::Foundation::{
-    APPMODEL_ERROR_NO_PACKAGE, ERROR_ACCESS_DENIED, ERROR_SUCCESS, HANDLE,
-};
+use windows::Win32::Foundation::{APPMODEL_ERROR_NO_PACKAGE, ERROR_SUCCESS, HANDLE};
 use windows::Win32::Storage::Packaging::Appx::{GetPackageFullName, PACKAGE_FULL_NAME_MAX_LENGTH};
 use windows::core::PWSTR;
 
 /// Package family name of a process, or `None` if it is a Win32 process
+///
+/// Fails if the process does not allow the query. That says nothing about its package.
 ///
 /// # Safety
 ///
@@ -28,8 +28,7 @@ pub unsafe fn detect_uwp_process(h_process: HANDLE) -> Result<Option<String>> {
     };
     match result {
         ERROR_SUCCESS => {}
-        // Some system processes cannot be queried, even with admin rights. None of them is UWP.
-        APPMODEL_ERROR_NO_PACKAGE | ERROR_ACCESS_DENIED => return Ok(None),
+        APPMODEL_ERROR_NO_PACKAGE => return Ok(None),
         error => {
             return Err(EasyHdrError::UwpProcessDetectionError(
                 format!("GetPackageFullName failed with error code {error:?}").into(),
