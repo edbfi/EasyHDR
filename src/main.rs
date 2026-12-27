@@ -22,13 +22,13 @@ use easyhdr::{
     app_dirs::AppDirs,
     config::{ConfigFile, ConfigStore},
     controller::{AppController, ControllerHandle},
-    error::{EasyHdrError, get_user_friendly_error},
+    error::EasyHdrError,
     hdr::{HdrController, WindowsVersion, version},
     icons::IconStore,
     library::AppLibrary,
     monitor::{HdrStateMonitor, ProcessMonitor},
     utils::{
-        self, AutoStartManager, memory_profiler,
+        self, autostart, memory_profiler,
         startup_profiler::{StartupPhase, StartupProfiler},
     },
 };
@@ -86,7 +86,7 @@ fn main() -> Result<()> {
 
     // The executable may have moved since the entry was written
     if config.read(|config| config.preferences.auto_start)
-        && let Err(e) = AutoStartManager::enable()
+        && let Err(e) = autostart::enable()
     {
         warn!("Failed to update the auto-start entry: {e}");
     }
@@ -96,7 +96,7 @@ fn main() -> Result<()> {
         error!("Failed to initialize components: {e:#}");
         let message = e
             .downcast_ref::<EasyHdrError>()
-            .map_or_else(|| format!("{e:#}"), get_user_friendly_error);
+            .map_or_else(|| format!("{e:#}"), EasyHdrError::startup_advice);
         show_error_and_exit(&format!(
             "Failed to initialize EasyHDR:\n\n{message}\n\n\
              Please ensure your display drivers are up to date."
@@ -190,15 +190,17 @@ fn log_displays(controller: &HdrController) {
 
 /// Shows an error dialog and exits the application.
 fn show_error_and_exit(message: &str) -> ! {
-    #[cfg(windows)]
-    rfd::MessageDialog::new()
-        .set_title("EasyHDR - Error")
-        .set_description(message)
-        .set_buttons(rfd::MessageButtons::Ok)
-        .set_level(rfd::MessageLevel::Error)
-        .show();
-    #[cfg(not(windows))]
-    eprintln!("ERROR: {message}");
+    cfg_select! {
+        windows => {
+            rfd::MessageDialog::new()
+                .set_title("EasyHDR - Error")
+                .set_description(message)
+                .set_buttons(rfd::MessageButtons::Ok)
+                .set_level(rfd::MessageLevel::Error)
+                .show();
+        }
+        _ => { eprintln!("ERROR: {message}"); }
+    }
 
     std::process::exit(1)
 }

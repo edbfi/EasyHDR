@@ -188,11 +188,11 @@ fn overall_result(results: Vec<Result<()>>) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::error::StringError;
+    use std::assert_matches;
 
     #[test]
     fn switching_fails_if_any_display_rejects_it() {
-        let rejected = || EasyHdrError::HdrControlFailed(StringError::new("rejected"));
+        let rejected = || EasyHdrError::HdrControl("rejected".into());
 
         assert!(overall_result(vec![Ok(()), Ok(())]).is_ok());
         assert!(overall_result(vec![Ok(()), Err(rejected())]).is_err());
@@ -201,10 +201,10 @@ mod tests {
 
     #[test]
     fn switching_without_hdr_displays_is_not_supported() {
-        assert!(matches!(
+        assert_matches!(
             overall_result(Vec::new()),
             Err(EasyHdrError::HdrNotSupported)
-        ));
+        );
     }
 
     /// Tests that use the real displays of the machine

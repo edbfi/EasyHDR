@@ -1,7 +1,7 @@
 //! Dialog for adding installed Store apps, which Windows calls UWP applications
 
 use super::platform::InstalledStoreApp;
-use super::{SharedLibrary, app_list, icons, platform, reason, with_window};
+use super::{SharedLibrary, app_list, icons, platform, with_window};
 use crate::{MainWindow, StoreApp, StoreAppPicker};
 use easyhdr::config::{MonitoredApp, UwpApp};
 use easyhdr::error::Result;
@@ -84,7 +84,7 @@ pub(super) fn show_found(
         }
         Err(e) => {
             warn!("Failed to find the installed Store apps: {e}");
-            picker.set_error(reason(&e).into());
+            picker.set_error(e.reason().into());
         }
     }
 }

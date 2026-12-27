@@ -29,9 +29,7 @@ impl SingleInstanceGuard {
         };
         // For an existing mutex, `CreateMutexW` succeeds and sets this error.
         if WIN32_ERROR::from_thread() == ERROR_ALREADY_EXISTS {
-            return Err(EasyHdrError::ConfigError(
-                "Another instance of EasyHDR is already running".into(),
-            ));
+            return Err(EasyHdrError::AlreadyRunning);
         }
         Ok(Self { _mutex: mutex })
     }

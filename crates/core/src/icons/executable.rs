@@ -5,20 +5,17 @@ mod shell;
 
 use super::Icon;
 use std::path::Path;
+use tracing::warn;
 
 /// Icon of an executable, or `None` if it cannot be read, for example because its drive is not
-/// connected.
-#[cfg(windows)]
+/// connected. Only Windows can extract icons.
 pub(super) fn extract_icon(path: &Path) -> Option<Icon> {
-    shell::icon_of(path)
-        .inspect_err(|e| tracing::warn!("Failed to read the icon of {path:?}: {e}"))
+    let icon = cfg_select! {
+        windows => { shell::icon_of(path) }
+        _ => { Err::<Icon, _>("not supported on this platform") }
+    };
+    icon.inspect_err(|e| warn!("Failed to read the icon of {path:?}: {e}"))
         .ok()
-}
-
-/// Always `None`: only Windows can extract icons.
-#[cfg(not(windows))]
-pub(super) fn extract_icon(_path: &Path) -> Option<Icon> {
-    None
 }
 
 #[cfg(all(test, windows))]

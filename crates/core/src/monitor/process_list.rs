@@ -2,7 +2,7 @@
 
 use super::process_monitor::ProcessSource;
 use super::process_records::{Layout, Process, parse};
-use crate::error::{EasyHdrError, Result, StringError};
+use crate::error::{EasyHdrError, Result};
 use crate::uwp::{detect_uwp_process, open_process};
 use std::os::windows::io::AsHandle;
 use std::time::Duration;
@@ -147,11 +147,11 @@ impl ProcessList {
             if status != STATUS_INFO_LENGTH_MISMATCH {
                 status
                     .ok()
-                    .map_err(|e| EasyHdrError::ProcessMonitorError(Box::new(e)))?;
+                    .map_err(|e| EasyHdrError::ProcessMonitor(Box::new(e)))?;
                 if length > size {
-                    return Err(EasyHdrError::ProcessMonitorError(StringError::new(
-                        "The list of processes is longer than the buffer",
-                    )));
+                    return Err(EasyHdrError::ProcessMonitor(
+                        "The list of processes is longer than the buffer".into(),
+                    ));
                 }
                 return Ok(length);
             }
@@ -163,9 +163,9 @@ impl ProcessList {
             }
             self.buffer.resize(new_size.div_ceil(size_of::<u64>()), 0);
         }
-        Err(EasyHdrError::ProcessMonitorError(StringError::new(
-            "The list of processes does not fit into the buffer",
-        )))
+        Err(EasyHdrError::ProcessMonitor(
+            "The list of processes does not fit into the buffer".into(),
+        ))
     }
 }
 
@@ -191,7 +191,7 @@ mod tests {
 
     #[test]
     fn basic_list_is_given_up_after_repeated_failures() {
-        let failure = || Err::<(), _>(EasyHdrError::ProcessMonitorError(StringError::new("no")));
+        let failure = || Err::<(), _>(EasyHdrError::ProcessMonitor("no".into()));
         let mut list = list(ListKind::Basic);
 
         for _ in 1..MAX_FAILURES {

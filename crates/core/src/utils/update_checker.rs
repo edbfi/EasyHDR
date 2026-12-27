@@ -1,6 +1,6 @@
 //! Update checks against the GitHub releases.
 
-use crate::error::{EasyHdrError, Result};
+use crate::error::{BoxError, EasyHdrError, Result};
 use reqwest::blocking::{Client, Response};
 use semver::Version;
 use serde::Deserialize;
@@ -65,7 +65,7 @@ impl UpdateChecker {
 
     /// Compare the latest GitHub release with the current version.
     pub fn check_for_updates(&self) -> Result<UpdateCheckResult> {
-        let release = self.latest_release().map_err(config_error)?;
+        let release = self.latest_release().map_err(update_error)?;
         self.compare(&release)
     }
 
@@ -87,10 +87,10 @@ impl UpdateChecker {
 
     fn compare(&self, release: &GitHubRelease) -> Result<UpdateCheckResult> {
         if release.prerelease {
-            return Err(config_error("Latest release is a prerelease"));
+            return Err(update_error("Latest release is a prerelease"));
         }
         let latest_version =
-            Version::parse(release.tag_name.trim_start_matches('v')).map_err(config_error)?;
+            Version::parse(release.tag_name.trim_start_matches('v')).map_err(update_error)?;
         info!(
             "Running version {}, latest is {latest_version}",
             self.current_version
@@ -104,8 +104,8 @@ impl UpdateChecker {
     }
 }
 
-fn config_error(error: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> EasyHdrError {
-    EasyHdrError::ConfigError(error.into())
+fn update_error(error: impl Into<BoxError>) -> EasyHdrError {
+    EasyHdrError::UpdateCheck(error.into())
 }
 
 #[cfg(test)]

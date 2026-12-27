@@ -81,18 +81,18 @@ impl Win32App {
     /// Create an enabled entry for an executable, named after its version information.
     pub fn from_exe_path(exe_path: impl Into<PathBuf>) -> Result<Self> {
         let exe_path = exe_path.into();
-        let config_error = |problem: &str| {
-            EasyHdrError::ConfigError(format!("{problem}: {}", exe_path.display()).into())
+        let invalid = |problem: &str| {
+            EasyHdrError::InvalidProgram(format!("{problem}: {}", exe_path.display()))
         };
 
         if !exe_path.exists() {
-            return Err(config_error("Executable path does not exist"));
+            return Err(invalid("Executable path does not exist"));
         }
         if !exe_path.is_file() {
-            return Err(config_error("Path is not a file"));
+            return Err(invalid("Path is not a file"));
         }
         let process_name = process_name(&exe_path)
-            .ok_or_else(|| config_error("Failed to extract filename from path"))?;
+            .ok_or_else(|| invalid("Failed to extract filename from path"))?;
 
         Ok(Self {
             id: Uuid::new_v4(),
@@ -269,6 +269,7 @@ impl Default for WindowState {
 mod tests {
     use super::*;
     use proptest::prelude::*;
+    use std::assert_matches;
 
     /// A file as version 0.1.15 writes it. It must keep loading, and saving it must not change it.
     const CONFIG_FILE: &str = r#"{
@@ -325,7 +326,7 @@ mod tests {
                 r#"{{{tag}"id":"550e8400-e29b-41d4-a716-446655440000","display_name":"A","exe_path":"C:\\a.exe","process_name":"a","enabled":true,"new":1}}"#
             );
             let app: MonitoredApp = serde_json::from_str(&json).unwrap();
-            assert!(matches!(app, MonitoredApp::Win32(app) if app.process_name == "a"));
+            assert_matches!(app, MonitoredApp::Win32(app) if app.process_name == "a");
         }
     }
 

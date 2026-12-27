@@ -1,6 +1,6 @@
 //! Settings dialog, which applies every change at once
 
-use super::{SharedLibrary, not_saved, platform, reason, with_window};
+use super::{SharedLibrary, not_saved, platform, with_window};
 use crate::{IconReload, MainWindow, PreferenceValues, Preferences, UpdateState, Updates};
 use easyhdr::config::UserPreferences;
 use slint::ComponentHandle;
@@ -49,7 +49,7 @@ fn apply(window: &MainWindow, library: &SharedLibrary) {
     let changes_auto_start = values.auto_start != auto_start;
     if changes_auto_start && let Err(e) = platform::set_auto_start(values.auto_start) {
         warn!("Failed to change auto-start: {e}");
-        show_error(window, &format!("Nothing was changed. {}", reason(&e)));
+        show_error(window, &format!("Nothing was changed. {}", e.reason()));
         values.auto_start = auto_start;
         preferences.set_values(values);
         return;
@@ -63,7 +63,7 @@ fn apply(window: &MainWindow, library: &SharedLibrary) {
             values.auto_start = auto_start;
             library.revert_preferences(|preferences| preferences.auto_start = auto_start);
             preferences.set_values(values);
-            show_error(window, &format!("Nothing was changed. {}", reason(&e)));
+            show_error(window, &format!("Nothing was changed. {}", e.reason()));
         } else {
             show_error(window, &not_saved(&e));
         }

@@ -110,7 +110,7 @@ pub fn open_url(url: &str) -> Result<()> {
 
 pub fn installed_store_apps() -> Result<Vec<InstalledStoreApp>> {
     let apps = with(|fake| fake.store_apps.clone())
-        .ok_or_else(|| EasyHdrError::ConfigError("Access is denied".into()))?;
+        .ok_or_else(|| EasyHdrError::UwpEnumeration("Access is denied".into()))?;
     let store_app = |(name, icon): FakeStoreApp| InstalledStoreApp {
         package_family_name: format!("{name}_123"),
         app_id: "App".to_string(),
@@ -123,14 +123,14 @@ pub fn installed_store_apps() -> Result<Vec<InstalledStoreApp>> {
 
 pub fn set_auto_start(enabled: bool) -> Result<()> {
     if let Some(error) = with(|fake| fake.auto_start_error) {
-        return Err(EasyHdrError::ConfigError(error.into()));
+        return Err(EasyHdrError::AutoStart(error.into()));
     }
     with(|fake| fake.auto_start = Some(enabled));
     Ok(())
 }
 
 pub fn check_for_updates(_checker: &UpdateChecker) -> Result<UpdateCheckResult> {
-    Err(EasyHdrError::ConfigError("offline".into()))
+    Err(EasyHdrError::UpdateCheck("offline".into()))
 }
 
 /// Like a window that exists from the start

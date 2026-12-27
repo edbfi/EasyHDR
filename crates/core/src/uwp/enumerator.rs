@@ -31,7 +31,7 @@ pub fn enumerate_packages() -> Result<Vec<UwpPackageInfo>> {
     // The empty security ID stands for the current user. All others need administrator rights.
     let packages = PackageManager::new()
         .and_then(|manager| manager.FindPackagesByUserSecurityId(&HSTRING::new()))
-        .map_err(|e| EasyHdrError::UwpEnumerationError(Box::new(e)))?;
+        .map_err(|e| EasyHdrError::UwpEnumeration(Box::new(e)))?;
 
     Ok(packages
         .into_iter()

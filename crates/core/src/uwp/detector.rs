@@ -43,7 +43,7 @@ pub fn detect_uwp_process(process: BorrowedHandle<'_>) -> Result<Option<String>>
         ERROR_SUCCESS => {}
         APPMODEL_ERROR_NO_PACKAGE => return Ok(None),
         error => {
-            return Err(EasyHdrError::UwpProcessDetectionError(
+            return Err(EasyHdrError::UwpDetection(
                 format!("GetPackageFullName failed with error code {error:?}").into(),
             ));
         }
@@ -51,7 +51,7 @@ pub fn detect_uwp_process(process: BorrowedHandle<'_>) -> Result<Option<String>>
 
     let end = full_name.iter().position(|&unit| unit == 0);
     let full_name = String::from_utf16(&full_name[..end.unwrap_or(full_name.len())])
-        .map_err(|e| EasyHdrError::UwpProcessDetectionError(Box::new(e)))?;
+        .map_err(|e| EasyHdrError::UwpDetection(Box::new(e)))?;
     extract_package_family_name(&full_name).map(Some)
 }
 
@@ -60,24 +60,19 @@ pub fn detect_uwp_process(process: BorrowedHandle<'_>) -> Result<Option<String>>
 /// `ResourceId` is usually empty, as in `Microsoft.WindowsCalculator_10.2103.8.0_x64__8wekyb3d8bbwe`.
 pub fn extract_package_family_name(full_name: &str) -> Result<String> {
     let mut parts = full_name.split('_');
-    let (Some(name), Some(publisher_id), 3..) = (parts.next(), parts.next_back(), parts.count())
-    else {
-        return Err(EasyHdrError::PackageFamilyNameExtractionError(
-            full_name.to_string(),
-        ));
-    };
-    if name.is_empty() || publisher_id.is_empty() {
-        return Err(EasyHdrError::InvalidPackageFamilyName(
-            full_name.to_string(),
-        ));
+    match (parts.next(), parts.next_back(), parts.count()) {
+        (Some(name), Some(publisher_id), 3..) if !name.is_empty() && !publisher_id.is_empty() => {
+            Ok(format!("{name}_{publisher_id}"))
+        }
+        _ => Err(EasyHdrError::InvalidPackageName(full_name.to_string())),
     }
-    Ok(format!("{name}_{publisher_id}"))
 }
 
 #[cfg(test)]
 #[expect(clippy::unwrap_used)]
 mod tests {
     use super::*;
+    use std::assert_matches;
 
     #[test]
     fn family_name_is_the_name_and_publisher() {
@@ -109,30 +104,19 @@ mod tests {
     }
 
     #[test]
-    fn full_names_with_missing_parts_are_rejected() {
+    fn incomplete_full_names_are_rejected() {
         for full_name in [
             "",
             "Microsoft.WindowsCalculator",
             "Microsoft.WindowsCalculator_10.2103.8.0",
             "Microsoft.WindowsCalculator_10.2103.8.0_x64_8wekyb3d8bbwe",
-        ] {
-            assert!(matches!(
-                extract_package_family_name(full_name),
-                Err(EasyHdrError::PackageFamilyNameExtractionError(name)) if name == full_name
-            ));
-        }
-    }
-
-    #[test]
-    fn empty_names_and_publishers_are_rejected() {
-        for full_name in [
             "_10.2103.8.0_x64__8wekyb3d8bbwe",
             "Microsoft.WindowsCalculator_10.2103.8.0_x64__",
         ] {
-            assert!(matches!(
+            assert_matches!(
                 extract_package_family_name(full_name),
-                Err(EasyHdrError::InvalidPackageFamilyName(name)) if name == full_name
-            ));
+                Err(EasyHdrError::InvalidPackageName(name)) if name == full_name
+            );
         }
     }
 }

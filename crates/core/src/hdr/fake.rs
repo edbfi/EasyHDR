@@ -1,7 +1,7 @@
 //! Displays for tests of the code that depends on `HdrControl`.
 
 use super::{DisplayId, DisplayState, HdrActivity, HdrControl};
-use crate::error::{EasyHdrError, Result, StringError};
+use crate::error::{EasyHdrError, Result};
 use parking_lot::Mutex;
 use std::sync::Arc;
 
@@ -91,5 +91,5 @@ impl HdrControl for FakeHdr {
 }
 
 fn rejected() -> EasyHdrError {
-    EasyHdrError::HdrControlFailed(StringError::new("rejected"))
+    EasyHdrError::HdrControl("rejected".into())
 }

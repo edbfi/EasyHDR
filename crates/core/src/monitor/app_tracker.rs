@@ -124,7 +124,7 @@ mod tests {
     use super::super::package_cache::FIRST_RETRY;
     use super::super::process_records::{Layout, fake, parse};
     use super::*;
-    use crate::error::{EasyHdrError, StringError};
+    use crate::error::EasyHdrError;
     use std::sync::Arc;
     use std::time::Duration;
 
@@ -147,7 +147,7 @@ mod tests {
     }
 
     fn protected() -> EasyHdrError {
-        EasyHdrError::ProcessMonitorError(StringError::new("protected"))
+        EasyHdrError::ProcessMonitor("protected".into())
     }
 
     /// A tracker with its watch list, whose clock only moves when told to
