@@ -516,6 +516,8 @@ impl<'de> Deserialize<'de> for AppConfig {
             MonitoredApps,
             Preferences,
             WindowState,
+            #[serde(other)]
+            Unknown,
         }
 
         struct AppConfigVisitor;
@@ -577,6 +579,10 @@ impl<'de> Deserialize<'de> for AppConfig {
                             }
                             window_state = Some(map.next_value()?);
                         }
+                        // Written by a newer version
+                        Field::Unknown => {
+                            map.next_value::<serde::de::IgnoredAny>()?;
+                        }
                     }
                 }
 
@@ -594,7 +600,10 @@ impl<'de> Deserialize<'de> for AppConfig {
 }
 
 /// User preferences and settings
+///
+/// Missing fields take their default, so that a config written by another version still loads.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(default)]
 #[expect(
     clippy::struct_excessive_bools,
     reason = "Boolean preferences map 1:1 to user-facing settings toggles"
@@ -607,33 +616,24 @@ pub struct UserPreferences {
     /// Whether to show tray notifications on HDR changes
     pub show_tray_notifications: bool,
     /// Whether to show notifications when application updates are available
-    #[serde(default = "default_show_update_notifications")]
     pub show_update_notifications: bool,
     /// Whether to automatically open the GitHub release page when updates are detected
-    #[serde(default)]
     pub auto_open_release_page: bool,
     /// Whether to minimize to tray when minimize button is clicked (true) or minimize to taskbar (false)
     pub minimize_to_tray_on_minimize: bool,
     /// Whether to minimize to tray when close button is clicked (true) or close the application (false)
     pub minimize_to_tray_on_close: bool,
     /// Whether to start minimized to tray on application launch (true) or show main window (false)
-    #[serde(default)]
     pub start_minimized_to_tray: bool,
     /// Timestamp of the last update check (Unix timestamp in seconds, 0 if never checked)
-    #[serde(default)]
     pub last_update_check_time: u64,
     /// Cached latest version from the last update check (empty if never checked or failed)
-    #[serde(default)]
     pub cached_latest_version: String,
-}
-
-/// Default value for `show_update_notifications` field (true for backwards compatibility)
-fn default_show_update_notifications() -> bool {
-    true
 }
 
 /// Window state for position and size persistence
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(default)]
 pub struct WindowState {
     /// X position
     pub x: i32,

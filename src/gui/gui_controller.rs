@@ -147,13 +147,13 @@ impl GuiController {
         });
 
         let controller_clone = controller.clone();
-        main_window.on_remove_application(move |index| {
-            Self::remove_app_at_index(&controller_clone, index);
+        main_window.on_remove_application(move |id| {
+            Self::remove_app(&controller_clone, &id);
         });
 
         let controller_clone = controller.clone();
-        main_window.on_toggle_enabled(move |index, enabled| {
-            Self::toggle_app_enabled(&controller_clone, index, enabled);
+        main_window.on_toggle_enabled(move |id, enabled| {
+            Self::toggle_app_enabled(&controller_clone, &id, enabled);
         });
 
         let controller_clone = controller.clone();
@@ -579,7 +579,6 @@ impl GuiController {
         window_weak: &slint::Weak<MainWindow>,
         controller: &Arc<Mutex<AppController>>,
         tray_icon: &Rc<RefCell<TrayIcon>>,
-        window_visibility: &Cell<bool>,
         previous_hdr_state: &Cell<Option<bool>>,
         state: &AppState,
     ) {
@@ -587,17 +586,6 @@ impl GuiController {
 
         let window_opt = window_weak.upgrade();
         if let Some(window) = window_opt {
-            let window_visible = window.window().is_visible();
-
-            // Detect when window becomes visible again (e.g., restored from tray)
-            // and reload GUI resources that were released during minimize
-            if window_visible && !window_visibility.get() {
-                info!("Window shown, reloading GUI resources");
-                Self::reload_gui_resources(controller);
-            }
-
-            window_visibility.set(window_visible);
-
             window.set_hdr_enabled(state.hdr_enabled);
             debug!("Updated HDR enabled state to: {}", state.hdr_enabled);
 
@@ -613,11 +601,12 @@ impl GuiController {
         let state_changed = previous_state != Some(state.hdr_enabled);
         let had_previous = previous_state.is_some();
 
-        if !state_changed {
+        let has_notice = state.show_no_hdr_warning || state.show_hdr_available_notification;
+        if !state_changed && !has_notice {
             return;
         }
 
-        if had_previous {
+        if state_changed && had_previous {
             info!(
                 "HDR state changed to: {}",
                 if state.hdr_enabled {
@@ -626,7 +615,7 @@ impl GuiController {
                     "disabled"
                 }
             );
-        } else {
+        } else if state_changed {
             debug!(
                 "Initial HDR state applied: {}",
                 if state.hdr_enabled {
@@ -646,7 +635,7 @@ impl GuiController {
         match tray_icon.try_borrow_mut() {
             Ok(mut tray_icon_mut) => {
                 tray_icon_mut.update_icon(state.hdr_enabled);
-                if had_previous && show_notifications {
+                if state_changed && had_previous && show_notifications {
                     let message = if state.hdr_enabled {
                         "HDR Enabled"
                     } else {
@@ -682,7 +671,6 @@ impl GuiController {
     /// and updates the GUI display. Used to manually refresh the UI after
     /// operations that might be missed by the state sync thread (like after
     /// modal dialogs close).
-    #[cfg(windows)]
     fn update_app_list_ui(
         controller: &Arc<Mutex<AppController>>,
         window: &slint::Weak<MainWindow>,
@@ -705,119 +693,47 @@ impl GuiController {
         debug!("Manually updated application list in UI ({} apps)", count);
     }
 
-    /// Remove application at the specified index
+    /// Remove the application with the given ID
     ///
-    /// Gets the application UUID from the config at the specified index,
-    /// then calls `controller.remove_application()` to remove it.
+    /// The list shows applications sorted by name, so rows are identified by ID rather than by
+    /// their position in the config.
     #[cfg(windows)]
-    fn remove_app_at_index(controller: &Arc<Mutex<AppController>>, index: i32) {
-        use tracing::{info, warn};
-
-        info!("Removing application at index: {}", index);
-
-        // Get the app UUID at the specified index
-        let mut controller_guard = controller.lock();
-
-        // Access the config to get the app UUID
-        let app_id = {
-            let config = controller_guard.config.read();
-            // Validate index is non-negative and within bounds
-            // We check index < 0 first, then cast is safe
-            #[expect(
-                clippy::cast_sign_loss,
-                reason = "index is validated to be non-negative before casting"
-            )]
-            if index < 0 || (index as usize) >= config.monitored_apps.len() {
-                warn!("Invalid index: {}", index);
-                drop(config);
-                drop(controller_guard);
-                Self::show_error_dialog("Invalid application index");
-                return;
-            }
-            #[expect(
-                clippy::cast_sign_loss,
-                reason = "index is validated to be non-negative"
-            )]
-            let idx = index as usize;
-            *config.monitored_apps[idx].id()
-        };
-
-        // Remove the application
-        match controller_guard.remove_application(app_id) {
-            Ok(()) => {
-                info!("Application removed successfully");
-            }
-            Err(e) => {
-                warn!("Failed to remove application: {}", e);
-                drop(controller_guard);
-                Self::show_error_dialog_from_error(&e);
-            }
-        }
+    fn remove_app(controller: &Arc<Mutex<AppController>>, id: &str) {
+        Self::edit_app(id, |id| controller.lock().remove_application(id));
     }
 
     /// Stub implementation for non-Windows platforms
     #[cfg(not(windows))]
-    fn remove_app_at_index(_controller: &Arc<Mutex<AppController>>, _index: i32) {
+    fn remove_app(_controller: &Arc<Mutex<AppController>>, _id: &str) {
         Self::show_error_dialog("Application management is only supported on Windows");
     }
 
-    /// Toggle the enabled state of an application at the specified index
-    ///
-    /// Gets the application UUID from the config at the specified index,
-    /// then calls `controller.toggle_app_enabled()` to update the enabled state.
+    /// Set the enabled state of the application with the given ID
     #[cfg(windows)]
-    fn toggle_app_enabled(controller: &Arc<Mutex<AppController>>, index: i32, enabled: bool) {
-        use tracing::{info, warn};
-
-        info!(
-            "Toggling application at index {} to enabled={}",
-            index, enabled
-        );
-
-        // Get the app UUID at the specified index
-        let mut controller_guard = controller.lock();
-
-        // Access the config to get the app UUID
-        let app_id = {
-            let config = controller_guard.config.read();
-            // Validate index is non-negative and within bounds
-            // We check index < 0 first, then cast is safe
-            #[expect(
-                clippy::cast_sign_loss,
-                reason = "index is validated to be non-negative before casting"
-            )]
-            if index < 0 || (index as usize) >= config.monitored_apps.len() {
-                warn!("Invalid index: {}", index);
-                drop(config);
-                drop(controller_guard);
-                Self::show_error_dialog("Invalid application index");
-                return;
-            }
-            #[expect(
-                clippy::cast_sign_loss,
-                reason = "index is validated to be non-negative"
-            )]
-            let idx = index as usize;
-            *config.monitored_apps[idx].id()
-        };
-
-        // Toggle the enabled state
-        match controller_guard.toggle_app_enabled(app_id, enabled) {
-            Ok(()) => {
-                info!("Application enabled state updated successfully");
-            }
-            Err(e) => {
-                warn!("Failed to toggle application enabled state: {}", e);
-                drop(controller_guard);
-                Self::show_error_dialog_from_error(&e);
-            }
-        }
+    fn toggle_app_enabled(controller: &Arc<Mutex<AppController>>, id: &str, enabled: bool) {
+        Self::edit_app(id, |id| controller.lock().toggle_app_enabled(id, enabled));
     }
 
     /// Stub implementation for non-Windows platforms
     #[cfg(not(windows))]
-    fn toggle_app_enabled(_controller: &Arc<Mutex<AppController>>, _index: i32, _enabled: bool) {
+    fn toggle_app_enabled(_controller: &Arc<Mutex<AppController>>, _id: &str, _enabled: bool) {
         Self::show_error_dialog("Application management is only supported on Windows");
+    }
+
+    /// Parse the ID of a list row and apply `edit` to it, reporting failures to the user
+    #[cfg(windows)]
+    fn edit_app(id: &str, edit: impl FnOnce(uuid::Uuid) -> Result<()>) {
+        let id = match id.parse() {
+            Ok(id) => id,
+            Err(e) => {
+                tracing::error!("Invalid application ID {id:?}: {e}");
+                Self::show_error_dialog("Invalid application ID");
+                return;
+            }
+        };
+        if let Err(e) = edit(id) {
+            Self::show_error_dialog_from_error(&e);
+        }
     }
 
     /// Save user preferences settings
@@ -882,6 +798,7 @@ impl GuiController {
             config.preferences.start_minimized_to_tray = start_minimized_to_tray;
             // last_update_check_time and cached_latest_version are intentionally NOT modified
         }
+        controller_guard.apply_monitoring_interval();
 
         // Save configuration to disk
         // Phase 3.1: Use read lock for saving (no mutation needed)
@@ -1002,9 +919,10 @@ impl GuiController {
             return;
         }
 
-        // Set checking state in UI
-        if let Some(window) = window.upgrade() {
-            window.set_checking_for_updates(true);
+        // Set checking state in UI (the startup check does not run on the GUI thread)
+        if let Err(e) = window.upgrade_in_event_loop(|window| window.set_checking_for_updates(true))
+        {
+            warn!("Failed to set the update check indicator: {}", e);
         }
 
         // Spawn background thread to check for updates
@@ -1047,8 +965,11 @@ impl GuiController {
             }
 
             // Reset checking state in UI
-            if let Some(window) = window_weak.upgrade() {
-                window.set_checking_for_updates(false);
+            // (`upgrade` only works on the GUI thread)
+            if let Err(e) =
+                window_weak.upgrade_in_event_loop(|window| window.set_checking_for_updates(false))
+            {
+                warn!("Failed to reset the update check indicator: {}", e);
             }
 
             // Handle result
@@ -1224,6 +1145,9 @@ impl GuiController {
         let controller_guard = controller.lock();
         // Phase 3.1: Use write lock for exclusive access
         let mut config = controller_guard.config.write();
+
+        // UWP icons can only come from the disk cache
+        easyhdr::config::ConfigManager::restore_icons_from_cache(&mut config);
 
         // Reload all icon data
         let mut reloaded_count = 0;
@@ -1762,6 +1686,14 @@ impl GuiController {
                 // Check for minimize-to-tray trigger
                 // Poll window minimized state since Slint doesn't provide a minimize event callback
                 if let Some(window) = window_weak.upgrade() {
+                    // Restored from the tray: bring back the icons released when hiding
+                    let is_visible = window.window().is_visible();
+                    if !window_visibility.replace(is_visible) && is_visible {
+                        info!("Window shown, reloading GUI resources");
+                        Self::reload_gui_resources(&controller_handle);
+                        Self::update_app_list_ui(&controller_handle, &window_weak);
+                    }
+
                     let is_minimized = window.window().is_minimized();
                     let was_minimized = window_minimized.get();
 
@@ -1796,7 +1728,6 @@ impl GuiController {
                                 &window_weak,
                                 &controller_handle,
                                 &tray_icon,
-                                &window_visibility,
                                 &previous_hdr_state,
                                 &state,
                             );

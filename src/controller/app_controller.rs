@@ -2,14 +2,26 @@
 
 use crate::config::{AppConfig, ConfigManager, MonitoredApp, UserPreferences};
 use crate::error::{EasyHdrError, Result};
-use crate::hdr::HdrController;
+use crate::hdr::{HdrControl, HdrController, NullHdrControl};
 use crate::monitor::{AppIdentifier, HdrStateEvent, ProcessEvent, WatchState};
 use parking_lot::{Mutex, RwLock};
 use std::collections::HashSet;
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use uuid::Uuid;
+
+/// Minimum time between switching HDR and switching it off again, so that an app restarting
+/// quickly does not make the displays flicker.
+const DISABLE_DEBOUNCE: Duration = Duration::from_millis(500);
+
+/// How often to retry a switch that Windows or the driver rejected, and how long to wait between
+/// attempts.
+const SWITCH_RETRIES: u8 = 5;
+const RETRY_DELAY: Duration = Duration::from_secs(2);
+
+/// Accepted range for the process monitoring interval, matching the settings dialog.
+const POLL_INTERVAL_RANGE_MS: std::ops::RangeInclusive<u64> = 500..=2000;
 
 /// Application state for GUI updates
 #[derive(Debug, Clone)]
@@ -32,22 +44,41 @@ pub struct AppState {
     pub show_no_hdr_warning: bool,
 }
 
+/// An event handled by the controller's event loop
+enum ControllerEvent {
+    Process(ProcessEvent),
+    HdrState(HdrStateEvent),
+    /// Sent after every wait, so that delayed work is done on time
+    Tick,
+}
+
+/// A switch that is due later: after the debounce window or as a retry
+struct PendingSwitch {
+    enable: bool,
+    at: Instant,
+    retries_left: u8,
+    /// Hold the switch back until more HDR-capable displays than this are connected
+    wait_for_more_than: Option<usize>,
+}
+
 /// Application logic controller
 pub struct AppController {
     /// Application configuration (public for GUI access)
     pub config: Arc<RwLock<AppConfig>>,
-    hdr_controller: HdrController,
-    active_process_count: AtomicUsize,
+    hdr: Box<dyn HdrControl>,
+    /// Monitored apps that are currently running
+    active_apps: HashSet<AppIdentifier>,
     current_hdr_state: AtomicBool,
     /// Taken when event loop starts
     event_receiver: Option<mpsc::Receiver<ProcessEvent>>,
     /// Taken when event loop starts
     hdr_state_receiver: Option<mpsc::Receiver<HdrStateEvent>>,
     gui_state_sender: mpsc::SyncSender<AppState>,
-    /// Reference point for atomic timestamp operations (nanoseconds stored in `last_toggle_time_nanos`)
-    startup_time: Instant,
-    /// Nanoseconds elapsed since `startup_time` for debouncing
-    last_toggle_time_nanos: Arc<AtomicU64>,
+    /// When HDR was last switched, for debouncing
+    last_toggle: Option<Instant>,
+    pending_switch: Option<PendingSwitch>,
+    /// Number of displays `EasyHDR` switched to HDR and has not switched back yet
+    enabled_displays: usize,
     /// Shared watch state with `ProcessMonitor` for atomic updates
     watch_state: Arc<RwLock<WatchState>>,
     /// Tracks whether HDR displays are currently available
@@ -74,52 +105,25 @@ impl AppController {
         gui_state_sender: mpsc::SyncSender<AppState>,
         watch_state: Arc<RwLock<WatchState>>,
     ) -> Result<Self> {
-        use tracing::info;
-
-        let hdr_controller = HdrController::new().map_err(|e| {
+        let hdr = HdrController::new().map_err(|e| {
             use tracing::error;
             error!("Failed to initialize HDR controller: {e}");
             EasyHdrError::HdrControlFailed(Box::new(e))
         })?;
 
-        let initial_hdr_state = Self::detect_current_hdr_state(&hdr_controller);
-        info!("Detected initial HDR state: {}", initial_hdr_state);
-
-        let startup_time = Instant::now();
-
-        // Check if HDR displays are available at startup
-        let hdr_displays_available = hdr_controller
-            .get_display_cache()
-            .iter()
-            .any(|d| d.supports_hdr);
-
-        // If no HDR displays found at startup, schedule a warning notification
-        let show_startup_warning = !hdr_displays_available;
-
-        let controller = Self {
-            config: Arc::new(RwLock::new(config)),
-            hdr_controller,
-            active_process_count: AtomicUsize::new(0),
-            current_hdr_state: AtomicBool::new(initial_hdr_state),
-            event_receiver: Some(event_receiver),
-            hdr_state_receiver: Some(hdr_state_receiver),
+        Ok(Self::with_hdr_control(
+            config,
+            event_receiver,
+            hdr_state_receiver,
             gui_state_sender,
-            startup_time,
-            last_toggle_time_nanos: Arc::new(AtomicU64::new(0)),
             watch_state,
-            hdr_displays_available: AtomicBool::new(hdr_displays_available),
-            pending_hdr_available_notification: AtomicBool::new(false),
-            pending_no_hdr_warning: AtomicBool::new(show_startup_warning),
-        };
-
-        controller.update_process_monitor_watch_list();
-
-        Ok(controller)
+            Box::new(hdr),
+        ))
     }
 
-    /// Create a new application controller with mock HDR controller
+    /// Create a new application controller that never touches a real display
     ///
-    /// **For test use only** - uses mock HDR controller to avoid Windows API dependencies.
+    /// **For test use only.**
     #[doc(hidden)]
     pub fn new_with_mock_hdr(
         config: AppConfig,
@@ -128,50 +132,52 @@ impl AppController {
         gui_state_sender: mpsc::SyncSender<AppState>,
         watch_state: Arc<RwLock<WatchState>>,
     ) -> Result<Self> {
-        use tracing::info;
+        Ok(Self::with_hdr_control(
+            config,
+            event_receiver,
+            hdr_state_receiver,
+            gui_state_sender,
+            watch_state,
+            Box::new(NullHdrControl::default()),
+        ))
+    }
 
-        let hdr_controller = HdrController::new_mock().map_err(|e| {
-            use tracing::error;
-            error!("Failed to initialize mock HDR controller: {e}");
-            EasyHdrError::HdrControlFailed(Box::new(e))
-        })?;
+    /// Create a new application controller that switches HDR through `hdr`
+    fn with_hdr_control(
+        config: AppConfig,
+        event_receiver: mpsc::Receiver<ProcessEvent>,
+        hdr_state_receiver: mpsc::Receiver<HdrStateEvent>,
+        gui_state_sender: mpsc::SyncSender<AppState>,
+        watch_state: Arc<RwLock<WatchState>>,
+        hdr: Box<dyn HdrControl>,
+    ) -> Self {
+        let initial_hdr_state = hdr.hdr_active_count().is_ok_and(|count| count > 0);
+        tracing::info!("Detected initial HDR state: {initial_hdr_state}");
 
-        let initial_hdr_state = Self::detect_current_hdr_state(&hdr_controller);
-        info!("AppController initialized with mock HDR controller (test mode)");
+        let hdr_displays_available = hdr.hdr_capable_count() > 0;
 
-        let startup_time = Instant::now();
-
-        // Mock controller has empty display cache
-        let hdr_displays_available = hdr_controller
-            .get_display_cache()
-            .iter()
-            .any(|d| d.supports_hdr);
-
-        let controller = Self {
+        let mut controller = Self {
             config: Arc::new(RwLock::new(config)),
-            hdr_controller,
-            active_process_count: AtomicUsize::new(0),
+            hdr,
+            active_apps: HashSet::new(),
             current_hdr_state: AtomicBool::new(initial_hdr_state),
             event_receiver: Some(event_receiver),
             hdr_state_receiver: Some(hdr_state_receiver),
             gui_state_sender,
-            startup_time,
-            last_toggle_time_nanos: Arc::new(AtomicU64::new(0)),
+            last_toggle: None,
+            pending_switch: None,
+            enabled_displays: 0,
             watch_state,
             hdr_displays_available: AtomicBool::new(hdr_displays_available),
             pending_hdr_available_notification: AtomicBool::new(false),
-            // Don't show warning for mock controller (test mode)
-            pending_no_hdr_warning: AtomicBool::new(false),
+            // Warn on the first state update if there is nothing to control
+            pending_no_hdr_warning: AtomicBool::new(!hdr_displays_available),
         };
 
+        controller.apply_monitoring_interval();
         controller.update_process_monitor_watch_list();
 
-        Ok(controller)
-    }
-
-    /// Detect the current HDR state from the system by checking all HDR-capable displays.
-    fn detect_current_hdr_state(hdr_controller: &HdrController) -> bool {
-        hdr_controller.detect_current_hdr_state()
+        controller
     }
 
     /// Take ownership of the event receiver if it hasn't been taken yet.
@@ -186,25 +192,18 @@ impl AppController {
 
     /// Core event loop logic shared between `run()` and `spawn_event_loop()`.
     ///
-    /// Processes events from both process and HDR state receivers, calling the
-    /// provided handlers for each event type. Returns `false` when the process
-    /// event channel disconnects, signaling the loop should exit.
-    fn process_event_loop_iteration<F, G>(
+    /// Waits for events from both receivers and passes them to `handle`, followed by a tick.
+    /// Returns `false` when the process event channel disconnects, signaling the loop should exit.
+    fn process_event_loop_iteration(
         event_receiver: &mpsc::Receiver<ProcessEvent>,
         hdr_state_receiver: &mpsc::Receiver<HdrStateEvent>,
-        process_handler: &mut F,
-        hdr_handler: &mut G,
-    ) -> bool
-    where
-        F: FnMut(ProcessEvent),
-        G: FnMut(HdrStateEvent),
-    {
+        handle: &mut impl FnMut(ControllerEvent),
+    ) -> bool {
         use std::sync::mpsc::{RecvTimeoutError, TryRecvError};
-        use std::time::Duration;
         use tracing::warn;
 
         match event_receiver.recv_timeout(Duration::from_millis(100)) {
-            Ok(event) => process_handler(event),
+            Ok(event) => handle(ControllerEvent::Process(event)),
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => {
                 warn!("Process event receiver channel disconnected. Exiting event loop.");
@@ -214,7 +213,7 @@ impl AppController {
 
         loop {
             match hdr_state_receiver.try_recv() {
-                Ok(event) => hdr_handler(event),
+                Ok(event) => handle(ControllerEvent::HdrState(event)),
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => {
                     warn!("HDR state receiver channel disconnected.");
@@ -223,13 +222,21 @@ impl AppController {
             }
         }
 
+        handle(ControllerEvent::Tick);
         true
+    }
+
+    /// Dispatch one event from the event loop.
+    fn handle_event(&mut self, event: ControllerEvent) {
+        match event {
+            ControllerEvent::Process(event) => self.handle_process_event(event),
+            ControllerEvent::HdrState(event) => self.handle_hdr_state_event(event),
+            ControllerEvent::Tick => self.run_pending_switch(Instant::now()),
+        }
     }
 
     /// Run the main event loop to receive process and HDR state events.
     pub fn run(&mut self) {
-        use std::sync::mpsc::{RecvTimeoutError, TryRecvError};
-        use std::time::Duration;
         use tracing::{info, warn};
 
         let Some(event_receiver) = self.take_event_receiver() else {
@@ -243,32 +250,10 @@ impl AppController {
         };
 
         info!("Entering main event loop (process events + HDR state events)");
-        loop {
-            match event_receiver.recv_timeout(Duration::from_millis(100)) {
-                Ok(event) => {
-                    self.handle_process_event(event);
-                }
-                Err(RecvTimeoutError::Timeout) => {}
-                Err(RecvTimeoutError::Disconnected) => {
-                    warn!("Process event receiver channel disconnected. Exiting event loop.");
-                    break;
-                }
-            }
-
-            loop {
-                match hdr_state_receiver.try_recv() {
-                    Ok(event) => {
-                        self.handle_hdr_state_event(event);
-                    }
-                    Err(TryRecvError::Empty) => break,
-                    Err(TryRecvError::Disconnected) => {
-                        warn!("HDR state receiver channel disconnected.");
-                        break;
-                    }
-                }
-            }
+        let mut handle = |event| self.handle_event(event);
+        while Self::process_event_loop_iteration(&event_receiver, &hdr_state_receiver, &mut handle)
+        {
         }
-
         info!("Main event loop exited");
     }
 
@@ -291,17 +276,11 @@ impl AppController {
             use tracing::info;
 
             info!("Entering main event loop (process events + HDR state events)");
+            let mut handle = |event| controller.lock().handle_event(event);
             while Self::process_event_loop_iteration(
                 &event_receiver,
                 &hdr_state_receiver,
-                &mut |event| {
-                    let mut controller_guard = controller.lock();
-                    controller_guard.handle_process_event(event);
-                },
-                &mut |event| {
-                    let mut controller_guard = controller.lock();
-                    controller_guard.handle_hdr_state_event(event);
-                },
+                &mut handle,
             ) {}
             info!("Main event loop exited");
         })
@@ -310,115 +289,201 @@ impl AppController {
     /// Handle a process event to automatically toggle HDR.
     ///
     /// Enables HDR when first monitored app starts, disables when last one stops.
-    /// Uses 500ms debouncing to prevent rapid toggling during app restarts.
     fn handle_process_event(&mut self, event: ProcessEvent) {
-        use tracing::{debug, error, info};
+        use tracing::{debug, info};
 
         match event {
             ProcessEvent::Started(app_id) => {
-                debug!("Process started event: {:?}", app_id);
-
-                let normalized_id = Self::normalize_app_identifier(&app_id);
-                let state = self.watch_state.read();
-                let is_monitored = state.identifiers.contains(&normalized_id);
-                drop(state);
-
-                if is_monitored {
-                    match &app_id {
-                        AppIdentifier::Win32(process_name) => {
-                            info!("Monitored Win32 application started: {}", process_name);
-                        }
-                        AppIdentifier::Uwp(package_family_name) => {
-                            info!("Monitored UWP application started: {}", package_family_name);
-                        }
-                    }
-
-                    let prev_count = self.active_process_count.fetch_add(1, Ordering::SeqCst);
-                    debug!("Active process count: {} -> {}", prev_count, prev_count + 1);
-
-                    if prev_count == 0 && !self.current_hdr_state.load(Ordering::SeqCst) {
-                        info!("First monitored application started, enabling HDR");
-                        if let Err(e) = self.toggle_hdr(true) {
-                            error!("Failed to enable HDR: {}", e);
-                        }
-                    } else {
-                        debug!("HDR already enabled or other processes running, skipping toggle");
-                    }
-
-                    self.send_state_update();
+                let app_id = Self::normalize_app_identifier(&app_id);
+                if !self.watch_state.read().identifiers.contains(&app_id) {
+                    debug!("Ignoring start of unmonitored application: {app_id}");
+                    return;
                 }
+
+                let was_idle = self.active_apps.is_empty();
+                if !self.active_apps.insert(app_id.clone()) {
+                    debug!("Application is already active: {app_id}");
+                    return;
+                }
+                info!("Monitored application started: {app_id}");
+
+                if was_idle {
+                    self.switch_hdr(true, SWITCH_RETRIES);
+                }
+
+                self.send_state_update();
             }
 
             ProcessEvent::Stopped(app_id) => {
-                debug!("Process stopped event: {:?}", app_id);
-
-                let normalized_id = Self::normalize_app_identifier(&app_id);
-                let state = self.watch_state.read();
-                let is_monitored = state.identifiers.contains(&normalized_id);
-                drop(state);
-
-                if is_monitored {
-                    match &app_id {
-                        AppIdentifier::Win32(process_name) => {
-                            info!("Monitored Win32 application stopped: {}", process_name);
-                        }
-                        AppIdentifier::Uwp(package_family_name) => {
-                            info!("Monitored UWP application stopped: {}", package_family_name);
-                        }
-                    }
-
-                    let prev_count = self.active_process_count.update(
-                        Ordering::SeqCst,
-                        Ordering::SeqCst,
-                        |count| count.saturating_sub(1),
-                    );
-                    debug!(
-                        "Active process count: {} -> {}",
-                        prev_count,
-                        prev_count.saturating_sub(1)
-                    );
-
-                    let last_toggle_nanos = self.last_toggle_time_nanos.load(Ordering::Relaxed);
-                    let last_toggle =
-                        self.startup_time + std::time::Duration::from_nanos(last_toggle_nanos);
-                    if last_toggle.elapsed() < std::time::Duration::from_millis(500) {
-                        debug!(
-                            "Debouncing: last toggle was less than 500ms ago, skipping HDR disable"
-                        );
-                        return;
-                    }
-
-                    if prev_count == 1 && self.current_hdr_state.load(Ordering::SeqCst) {
-                        info!("Last monitored application stopped, disabling HDR");
-                        if let Err(e) = self.toggle_hdr(false) {
-                            error!("Failed to disable HDR: {}", e);
-                        }
-                    } else {
-                        debug!("Other processes still running or HDR already off, skipping toggle");
-                    }
-
-                    self.send_state_update();
+                let app_id = Self::normalize_app_identifier(&app_id);
+                if !self.active_apps.remove(&app_id) {
+                    debug!("Ignoring stop of inactive application: {app_id}");
+                    return;
                 }
+                info!("Monitored application stopped: {app_id}");
+
+                if self.active_apps.is_empty() {
+                    self.disable_hdr_when_idle();
+                }
+
+                self.send_state_update();
             }
         }
+    }
+
+    /// Switch HDR off now that no monitored application is running.
+    ///
+    /// Within the debounce window this only schedules the switch, so that an application
+    /// starting in the meantime cancels it.
+    fn disable_hdr_when_idle(&mut self) {
+        if let Some(last_toggle) = self.last_toggle
+            && last_toggle.elapsed() < DISABLE_DEBOUNCE
+        {
+            tracing::debug!(
+                "HDR was switched less than {DISABLE_DEBOUNCE:?} ago, delaying HDR disable"
+            );
+            self.pending_switch = Some(PendingSwitch {
+                enable: false,
+                at: last_toggle + DISABLE_DEBOUNCE,
+                retries_left: SWITCH_RETRIES,
+                wait_for_more_than: None,
+            });
+            return;
+        }
+
+        self.switch_hdr(false, SWITCH_RETRIES);
+    }
+
+    /// Bring HDR into the wanted state on every display, scheduling a retry if that fails.
+    ///
+    /// Reads the real state first: the state monitor may have missed a change, and display IDs
+    /// change when a driver restarts or a display is reconnected.
+    fn switch_hdr(&mut self, enable: bool, retries_left: u8) {
+        use tracing::{error, warn};
+
+        self.pending_switch = None;
+        self.refresh_or_keep_displays();
+
+        match self.reach_hdr_state(enable) {
+            Ok(()) => {
+                self.current_hdr_state.store(enable, Ordering::SeqCst);
+                self.await_missing_displays(enable);
+            }
+            // No display to switch: wait until there is one
+            Err(e @ EasyHdrError::HdrNotSupported) => {
+                warn!("Cannot switch HDR yet: {e}");
+                self.pending_switch = Some(PendingSwitch {
+                    enable,
+                    at: Instant::now() + RETRY_DELAY,
+                    retries_left: SWITCH_RETRIES,
+                    wait_for_more_than: Some(0),
+                });
+            }
+            Err(e) => {
+                // Some displays may have been switched
+                if let Ok(count) = self.hdr.hdr_active_count() {
+                    self.current_hdr_state.store(count > 0, Ordering::SeqCst);
+                }
+                if retries_left == 0 {
+                    error!("Failed to switch HDR, giving up: {e}");
+                    return;
+                }
+                warn!("Failed to switch HDR, trying again in {RETRY_DELAY:?}: {e}");
+                self.pending_switch = Some(PendingSwitch {
+                    enable,
+                    at: Instant::now() + RETRY_DELAY,
+                    retries_left: retries_left - 1,
+                    wait_for_more_than: None,
+                });
+            }
+        }
+    }
+
+    /// Switch HDR unless every display is in the wanted state already.
+    fn reach_hdr_state(&mut self, enable: bool) -> Result<()> {
+        let capable = self.hdr.hdr_capable_count();
+        if enable && capable == 0 {
+            return Err(EasyHdrError::HdrNotSupported);
+        }
+        let wanted = if enable { capable } else { 0 };
+        if self.hdr.hdr_active_count()? == wanted {
+            tracing::debug!("HDR is already {}", if enable { "on" } else { "off" });
+            return Ok(());
+        }
+
+        tracing::info!("Toggling HDR: {}", if enable { "ON" } else { "OFF" });
+        self.last_toggle = Some(Instant::now());
+        if enable {
+            // Displays missing since an earlier session still have to be switched off
+            self.enabled_displays = self.enabled_displays.max(capable);
+        }
+        self.hdr.set_hdr(enable)
+    }
+
+    /// Windows remembers the HDR mode of a disconnected display. If one that `EasyHDR` switched
+    /// on is missing when HDR is switched off, switch it off once it returns.
+    fn await_missing_displays(&mut self, enabled: bool) {
+        if enabled {
+            return;
+        }
+        let connected = self.hdr.hdr_capable_count();
+        if connected < self.enabled_displays {
+            self.pending_switch = Some(PendingSwitch {
+                enable: false,
+                at: Instant::now() + RETRY_DELAY,
+                retries_left: SWITCH_RETRIES,
+                wait_for_more_than: Some(connected),
+            });
+        } else {
+            self.enabled_displays = 0;
+        }
+    }
+
+    /// Re-enumerate the displays, keeping the last known ones if that fails.
+    fn refresh_or_keep_displays(&mut self) {
+        if let Err(e) = self.hdr.refresh() {
+            tracing::warn!("Failed to refresh displays, using the last known ones: {e}");
+        }
+    }
+
+    /// Perform a delayed switch once its time has come, if it is still wanted.
+    fn run_pending_switch(&mut self, now: Instant) {
+        let Some(mut pending) = self.pending_switch.take_if(|pending| now >= pending.at) else {
+            return;
+        };
+        if pending.enable == self.active_apps.is_empty() {
+            return;
+        }
+        if let Some(connected) = pending.wait_for_more_than {
+            self.refresh_or_keep_displays();
+            if self.hdr.hdr_capable_count() > connected {
+                // Windows may still be restoring the HDR mode of the display
+                pending.wait_for_more_than = None;
+            }
+            pending.at = now + RETRY_DELAY;
+            self.pending_switch = Some(pending);
+            return;
+        }
+        self.switch_hdr(pending.enable, pending.retries_left);
+        self.send_state_update();
     }
 
     /// Handle an HDR state event from external Windows settings changes.
     ///
     /// Updates internal state and GUI without calling `toggle_hdr()` since the change already occurred.
     fn handle_hdr_state_event(&mut self, event: HdrStateEvent) {
-        use tracing::{debug, info, warn};
+        use tracing::{info, warn};
 
         match event {
-            HdrStateEvent::Enabled => {
-                info!("HDR was enabled externally (via Windows settings)");
-                self.current_hdr_state.store(true, Ordering::SeqCst);
-                debug!("Updated internal HDR state to: true");
-            }
-            HdrStateEvent::Disabled => {
-                info!("HDR was disabled externally (via Windows settings)");
-                self.current_hdr_state.store(false, Ordering::SeqCst);
-                debug!("Updated internal HDR state to: false");
+            HdrStateEvent::Enabled | HdrStateEvent::Disabled => {
+                let enabled = event == HdrStateEvent::Enabled;
+                // Also reported for our own toggles, which already updated the state
+                if self.current_hdr_state.swap(enabled, Ordering::SeqCst) != enabled {
+                    info!(
+                        "HDR was {} externally (via Windows settings)",
+                        if enabled { "enabled" } else { "disabled" }
+                    );
+                }
             }
             HdrStateEvent::DisplayConfigurationChanged { hdr_capable_count } => {
                 info!(
@@ -445,71 +510,18 @@ impl AppController {
                 }
 
                 // If HDR displays are now available and we have active monitored processes,
-                // attempt to enable HDR
-                let active_count = self.active_process_count.load(Ordering::SeqCst);
-                let current_hdr = self.current_hdr_state.load(Ordering::SeqCst);
-
-                if now_available && active_count > 0 && !current_hdr {
+                // make sure that HDR is on for all of them
+                let active_count = self.active_apps.len();
+                if now_available && active_count > 0 {
                     info!(
-                        "HDR displays now available with {} active monitored process(es), enabling HDR",
-                        active_count
+                        "HDR displays now available with {active_count} active monitored process(es)"
                     );
-                    if let Err(e) = self.toggle_hdr(true) {
-                        warn!(
-                            "Failed to enable HDR after display configuration change: {}",
-                            e
-                        );
-                    }
+                    self.switch_hdr(true, SWITCH_RETRIES);
                 }
             }
         }
 
         self.send_state_update();
-    }
-
-    /// Toggle HDR state globally on all displays and update debouncing timestamp.
-    fn toggle_hdr(&mut self, enable: bool) -> Result<()> {
-        use tracing::{info, warn};
-
-        info!("Toggling HDR: {}", if enable { "ON" } else { "OFF" });
-
-        let results = self.hdr_controller.set_hdr_global(enable).map_err(|e| {
-            use tracing::error;
-            error!("Failed to set HDR state globally: {e}");
-            EasyHdrError::HdrControlFailed(Box::new(e))
-        })?;
-
-        for (target, result) in results {
-            match result {
-                Ok(()) => {
-                    info!(
-                        "HDR {} for display (adapter={:#x}:{:#x}, target={})",
-                        if enable { "enabled" } else { "disabled" },
-                        target.adapter_id.LowPart,
-                        target.adapter_id.HighPart,
-                        target.target_id
-                    );
-                }
-                Err(e) => {
-                    warn!(
-                        "Failed to toggle HDR for display (adapter={:#x}:{:#x}, target={}): {}",
-                        target.adapter_id.LowPart, target.adapter_id.HighPart, target.target_id, e
-                    );
-                }
-            }
-        }
-
-        self.current_hdr_state.store(enable, Ordering::SeqCst);
-
-        #[expect(
-            clippy::cast_possible_truncation,
-            reason = "Elapsed nanos will not exceed u64::MAX within application lifetime"
-        )]
-        let elapsed_nanos = self.startup_time.elapsed().as_nanos() as u64;
-        self.last_toggle_time_nanos
-            .store(elapsed_nanos, Ordering::Relaxed);
-
-        Ok(())
     }
 
     /// Send current state update to GUI.
@@ -520,7 +532,7 @@ impl AppController {
         let active_apps: Vec<String> = config
             .monitored_apps
             .iter()
-            .filter(|app| app.is_enabled())
+            .filter(|app| app.is_enabled() && self.active_apps.contains(&AppIdentifier::from(*app)))
             .map(|app| app.display_name().to_string())
             .collect();
         drop(config);
@@ -536,10 +548,7 @@ impl AppController {
         let state = AppState {
             hdr_enabled,
             active_apps,
-            last_event: format!(
-                "Active processes: {}",
-                self.active_process_count.load(Ordering::SeqCst)
-            ),
+            last_event: format!("Active processes: {}", self.active_apps.len()),
             show_hdr_available_notification,
             show_no_hdr_warning,
         };
@@ -557,7 +566,7 @@ impl AppController {
     }
 
     /// Send initial state to GUI and populate `ProcessMonitor` watch list.
-    pub fn send_initial_state(&self) {
+    pub fn send_initial_state(&mut self) {
         use tracing::info;
 
         info!("Sending initial state update to populate GUI");
@@ -670,6 +679,7 @@ impl AppController {
         }
 
         self.save_config_gracefully();
+        self.apply_monitoring_interval();
 
         info!("User preferences updated successfully");
         Ok(())
@@ -681,15 +691,14 @@ impl AppController {
         use tracing::info;
 
         info!("Refreshing display list due to potential display configuration change");
-        let displays = self.hdr_controller.refresh_displays().map_err(|e| {
+        let hdr_capable_count = self.hdr.refresh().map_err(|e| {
             use tracing::error;
             error!("Failed to refresh display list: {e}");
             EasyHdrError::HdrControlFailed(Box::new(e))
         })?;
         info!(
-            "Display list refreshed: {} display(s) found ({} HDR-capable)",
-            displays.len(),
-            displays.iter().filter(|d| d.supports_hdr).count()
+            "Display list refreshed: {} HDR-capable display(s) found",
+            hdr_capable_count
         );
         Ok(())
     }
@@ -730,8 +739,20 @@ impl AppController {
         }
     }
 
+    /// Make the process monitor use the monitoring interval from the config.
+    pub fn apply_monitoring_interval(&self) {
+        let interval_ms = self.config.read().preferences.monitoring_interval_ms.clamp(
+            *POLL_INTERVAL_RANGE_MS.start(),
+            *POLL_INTERVAL_RANGE_MS.end(),
+        );
+        self.watch_state.write().poll_interval = Some(Duration::from_millis(interval_ms));
+    }
+
     /// Update `ProcessMonitor` watch list with enabled monitored applications from config.
-    fn update_process_monitor_watch_list(&self) {
+    ///
+    /// Applications that are no longer monitored stop counting as active, because the monitor
+    /// does not report when they exit.
+    fn update_process_monitor_watch_list(&mut self) {
         use tracing::debug;
 
         let config = self.config.read();
@@ -748,25 +769,25 @@ impl AppController {
             monitored_apps.len()
         );
 
-        let identifiers: HashSet<AppIdentifier> = monitored_apps
-            .iter()
-            .map(|app| match app {
-                MonitoredApp::Win32(win32_app) => {
-                    AppIdentifier::Win32(win32_app.process_name.to_lowercase())
-                }
-                MonitoredApp::Uwp(uwp_app) => {
-                    AppIdentifier::Uwp(uwp_app.package_family_name.clone())
-                }
-            })
-            .collect();
+        {
+            let mut state = self.watch_state.write();
+            state.set_apps(monitored_apps);
 
-        let mut state = self.watch_state.write();
-        *state = WatchState {
-            apps: Arc::new(monitored_apps),
-            identifiers,
-        };
+            let was_active = !self.active_apps.is_empty();
+            self.active_apps
+                .retain(|app_id| state.identifiers.contains(app_id));
+            if !was_active || !self.active_apps.is_empty() {
+                return;
+            }
+        }
 
-        debug!("ProcessMonitor watch state updated atomically");
+        // Called on the GUI thread: leave the slow switch to the event loop
+        self.pending_switch = Some(PendingSwitch {
+            enable: false,
+            at: Instant::now(),
+            retries_left: SWITCH_RETRIES,
+            wait_for_more_than: None,
+        });
     }
 }
 
@@ -788,7 +809,7 @@ mod tests {
         let (state_tx, _state_rx) = mpsc::sync_channel(32);
         let watch_state = Arc::new(RwLock::new(WatchState::new()));
 
-        let controller = AppController::new(
+        let controller = AppController::new_with_mock_hdr(
             config,
             event_rx,
             hdr_state_rx,
@@ -816,7 +837,7 @@ mod tests {
         let (state_tx, state_rx) = mpsc::sync_channel(32);
         let watch_state = Arc::new(RwLock::new(WatchState::new()));
 
-        let mut controller = AppController::new(
+        let mut controller = AppController::new_with_mock_hdr(
             config,
             event_rx,
             hdr_state_rx,
@@ -826,7 +847,7 @@ mod tests {
         .unwrap();
 
         // Initial count should be 0
-        assert_eq!(controller.active_process_count.load(Ordering::SeqCst), 0);
+        assert_eq!(controller.active_apps.len(), 0);
 
         // Handle a started event for the monitored app
         controller.handle_process_event(ProcessEvent::Started(AppIdentifier::Win32(
@@ -834,7 +855,7 @@ mod tests {
         )));
 
         // Count should be incremented to 1
-        assert_eq!(controller.active_process_count.load(Ordering::SeqCst), 1);
+        assert_eq!(controller.active_apps.len(), 1);
 
         // Should have sent a state update
         let state = state_rx.try_recv().unwrap();
@@ -859,7 +880,7 @@ mod tests {
         let (state_tx, _state_rx) = mpsc::sync_channel(32);
         let watch_state = Arc::new(RwLock::new(WatchState::new()));
 
-        let mut controller = AppController::new(
+        let mut controller = AppController::new_with_mock_hdr(
             config,
             event_rx,
             hdr_state_rx,
@@ -874,7 +895,7 @@ mod tests {
         )));
 
         // Count should be incremented (case-insensitive match)
-        assert_eq!(controller.active_process_count.load(Ordering::SeqCst), 1);
+        assert_eq!(controller.active_apps.len(), 1);
     }
 
     #[test]
@@ -895,7 +916,7 @@ mod tests {
         let (state_tx, _state_rx) = mpsc::sync_channel(32);
         let watch_state = Arc::new(RwLock::new(WatchState::new()));
 
-        let mut controller = AppController::new(
+        let mut controller = AppController::new_with_mock_hdr(
             config,
             event_rx,
             hdr_state_rx,
@@ -910,7 +931,7 @@ mod tests {
         )));
 
         // Count should remain 0 (disabled apps are ignored)
-        assert_eq!(controller.active_process_count.load(Ordering::SeqCst), 0);
+        assert_eq!(controller.active_apps.len(), 0);
     }
 
     #[test]
@@ -931,7 +952,7 @@ mod tests {
         let (state_tx, state_rx) = mpsc::sync_channel(32);
         let watch_state = Arc::new(RwLock::new(WatchState::new()));
 
-        let mut controller = AppController::new(
+        let mut controller = AppController::new_with_mock_hdr(
             config,
             event_rx,
             hdr_state_rx,
@@ -944,7 +965,7 @@ mod tests {
         controller.handle_process_event(ProcessEvent::Started(AppIdentifier::Win32(
             "app".to_string(),
         )));
-        assert_eq!(controller.active_process_count.load(Ordering::SeqCst), 1);
+        assert_eq!(controller.active_apps.len(), 1);
 
         // Clear the state update from start
         let _ = state_rx.try_recv();
@@ -958,7 +979,7 @@ mod tests {
         )));
 
         // Count should be decremented to 0
-        assert_eq!(controller.active_process_count.load(Ordering::SeqCst), 0);
+        assert_eq!(controller.active_apps.len(), 0);
 
         // Should have sent a state update
         let state = state_rx.try_recv().unwrap();
@@ -983,7 +1004,7 @@ mod tests {
         let (state_tx, _state_rx) = mpsc::sync_channel(32);
         let watch_state = Arc::new(RwLock::new(WatchState::new()));
 
-        let mut controller = AppController::new(
+        let mut controller = AppController::new_with_mock_hdr(
             config,
             event_rx,
             hdr_state_rx,
@@ -993,7 +1014,7 @@ mod tests {
         .unwrap();
 
         // Initial count should be 0
-        assert_eq!(controller.active_process_count.load(Ordering::SeqCst), 0);
+        assert_eq!(controller.active_apps.len(), 0);
 
         // Send a spurious ProcessEvent::Stopped when count is already 0
         // This should NOT cause underflow (wrapping to usize::MAX)
@@ -1003,7 +1024,7 @@ mod tests {
 
         // Count should remain 0 (saturating_sub prevents underflow)
         assert_eq!(
-            controller.active_process_count.load(Ordering::SeqCst),
+            controller.active_apps.len(),
             0,
             "Count should remain 0 and not wrap to usize::MAX"
         );
@@ -1015,7 +1036,7 @@ mod tests {
 
         // Count should still be 0
         assert_eq!(
-            controller.active_process_count.load(Ordering::SeqCst),
+            controller.active_apps.len(),
             0,
             "Multiple spurious stops should not corrupt state"
         );
@@ -1025,7 +1046,7 @@ mod tests {
             "app".to_string(),
         )));
         assert_eq!(
-            controller.active_process_count.load(Ordering::SeqCst),
+            controller.active_apps.len(),
             1,
             "Normal increment should work after spurious stops"
         );
@@ -1057,7 +1078,7 @@ mod tests {
         let (state_tx, _state_rx) = mpsc::sync_channel(32);
         let watch_state = Arc::new(RwLock::new(WatchState::new()));
 
-        let mut controller = AppController::new(
+        let mut controller = AppController::new_with_mock_hdr(
             config,
             event_rx,
             hdr_state_rx,
@@ -1070,14 +1091,14 @@ mod tests {
         controller.handle_process_event(ProcessEvent::Started(AppIdentifier::Win32(
             "app1".to_string(),
         )));
-        assert_eq!(controller.active_process_count.load(Ordering::SeqCst), 1);
+        assert_eq!(controller.active_apps.len(), 1);
         assert!(controller.current_hdr_state.load(Ordering::SeqCst));
 
         // Start second app
         controller.handle_process_event(ProcessEvent::Started(AppIdentifier::Win32(
             "app2".to_string(),
         )));
-        assert_eq!(controller.active_process_count.load(Ordering::SeqCst), 2);
+        assert_eq!(controller.active_apps.len(), 2);
         assert!(controller.current_hdr_state.load(Ordering::SeqCst));
 
         // Wait for debounce period
@@ -1087,7 +1108,7 @@ mod tests {
         controller.handle_process_event(ProcessEvent::Stopped(AppIdentifier::Win32(
             "app1".to_string(),
         )));
-        assert_eq!(controller.active_process_count.load(Ordering::SeqCst), 1);
+        assert_eq!(controller.active_apps.len(), 1);
         assert!(controller.current_hdr_state.load(Ordering::SeqCst));
 
         // Wait for debounce period
@@ -1097,7 +1118,7 @@ mod tests {
         controller.handle_process_event(ProcessEvent::Stopped(AppIdentifier::Win32(
             "app2".to_string(),
         )));
-        assert_eq!(controller.active_process_count.load(Ordering::SeqCst), 0);
+        assert_eq!(controller.active_apps.len(), 0);
         assert!(!controller.current_hdr_state.load(Ordering::SeqCst));
     }
 
@@ -1113,7 +1134,7 @@ mod tests {
         let (state_tx, _state_rx) = mpsc::sync_channel(32);
         let watch_state = Arc::new(RwLock::new(WatchState::new()));
 
-        let mut controller = AppController::new(
+        let mut controller = AppController::new_with_mock_hdr(
             config,
             event_rx,
             hdr_state_rx,
@@ -1176,7 +1197,7 @@ mod tests {
         let (state_tx, _state_rx) = mpsc::sync_channel(32);
         let watch_state = Arc::new(RwLock::new(WatchState::new()));
 
-        let mut controller = AppController::new(
+        let mut controller = AppController::new_with_mock_hdr(
             config,
             event_rx,
             hdr_state_rx,
@@ -1221,7 +1242,7 @@ mod tests {
         let (state_tx, _state_rx) = mpsc::sync_channel(32);
         let watch_state = Arc::new(RwLock::new(WatchState::new()));
 
-        let mut controller = AppController::new(
+        let mut controller = AppController::new_with_mock_hdr(
             config,
             event_rx,
             hdr_state_rx,
@@ -1291,7 +1312,7 @@ mod tests {
         let (state_tx, _state_rx) = mpsc::sync_channel(32);
         let watch_state = Arc::new(RwLock::new(WatchState::new()));
 
-        let mut controller = AppController::new(
+        let mut controller = AppController::new_with_mock_hdr(
             config,
             event_rx,
             hdr_state_rx,
@@ -1358,7 +1379,7 @@ mod tests {
         let (state_tx, _state_rx) = mpsc::sync_channel(32);
         let watch_state = Arc::new(RwLock::new(WatchState::new()));
 
-        let controller = AppController::new(
+        let mut controller = AppController::new_with_mock_hdr(
             config,
             event_rx,
             hdr_state_rx,
@@ -1413,7 +1434,7 @@ mod tests {
         let (state_tx, state_rx) = mpsc::sync_channel(32);
         let watch_state = Arc::new(RwLock::new(WatchState::new()));
 
-        let mut controller = AppController::new(
+        let mut controller = AppController::new_with_mock_hdr(
             config,
             event_rx,
             hdr_state_rx,
@@ -1459,7 +1480,7 @@ mod tests {
         let (state_tx, _state_rx) = mpsc::sync_channel(32);
         let watch_state = Arc::new(RwLock::new(WatchState::new()));
 
-        let mut controller = AppController::new(
+        let mut controller = AppController::new_with_mock_hdr(
             config,
             event_rx,
             hdr_state_rx,
@@ -1509,7 +1530,7 @@ mod tests {
         let (state_tx, state_rx) = mpsc::sync_channel(32);
         let watch_state = Arc::new(RwLock::new(WatchState::new()));
 
-        let mut controller = AppController::new(
+        let mut controller = AppController::new_with_mock_hdr(
             config,
             event_rx,
             hdr_state_rx,
@@ -1576,7 +1597,7 @@ mod tests {
         let (state_tx, _state_rx) = mpsc::sync_channel(32);
         let watch_state = Arc::new(RwLock::new(WatchState::new()));
 
-        let mut controller = AppController::new(
+        let mut controller = AppController::new_with_mock_hdr(
             config,
             event_rx,
             hdr_state_rx,
@@ -1589,10 +1610,10 @@ mod tests {
         controller.handle_process_event(ProcessEvent::Started(AppIdentifier::Win32(
             "app".to_string(),
         )));
-        assert_eq!(controller.active_process_count.load(Ordering::SeqCst), 1);
+        assert_eq!(controller.active_apps.len(), 1);
         assert!(controller.current_hdr_state.load(Ordering::SeqCst));
 
-        let first_toggle_nanos = controller.last_toggle_time_nanos.load(Ordering::Relaxed);
+        let first_toggle_nanos = controller.last_toggle;
 
         // Wait a short time (less than 500ms)
         std::thread::sleep(std::time::Duration::from_millis(100));
@@ -1601,12 +1622,12 @@ mod tests {
         controller.handle_process_event(ProcessEvent::Stopped(AppIdentifier::Win32(
             "app".to_string(),
         )));
-        assert_eq!(controller.active_process_count.load(Ordering::SeqCst), 0);
+        assert_eq!(controller.active_apps.len(), 0);
         // HDR should still be on because we're within the debounce window
         assert!(controller.current_hdr_state.load(Ordering::SeqCst));
 
         // Verify that the last toggle time hasn't changed (no toggle occurred)
-        let second_toggle_nanos = controller.last_toggle_time_nanos.load(Ordering::Relaxed);
+        let second_toggle_nanos = controller.last_toggle;
         assert_eq!(
             first_toggle_nanos, second_toggle_nanos,
             "Toggle time should not change during debounce"
@@ -1617,7 +1638,7 @@ mod tests {
         controller.handle_process_event(ProcessEvent::Started(AppIdentifier::Win32(
             "app".to_string(),
         )));
-        assert_eq!(controller.active_process_count.load(Ordering::SeqCst), 1);
+        assert_eq!(controller.active_apps.len(), 1);
         // HDR should still be on (it never turned off)
         assert!(controller.current_hdr_state.load(Ordering::SeqCst));
 
@@ -1628,7 +1649,7 @@ mod tests {
         controller.handle_process_event(ProcessEvent::Stopped(AppIdentifier::Win32(
             "app".to_string(),
         )));
-        assert_eq!(controller.active_process_count.load(Ordering::SeqCst), 0);
+        assert_eq!(controller.active_apps.len(), 0);
         assert!(!controller.current_hdr_state.load(Ordering::SeqCst));
     }
 
@@ -1652,7 +1673,7 @@ mod tests {
         let (state_tx, _state_rx) = mpsc::sync_channel(32);
         let watch_state = Arc::new(RwLock::new(WatchState::new()));
 
-        let mut controller = AppController::new(
+        let mut controller = AppController::new_with_mock_hdr(
             config,
             event_rx,
             hdr_state_rx,
@@ -1665,7 +1686,7 @@ mod tests {
         controller.handle_process_event(ProcessEvent::Started(AppIdentifier::Win32(
             "app".to_string(),
         )));
-        assert_eq!(controller.active_process_count.load(Ordering::SeqCst), 1);
+        assert_eq!(controller.active_apps.len(), 1);
         assert!(controller.current_hdr_state.load(Ordering::SeqCst));
 
         // Wait for debounce period
@@ -1675,7 +1696,7 @@ mod tests {
         controller.handle_process_event(ProcessEvent::Stopped(AppIdentifier::Win32(
             "app".to_string(),
         )));
-        assert_eq!(controller.active_process_count.load(Ordering::SeqCst), 0);
+        assert_eq!(controller.active_apps.len(), 0);
         assert!(!controller.current_hdr_state.load(Ordering::SeqCst));
 
         // Immediately start the app again (within what would be a debounce window if it applied to enable)
@@ -1683,7 +1704,7 @@ mod tests {
         controller.handle_process_event(ProcessEvent::Started(AppIdentifier::Win32(
             "app".to_string(),
         )));
-        assert_eq!(controller.active_process_count.load(Ordering::SeqCst), 1);
+        assert_eq!(controller.active_apps.len(), 1);
         assert!(controller.current_hdr_state.load(Ordering::SeqCst));
     }
 
@@ -1723,7 +1744,7 @@ mod tests {
         let (state_tx, state_rx) = mpsc::sync_channel(32);
         let watch_state = Arc::new(RwLock::new(WatchState::new()));
 
-        let mut controller = AppController::new(
+        let mut controller = AppController::new_with_mock_hdr(
             config,
             event_rx,
             hdr_state_rx,
@@ -1733,7 +1754,7 @@ mod tests {
         .unwrap();
 
         // Initial count should be 0
-        assert_eq!(controller.active_process_count.load(Ordering::SeqCst), 0);
+        assert_eq!(controller.active_apps.len(), 0);
 
         // Handle a started event for the UWP app
         controller.handle_process_event(ProcessEvent::Started(AppIdentifier::Uwp(
@@ -1741,7 +1762,7 @@ mod tests {
         )));
 
         // Count should be incremented to 1
-        assert_eq!(controller.active_process_count.load(Ordering::SeqCst), 1);
+        assert_eq!(controller.active_apps.len(), 1);
 
         // HDR should be enabled
         assert!(controller.current_hdr_state.load(Ordering::SeqCst));
@@ -1766,7 +1787,7 @@ mod tests {
         let (state_tx, state_rx) = mpsc::sync_channel(32);
         let watch_state = Arc::new(RwLock::new(WatchState::new()));
 
-        let mut controller = AppController::new(
+        let mut controller = AppController::new_with_mock_hdr(
             config,
             event_rx,
             hdr_state_rx,
@@ -1779,7 +1800,7 @@ mod tests {
         controller.handle_process_event(ProcessEvent::Started(AppIdentifier::Uwp(
             "Microsoft.WindowsCalculator_8wekyb3d8bbwe".to_string(),
         )));
-        assert_eq!(controller.active_process_count.load(Ordering::SeqCst), 1);
+        assert_eq!(controller.active_apps.len(), 1);
         assert!(controller.current_hdr_state.load(Ordering::SeqCst));
 
         // Clear the state update from start
@@ -1794,7 +1815,7 @@ mod tests {
         )));
 
         // Count should be decremented to 0
-        assert_eq!(controller.active_process_count.load(Ordering::SeqCst), 0);
+        assert_eq!(controller.active_apps.len(), 0);
 
         // HDR should be disabled
         assert!(!controller.current_hdr_state.load(Ordering::SeqCst));
@@ -1827,7 +1848,7 @@ mod tests {
         let (state_tx, _state_rx) = mpsc::sync_channel(32);
         let watch_state = Arc::new(RwLock::new(WatchState::new()));
 
-        let mut controller = AppController::new(
+        let mut controller = AppController::new_with_mock_hdr(
             config,
             event_rx,
             hdr_state_rx,
@@ -1840,14 +1861,14 @@ mod tests {
         controller.handle_process_event(ProcessEvent::Started(AppIdentifier::Win32(
             "notepad".to_string(),
         )));
-        assert_eq!(controller.active_process_count.load(Ordering::SeqCst), 1);
+        assert_eq!(controller.active_apps.len(), 1);
         assert!(controller.current_hdr_state.load(Ordering::SeqCst));
 
         // Start UWP app while Win32 app is running
         controller.handle_process_event(ProcessEvent::Started(AppIdentifier::Uwp(
             "Microsoft.WindowsCalculator_8wekyb3d8bbwe".to_string(),
         )));
-        assert_eq!(controller.active_process_count.load(Ordering::SeqCst), 2);
+        assert_eq!(controller.active_apps.len(), 2);
         assert!(controller.current_hdr_state.load(Ordering::SeqCst));
 
         // Wait for debounce period
@@ -1857,7 +1878,7 @@ mod tests {
         controller.handle_process_event(ProcessEvent::Stopped(AppIdentifier::Win32(
             "notepad".to_string(),
         )));
-        assert_eq!(controller.active_process_count.load(Ordering::SeqCst), 1);
+        assert_eq!(controller.active_apps.len(), 1);
         assert!(
             controller.current_hdr_state.load(Ordering::SeqCst),
             "HDR should remain enabled when UWP app is still running"
@@ -1870,7 +1891,7 @@ mod tests {
         controller.handle_process_event(ProcessEvent::Stopped(AppIdentifier::Uwp(
             "Microsoft.WindowsCalculator_8wekyb3d8bbwe".to_string(),
         )));
-        assert_eq!(controller.active_process_count.load(Ordering::SeqCst), 0);
+        assert_eq!(controller.active_apps.len(), 0);
         assert!(!controller.current_hdr_state.load(Ordering::SeqCst));
     }
 
@@ -1897,7 +1918,7 @@ mod tests {
         let (state_tx, _state_rx) = mpsc::sync_channel(32);
         let watch_state = Arc::new(RwLock::new(WatchState::new()));
 
-        let mut controller = AppController::new(
+        let mut controller = AppController::new_with_mock_hdr(
             config,
             event_rx,
             hdr_state_rx,
@@ -1913,7 +1934,7 @@ mod tests {
         controller.handle_process_event(ProcessEvent::Started(AppIdentifier::Win32(
             "notepad".to_string(),
         )));
-        assert_eq!(controller.active_process_count.load(Ordering::SeqCst), 2);
+        assert_eq!(controller.active_apps.len(), 2);
         assert!(controller.current_hdr_state.load(Ordering::SeqCst));
 
         std::thread::sleep(std::time::Duration::from_millis(600));
@@ -1922,7 +1943,7 @@ mod tests {
         controller.handle_process_event(ProcessEvent::Stopped(AppIdentifier::Uwp(
             "Microsoft.WindowsCalculator_8wekyb3d8bbwe".to_string(),
         )));
-        assert_eq!(controller.active_process_count.load(Ordering::SeqCst), 1);
+        assert_eq!(controller.active_apps.len(), 1);
         assert!(controller.current_hdr_state.load(Ordering::SeqCst));
 
         std::thread::sleep(std::time::Duration::from_millis(600));
@@ -1931,7 +1952,7 @@ mod tests {
         controller.handle_process_event(ProcessEvent::Stopped(AppIdentifier::Win32(
             "notepad".to_string(),
         )));
-        assert_eq!(controller.active_process_count.load(Ordering::SeqCst), 0);
+        assert_eq!(controller.active_apps.len(), 0);
         assert!(!controller.current_hdr_state.load(Ordering::SeqCst));
 
         // Wait to reset state
@@ -1944,7 +1965,7 @@ mod tests {
         controller.handle_process_event(ProcessEvent::Started(AppIdentifier::Uwp(
             "Microsoft.WindowsCalculator_8wekyb3d8bbwe".to_string(),
         )));
-        assert_eq!(controller.active_process_count.load(Ordering::SeqCst), 2);
+        assert_eq!(controller.active_apps.len(), 2);
         assert!(controller.current_hdr_state.load(Ordering::SeqCst));
 
         std::thread::sleep(std::time::Duration::from_millis(600));
@@ -1953,7 +1974,7 @@ mod tests {
         controller.handle_process_event(ProcessEvent::Stopped(AppIdentifier::Win32(
             "notepad".to_string(),
         )));
-        assert_eq!(controller.active_process_count.load(Ordering::SeqCst), 1);
+        assert_eq!(controller.active_apps.len(), 1);
         assert!(controller.current_hdr_state.load(Ordering::SeqCst));
 
         std::thread::sleep(std::time::Duration::from_millis(600));
@@ -1962,7 +1983,7 @@ mod tests {
         controller.handle_process_event(ProcessEvent::Stopped(AppIdentifier::Uwp(
             "Microsoft.WindowsCalculator_8wekyb3d8bbwe".to_string(),
         )));
-        assert_eq!(controller.active_process_count.load(Ordering::SeqCst), 0);
+        assert_eq!(controller.active_apps.len(), 0);
         assert!(!controller.current_hdr_state.load(Ordering::SeqCst));
     }
 
@@ -1989,7 +2010,7 @@ mod tests {
         let (state_tx, _state_rx) = mpsc::sync_channel(32);
         let watch_state = Arc::new(RwLock::new(WatchState::new()));
 
-        let mut controller = AppController::new(
+        let mut controller = AppController::new_with_mock_hdr(
             config,
             event_rx,
             hdr_state_rx,
@@ -2003,7 +2024,7 @@ mod tests {
             "app1".to_string(),
         )));
         assert_eq!(
-            controller.active_process_count.load(Ordering::SeqCst),
+            controller.active_apps.len(),
             1,
             "Win32 app should increment counter"
         );
@@ -2012,7 +2033,7 @@ mod tests {
             "Microsoft.WindowsCalculator_8wekyb3d8bbwe".to_string(),
         )));
         assert_eq!(
-            controller.active_process_count.load(Ordering::SeqCst),
+            controller.active_apps.len(),
             2,
             "UWP app should increment counter"
         );
@@ -2027,7 +2048,7 @@ mod tests {
             "app1".to_string(),
         )));
         assert_eq!(
-            controller.active_process_count.load(Ordering::SeqCst),
+            controller.active_apps.len(),
             1,
             "Win32 app should decrement counter"
         );
@@ -2041,7 +2062,7 @@ mod tests {
             "Microsoft.WindowsCalculator_8wekyb3d8bbwe".to_string(),
         )));
         assert_eq!(
-            controller.active_process_count.load(Ordering::SeqCst),
+            controller.active_apps.len(),
             0,
             "UWP app should decrement counter"
         );
@@ -2070,7 +2091,7 @@ mod tests {
         let (state_tx, _state_rx) = mpsc::sync_channel(32);
         let watch_state = Arc::new(RwLock::new(WatchState::new()));
 
-        let mut controller = AppController::new(
+        let mut controller = AppController::new_with_mock_hdr(
             config,
             event_rx,
             hdr_state_rx,
@@ -2085,8 +2106,219 @@ mod tests {
         )));
 
         // Count should remain 0 (disabled apps are ignored)
-        assert_eq!(controller.active_process_count.load(Ordering::SeqCst), 0);
+        assert_eq!(controller.active_apps.len(), 0);
         // HDR should remain off
         assert!(!controller.current_hdr_state.load(Ordering::SeqCst));
+    }
+
+    /// Displays whose state can be changed from outside.
+    #[derive(Clone, Copy, Default)]
+    struct FakeDisplay {
+        active: bool,
+        failing: bool,
+        disconnected: bool,
+    }
+
+    #[derive(Clone, Default)]
+    struct FakeHdr(Arc<Mutex<[FakeDisplay; 2]>>);
+
+    impl FakeHdr {
+        fn edit(&self, edit: impl FnMut(&mut FakeDisplay)) {
+            self.0.lock().iter_mut().for_each(edit);
+        }
+        /// Active state per display, including disconnected ones
+        fn active(&self) -> [bool; 2] {
+            self.0.lock().map(|display| display.active)
+        }
+    }
+
+    impl HdrControl for FakeHdr {
+        fn refresh(&mut self) -> Result<usize> {
+            Ok(self.hdr_capable_count())
+        }
+        fn hdr_capable_count(&self) -> usize {
+            self.0.lock().iter().filter(|d| !d.disconnected).count()
+        }
+        fn hdr_active_count(&self) -> Result<usize> {
+            let displays = self.0.lock();
+            Ok(displays
+                .iter()
+                .filter(|d| !d.disconnected && d.active)
+                .count())
+        }
+        fn set_hdr(&mut self, enable: bool) -> Result<()> {
+            let mut result = Ok(());
+            for display in self.0.lock().iter_mut().filter(|d| !d.disconnected) {
+                if display.failing {
+                    result = Err(EasyHdrError::HdrControlFailed(
+                        crate::error::StringError::new("rejected"),
+                    ));
+                } else {
+                    display.active = enable;
+                }
+            }
+            result
+        }
+    }
+
+    fn controller_watching_app(hdr: &FakeHdr) -> (AppController, Uuid) {
+        let id = Uuid::new_v4();
+        let mut config = AppConfig::default();
+        config.monitored_apps.push(MonitoredApp::Win32(Win32App {
+            id,
+            display_name: "Test App".to_string(),
+            exe_path: PathBuf::from("C:\\test\\app.exe"),
+            process_name: "app".to_string(),
+            enabled: true,
+            icon_data: None,
+        }));
+        let controller = AppController::with_hdr_control(
+            config,
+            mpsc::sync_channel(1).1,
+            mpsc::sync_channel(1).1,
+            mpsc::sync_channel(1).0,
+            Arc::new(RwLock::new(WatchState::new())),
+            Box::new(hdr.clone()),
+        );
+        (controller, id)
+    }
+
+    fn app() -> AppIdentifier {
+        AppIdentifier::Win32("app".to_string())
+    }
+
+    #[test]
+    fn hdr_is_disabled_after_the_debounce_window() {
+        let (mut controller, _) = controller_watching_app(&FakeHdr::default());
+        controller.handle_process_event(ProcessEvent::Started(app()));
+        controller.handle_process_event(ProcessEvent::Stopped(app()));
+        assert!(controller.current_hdr_state.load(Ordering::SeqCst));
+
+        // Pretend that the window has passed
+        let past = Instant::now().checked_sub(DISABLE_DEBOUNCE).unwrap();
+        controller.last_toggle = Some(past);
+        controller.run_pending_switch(Instant::now() + DISABLE_DEBOUNCE);
+        assert!(!controller.current_hdr_state.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn restarting_within_the_debounce_window_keeps_hdr_on() {
+        let (mut controller, _) = controller_watching_app(&FakeHdr::default());
+        controller.handle_process_event(ProcessEvent::Started(app()));
+        controller.handle_process_event(ProcessEvent::Stopped(app()));
+        controller.handle_process_event(ProcessEvent::Started(app()));
+
+        controller.run_pending_switch(Instant::now() + DISABLE_DEBOUNCE);
+        assert!(controller.current_hdr_state.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn disabling_a_running_app_switches_hdr_off() {
+        let temp_dir = create_test_dir();
+        let _guard = AppdataGuard::new(&temp_dir);
+
+        let (mut controller, id) = controller_watching_app(&FakeHdr::default());
+        controller.handle_process_event(ProcessEvent::Started(app()));
+        controller.last_toggle = None;
+
+        controller.toggle_app_enabled(id, false).unwrap();
+        controller.run_pending_switch(Instant::now());
+        assert!(!controller.current_hdr_state.load(Ordering::SeqCst));
+
+        // The monitor announces the still running app again
+        controller.toggle_app_enabled(id, true).unwrap();
+        controller.handle_process_event(ProcessEvent::Started(app()));
+        assert!(controller.current_hdr_state.load(Ordering::SeqCst));
+    }
+
+    /// The state monitor can miss changes, so the real state decides.
+    #[test]
+    fn starting_an_app_enables_hdr_despite_a_stale_state() {
+        let hdr = FakeHdr::default();
+        hdr.edit(|display| display.active = true);
+        let (mut controller, _) = controller_watching_app(&hdr);
+        hdr.edit(|display| display.active = false);
+
+        controller.handle_process_event(ProcessEvent::Started(app()));
+        assert_eq!(hdr.active(), [true; 2]);
+    }
+
+    #[test]
+    fn rejected_switch_is_retried_while_it_is_wanted() {
+        let hdr = FakeHdr::default();
+        let (mut controller, _) = controller_watching_app(&hdr);
+
+        hdr.0.lock()[1].failing = true;
+        controller.handle_process_event(ProcessEvent::Started(app()));
+        assert_eq!(hdr.active(), [true, false]);
+        hdr.0.lock()[1].failing = false;
+        controller.run_pending_switch(Instant::now() + RETRY_DELAY);
+        assert_eq!(hdr.active(), [true; 2]);
+
+        controller.last_toggle = None;
+        hdr.0.lock()[1].failing = true;
+        controller.handle_process_event(ProcessEvent::Stopped(app()));
+        assert!(controller.current_hdr_state.load(Ordering::SeqCst));
+        hdr.0.lock()[1].failing = false;
+        controller.run_pending_switch(Instant::now() + RETRY_DELAY);
+        assert_eq!(hdr.active(), [false; 2]);
+        assert!(!controller.current_hdr_state.load(Ordering::SeqCst));
+    }
+
+    /// Windows restores the HDR mode of a display that was disconnected when the app stopped.
+    #[test]
+    fn hdr_is_disabled_on_a_display_that_returns_after_the_app_stopped() {
+        for missing in [1, 2] {
+            let hdr = FakeHdr::default();
+            let (mut controller, _) = controller_watching_app(&hdr);
+            controller.handle_process_event(ProcessEvent::Started(app()));
+            controller.last_toggle = None;
+
+            hdr.0.lock()[..missing]
+                .iter_mut()
+                .for_each(|display| display.disconnected = true);
+            controller.handle_process_event(ProcessEvent::Stopped(app()));
+            controller.run_pending_switch(Instant::now() + RETRY_DELAY);
+            assert!(hdr.active()[0]);
+
+            // Running the app again in the meantime makes no difference
+            controller.handle_process_event(ProcessEvent::Started(app()));
+            controller.last_toggle = None;
+            controller.handle_process_event(ProcessEvent::Stopped(app()));
+            assert!(hdr.active()[0]);
+
+            hdr.edit(|display| display.disconnected = false);
+            controller.run_pending_switch(Instant::now() + 2 * RETRY_DELAY);
+            controller.run_pending_switch(Instant::now() + 3 * RETRY_DELAY);
+            assert_eq!(hdr.active(), [false; 2]);
+        }
+    }
+
+    #[test]
+    fn hdr_is_enabled_on_a_display_connected_while_the_app_runs() {
+        let hdr = FakeHdr::default();
+        hdr.edit(|display| display.disconnected = true);
+        let (mut controller, _) = controller_watching_app(&hdr);
+        controller.handle_process_event(ProcessEvent::Started(app()));
+
+        hdr.edit(|display| display.disconnected = false);
+        controller.run_pending_switch(Instant::now() + RETRY_DELAY);
+        controller.run_pending_switch(Instant::now() + 2 * RETRY_DELAY);
+        assert_eq!(hdr.active(), [true; 2]);
+    }
+
+    /// Only a returning display may trigger the late switch, not a choice made by the user.
+    #[test]
+    fn hdr_enabled_by_the_user_stays_on_while_no_app_runs() {
+        let hdr = FakeHdr::default();
+        let (mut controller, _) = controller_watching_app(&hdr);
+        controller.handle_process_event(ProcessEvent::Started(app()));
+        controller.last_toggle = None;
+        hdr.0.lock()[0].disconnected = true;
+        controller.handle_process_event(ProcessEvent::Stopped(app()));
+
+        hdr.0.lock()[1].active = true;
+        controller.run_pending_switch(Instant::now() + RETRY_DELAY);
+        assert!(hdr.active()[1]);
     }
 }

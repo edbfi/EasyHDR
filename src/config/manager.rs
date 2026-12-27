@@ -55,9 +55,13 @@ impl ConfigManager {
             e
         })?;
 
-        let mut config = match serde_json::from_str(&json) {
+        let mut config = match serde_json::from_str::<AppConfig>(&json) {
             Ok(config) => {
                 info!("Configuration loaded successfully from {:?}", config_path);
+                // Entries that cannot be read are skipped
+                if Self::count_apps(&json) > config.monitored_apps.len() {
+                    Self::back_up(&config_path);
+                }
                 config
             }
             Err(e) => {
@@ -65,34 +69,44 @@ impl ConfigManager {
                     "Failed to parse configuration from {:?}, using defaults: {}",
                     config_path, e
                 );
+                Self::back_up(&config_path);
                 AppConfig::default()
             }
         };
 
-        if let Err(e) = Self::restore_icons_from_cache(&mut config) {
-            warn!(
-                "Failed to restore icons from cache: {}. Continuing without cached icons.",
-                e
-            );
-        }
+        Self::restore_icons_from_cache(&mut config);
 
         Self::regenerate_missing_icons(&mut config);
 
         Ok(config)
     }
 
-    /// Restore icons from disk cache in parallel.
-    #[expect(
-        clippy::unnecessary_wraps,
-        reason = "Returns Result<()> for API consistency with other ConfigManager methods and to allow future error propagation. Current implementation uses graceful degradation where all errors are logged but don't prevent startup."
-    )]
-    fn restore_icons_from_cache(config: &mut AppConfig) -> Result<()> {
+    /// Number of application entries in the raw configuration, readable or not.
+    fn count_apps(json: &str) -> usize {
+        serde_json::from_str::<serde_json::Value>(json)
+            .ok()
+            .and_then(|config| Some(config.get("monitored_apps")?.as_array()?.len()))
+            .unwrap_or(0)
+    }
+
+    /// Keep a copy of a configuration that could not be read completely, because the next save
+    /// overwrites it.
+    fn back_up(config_path: &std::path::Path) {
+        let backup_path = config_path.with_extension("json.bak");
+        match std::fs::copy(config_path, &backup_path) {
+            Ok(_) => warn!("Kept the unreadable configuration as {backup_path:?}"),
+            Err(e) => warn!("Failed to back up the configuration: {e}"),
+        }
+    }
+
+    /// Restore icons that are not loaded from the disk cache, in parallel.
+    pub fn restore_icons_from_cache(config: &mut AppConfig) {
         use crate::config::models::MonitoredApp;
         use rayon::prelude::*;
 
         if config.monitored_apps.is_empty() {
             tracing::debug!("No monitored apps to restore icons for");
-            return Ok(());
+            return;
         }
 
         // Initialize icon cache
@@ -104,7 +118,7 @@ impl ConfigManager {
                     "Failed to initialize icon cache: {}. Icons will not be restored.",
                     e
                 );
-                return Ok(()); // Graceful degradation
+                return; // Graceful degradation
             }
         };
 
@@ -116,6 +130,7 @@ impl ConfigManager {
         let icons: Vec<(uuid::Uuid, Vec<u8>)> = config
             .monitored_apps
             .par_iter()
+            .filter(|app| app.icon_data().is_none())
             .filter_map(|app| {
                 let source_path = match app {
                     MonitoredApp::Win32(win32) => Some(win32.exe_path.as_path()),
@@ -164,8 +179,6 @@ impl ConfigManager {
         } else {
             tracing::debug!("No cached icons were restored (cache miss or errors)");
         }
-
-        Ok(())
     }
 
     /// Re-extract icons for apps that failed to load from cache.
@@ -223,7 +236,14 @@ impl ConfigManager {
         };
 
         #[cfg(windows)]
-        let uwp_packages = {
+        let uwp_icon_missing = config
+            .monitored_apps
+            .iter()
+            .any(|app| matches!(app, MonitoredApp::Uwp(uwp) if uwp.icon_data.is_none()));
+
+        // Enumerating takes hundreds of milliseconds, so only do it if needed
+        #[cfg(windows)]
+        let uwp_packages = if uwp_icon_missing {
             match uwp::enumerate_packages() {
                 Ok(packages) => Some(packages),
                 Err(e) => {
@@ -234,6 +254,8 @@ impl ConfigManager {
                     None
                 }
             }
+        } else {
+            None
         };
 
         let mut regenerated_count = 0;
@@ -1033,5 +1055,40 @@ mod tests {
         );
 
         // TempDir and AppdataGuard automatically clean up when dropped
+    }
+
+    /// Saving used to delete everything the app could not read.
+    #[test]
+    fn load_backs_up_a_config_it_cannot_read_completely() {
+        let test_dir = create_test_dir();
+        let _guard = AppdataGuard::new(&test_dir);
+        let path = ConfigManager::get_config_path();
+        ConfigManager::ensure_config_dir().unwrap();
+
+        for json in [
+            "{ not json",
+            r#"{"monitored_apps":[{"app_type":"future"}]}"#,
+        ] {
+            fs::write(&path, json).unwrap();
+            assert_eq!(ConfigManager::load().unwrap().monitored_apps, []);
+            let backup = fs::read_to_string(path.with_extension("json.bak")).unwrap();
+            assert_eq!(backup, json);
+        }
+    }
+
+    /// A field added or removed by another version used to discard the whole config.
+    #[test]
+    fn load_tolerates_missing_and_unknown_fields() {
+        let test_dir = create_test_dir();
+        let _guard = AppdataGuard::new(&test_dir);
+        ConfigManager::ensure_config_dir().unwrap();
+        let json =
+            r#"{"preferences":{"auto_start":true,"future":1},"window_state":{"x":5},"future":{}}"#;
+        fs::write(ConfigManager::get_config_path(), json).unwrap();
+
+        let config = ConfigManager::load().unwrap();
+        assert!(config.preferences.auto_start);
+        assert!(config.preferences.minimize_to_tray_on_minimize);
+        assert_eq!((config.window_state.x, config.window_state.width), (5, 660));
     }
 }

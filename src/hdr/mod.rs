@@ -7,5 +7,7 @@ pub mod controller;
 pub mod version;
 pub mod windows_api;
 
-pub use controller::{DisplayTarget, HdrController};
+#[doc(hidden)]
+pub use controller::NullHdrControl;
+pub use controller::{DisplayTarget, HdrControl, HdrController};
 pub use version::WindowsVersion;

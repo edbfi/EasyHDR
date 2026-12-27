@@ -1,14 +1,18 @@
 //! Process monitoring implementation.
 //!
-//! Polls Windows processes and detects state changes. Matches by executable filename only
-//! (lowercase, no extension). Name collisions trigger HDR for all matching processes.
+//! Polls Windows processes and detects state changes. Win32 apps match by executable filename
+//! only (lowercase, no extension), so name collisions trigger HDR for all matching processes.
+//! UWP apps match by package family name.
+//!
+//! A process can match both ways: Notepad and Xbox app games, for example, are ordinary
+//! executables that also run with package identity.
 
 use parking_lot::RwLock;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, mpsc};
 use std::thread::{self, JoinHandle};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 // Ordering used for poll_cycle_count atomic operations (test diagnostics)
 use std::sync::atomic::Ordering;
@@ -26,6 +30,13 @@ use windows::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFOR
 
 use crate::config::MonitoredApp;
 use crate::error::{EasyHdrError, Result};
+
+/// Windows processes that run with the identity of a package they work for.
+///
+/// `dllhost`, for example, stays around for as long as Explorer uses the context menu extension
+/// of Notepad, so it does not mean that the app itself is running.
+#[cfg(windows)]
+const PACKAGE_HOST_PROCESSES: [&str; 3] = ["backgroundtaskhost", "dllhost", "runtimebroker"];
 
 /// Identifier for a monitored application
 ///
@@ -49,7 +60,19 @@ impl std::fmt::Display for AppIdentifier {
     }
 }
 
+impl From<&MonitoredApp> for AppIdentifier {
+    fn from(app: &MonitoredApp) -> Self {
+        match app {
+            MonitoredApp::Win32(app) => Self::Win32(app.process_name.to_lowercase()),
+            MonitoredApp::Uwp(app) => Self::Uwp(app.package_family_name.clone()),
+        }
+    }
+}
+
 /// Events emitted by the process monitor
+///
+/// `Started` may be repeated for an app that is already running (after the watch list
+/// changes), so receivers must treat it as idempotent.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ProcessEvent {
     /// A monitored process has started
@@ -70,8 +93,12 @@ pub enum ProcessEvent {
 pub struct WatchState {
     /// Monitored applications (Arc-wrapped for cheap cloning during event handling)
     pub apps: Arc<Vec<MonitoredApp>>,
-    /// Cached set of monitored app identifiers for O(1) filtering
+    /// Cached set of enabled app identifiers for O(1) filtering
     pub identifiers: HashSet<AppIdentifier>,
+    /// Incremented whenever the watch list is replaced
+    pub generation: u64,
+    /// Time between polls; `None` keeps the interval the monitor was created with
+    pub poll_interval: Option<Duration>,
 }
 
 impl Default for WatchState {
@@ -86,7 +113,20 @@ impl WatchState {
         Self {
             apps: Arc::new(Vec::new()),
             identifiers: HashSet::new(),
+            generation: 0,
+            poll_interval: None,
         }
+    }
+
+    /// Replace the monitored applications, keeping both views of them consistent
+    pub fn set_apps(&mut self, apps: Vec<MonitoredApp>) {
+        self.identifiers = apps
+            .iter()
+            .filter(|app| app.is_enabled())
+            .map(AppIdentifier::from)
+            .collect();
+        self.apps = Arc::new(apps);
+        self.generation += 1;
     }
 }
 
@@ -99,12 +139,18 @@ pub struct ProcessMonitor {
     /// Prevents race conditions by updating both caches simultaneously. Shared with
     /// `AppController` via `Arc` for coordinated updates.
     watch_state: Arc<RwLock<WatchState>>,
-    /// PID → (`AppIdentifier`, timestamp) cache; expires after 5s to handle PID reuse
+    /// Package lookups by PID, so that each process is opened only once
     #[cfg_attr(
-        all(not(windows), not(test)),
+        not(windows),
         expect(dead_code, reason = "Field used only on Windows for process detection")
     )]
-    app_id_cache: HashMap<u32, (AppIdentifier, Instant)>,
+    package_cache: HashMap<u32, CachedPackage>,
+    /// Watch list generation the last events were based on
+    #[cfg_attr(
+        not(windows),
+        expect(dead_code, reason = "Field used only on Windows for process detection")
+    )]
+    synced_generation: u64,
     #[cfg_attr(
         all(not(windows), not(test)),
         expect(
@@ -120,57 +166,41 @@ pub struct ProcessMonitor {
         expect(dead_code, reason = "Field used only on Windows for change detection")
     )]
     running_processes: HashSet<AppIdentifier>,
-    #[cfg_attr(
-        all(not(windows), not(test)),
-        expect(
-            dead_code,
-            reason = "Field used only on Windows for capacity estimation"
-        )
-    )]
-    estimated_process_count: usize,
     /// Poll cycles completed (test/diagnostic counter)
     poll_cycle_count: Arc<AtomicU64>,
+}
+
+/// Result of a package lookup for one process
+#[cfg_attr(
+    not(windows),
+    expect(dead_code, reason = "Used only on Windows for process detection")
+)]
+struct CachedPackage {
+    /// Lowercase executable name, used to notice that a PID was reused
+    exe_name: String,
+    /// Package family name, or `None` for processes without package identity
+    family_name: Option<String>,
 }
 
 impl ProcessMonitor {
     /// Create a new process monitor with the specified polling interval
     pub fn new(interval: Duration, event_sender: mpsc::SyncSender<ProcessEvent>) -> Self {
-        // Typical Windows system has 150-250 processes
-        const DEFAULT_PROCESS_COUNT: usize = 200;
-
         Self {
             watch_state: Arc::new(RwLock::new(WatchState::new())),
-            app_id_cache: HashMap::with_capacity(DEFAULT_PROCESS_COUNT),
+            package_cache: HashMap::new(),
+            synced_generation: 0,
             event_sender,
             interval,
-            running_processes: HashSet::with_capacity(DEFAULT_PROCESS_COUNT),
-            estimated_process_count: DEFAULT_PROCESS_COUNT,
+            running_processes: HashSet::new(),
             poll_cycle_count: Arc::new(AtomicU64::new(0)),
         }
     }
 
     /// Update the list of monitored applications to watch.
     ///
-    /// Only enabled applications should be passed. Performs atomic update of both app list
-    /// and identifier cache to prevent race conditions.
+    /// Performs atomic update of both app list and identifier cache to prevent race conditions.
     pub fn update_watch_list(&self, monitored_apps: Vec<MonitoredApp>) {
-        let identifiers: HashSet<AppIdentifier> = monitored_apps
-            .iter()
-            .map(|app| match app {
-                MonitoredApp::Win32(win32_app) => {
-                    AppIdentifier::Win32(win32_app.process_name.to_lowercase())
-                }
-                MonitoredApp::Uwp(uwp_app) => {
-                    AppIdentifier::Uwp(uwp_app.package_family_name.clone())
-                }
-            })
-            .collect();
-
-        let mut state = self.watch_state.write();
-        *state = WatchState {
-            apps: Arc::new(monitored_apps),
-            identifiers,
-        };
+        self.watch_state.write().set_apps(monitored_apps);
     }
 
     /// Get a reference to the watch state for external updates.
@@ -205,7 +235,8 @@ impl ProcessMonitor {
                 if let Err(e) = self.poll_processes() {
                     tracing::error!("Error polling processes: {}", e);
                 }
-                thread::sleep(self.interval);
+                let interval = self.watch_state.read().poll_interval;
+                thread::sleep(interval.unwrap_or(self.interval));
             }
         })
     }
@@ -214,7 +245,7 @@ impl ProcessMonitor {
     ///
     /// # Safety
     ///
-    /// `CreateToolhelp32Snapshot` called with valid flags. Handle wrapped in `SnapshotGuard` (RAII).
+    /// `CreateToolhelp32Snapshot` called with valid flags. Handle wrapped in `HandleGuard` (RAII).
     /// `PROCESSENTRY32W` initialized with correct `dwSize`. Return codes checked before data access.
     #[cfg_attr(
         windows,
@@ -230,22 +261,16 @@ impl ProcessMonitor {
             reason = "self is used on Windows but not in non-Windows stub implementation"
         )
     )]
-    #[expect(
-        clippy::too_many_lines,
-        reason = "Complex polling logic with UWP detection requires extended function body"
-    )]
     fn poll_processes(&mut self) -> Result<()> {
         #[cfg(windows)]
         {
             use tracing::{debug, warn};
 
-            const CACHE_EXPIRY: Duration = Duration::from_secs(5);
-            let now = Instant::now();
-            self.app_id_cache
-                .retain(|_pid, (_app_id, last_seen)| now.duration_since(*last_seen) < CACHE_EXPIRY);
-
-            let mut cache_hits = 0usize;
-            let mut cache_misses = 0usize;
+            let (watched, generation) = {
+                let state = self.watch_state.read();
+                (state.identifiers.clone(), state.generation)
+            };
+            let watches_packages = watched.iter().any(|id| matches!(id, AppIdentifier::Uwp(_)));
 
             let snapshot = unsafe {
                 CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0).map_err(|e| {
@@ -254,14 +279,7 @@ impl ProcessMonitor {
                     EasyHdrError::ProcessMonitorError(Box::new(e))
                 })?
             };
-
-            let _guard = SnapshotGuard(snapshot);
-
-            let capacity = self
-                .running_processes
-                .len()
-                .max(self.estimated_process_count);
-            let mut current_processes = HashSet::with_capacity(capacity);
+            let _guard = HandleGuard(snapshot);
 
             #[expect(
                 clippy::cast_possible_truncation,
@@ -272,83 +290,32 @@ impl ProcessMonitor {
                 ..Default::default()
             };
 
+            let mut current_processes = HashSet::new();
+            let mut seen_packages = HashMap::with_capacity(self.package_cache.len());
             let mut has_process = unsafe { Process32FirstW(snapshot, &raw mut entry).is_ok() };
 
             while has_process {
                 let pid = entry.th32ProcessID;
 
-                let handle_result =
-                    unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) };
+                if let Some(name) = extract_process_name(&entry.szExeFile) {
+                    let exe_name = extract_filename_without_extension(&name);
 
-                if let Some((cached_app_id, _)) = self.app_id_cache.get(&pid) {
-                    cache_hits += 1;
-                    if self.watch_state.read().identifiers.contains(cached_app_id) {
-                        current_processes.insert(cached_app_id.clone());
-                        self.app_id_cache.insert(pid, (cached_app_id.clone(), now));
+                    if watches_packages
+                        && !PACKAGE_HOST_PROCESSES.contains(&exe_name.as_str())
+                        && let Some(package) = self.lookup_package(pid, &exe_name)
+                    {
+                        if let Some(family_name) = &package.family_name {
+                            let app_id = AppIdentifier::Uwp(family_name.clone());
+                            if watched.contains(&app_id) {
+                                current_processes.insert(app_id);
+                            }
+                        }
+                        seen_packages.insert(pid, package);
                     }
-                } else {
-                    cache_misses += 1;
 
-                    match handle_result {
-                        Ok(handle) => {
-                            let _guard = ProcessHandleGuard(handle);
-
-                            match unsafe { crate::uwp::detect_uwp_process(handle) } {
-                                Ok(Some(family_name)) => {
-                                    let app_id = AppIdentifier::Uwp(family_name);
-
-                                    self.app_id_cache.insert(pid, (app_id.clone(), now));
-
-                                    if self.watch_state.read().identifiers.contains(&app_id) {
-                                        debug!(
-                                            "Found monitored UWP process (PID {}): {}",
-                                            pid, app_id
-                                        );
-                                        current_processes.insert(app_id);
-                                    }
-                                }
-                                Ok(None) => {
-                                    if let Some(app_id) =
-                                        extract_win32_app_identifier(&entry.szExeFile, pid)
-                                    {
-                                        self.app_id_cache.insert(pid, (app_id.clone(), now));
-
-                                        if self.watch_state.read().identifiers.contains(&app_id) {
-                                            current_processes.insert(app_id);
-                                        }
-                                    }
-                                }
-                                Err(e) => {
-                                    warn!(
-                                        "Failed to detect UWP package for process ID {}: {:#}",
-                                        pid, e
-                                    );
-
-                                    if let Some(app_id) =
-                                        extract_win32_app_identifier(&entry.szExeFile, pid)
-                                    {
-                                        self.app_id_cache.insert(pid, (app_id.clone(), now));
-
-                                        if self.watch_state.read().identifiers.contains(&app_id) {
-                                            current_processes.insert(app_id);
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        Err(e) => {
-                            debug!("Failed to open process handle for PID {}: {}", pid, e);
-
-                            if let Some(app_id) =
-                                extract_win32_app_identifier(&entry.szExeFile, pid)
-                            {
-                                self.app_id_cache.insert(pid, (app_id.clone(), now));
-
-                                if self.watch_state.read().identifiers.contains(&app_id) {
-                                    current_processes.insert(app_id);
-                                }
-                            }
-                        }
+                    let app_id = AppIdentifier::Win32(exe_name);
+                    if watched.contains(&app_id) {
+                        current_processes.insert(app_id);
                     }
                 }
 
@@ -356,30 +323,27 @@ impl ProcessMonitor {
                     match Process32NextW(snapshot, &raw mut entry) {
                         Ok(()) => true,
                         Err(e) => {
-                            if e.code() == ERROR_NO_MORE_FILES.to_hresult() {
-                                false
-                            } else {
+                            if e.code() != ERROR_NO_MORE_FILES.to_hresult() {
                                 warn!("Error iterating processes: {e}");
-                                false
                             }
+                            false
                         }
                     }
                 };
             }
 
-            debug!("Found {} running processes", current_processes.len());
+            // Only processes that still exist stay cached
+            self.package_cache = seen_packages;
 
-            let total_lookups = cache_hits + cache_misses;
-            if total_lookups > 0 {
-                #[expect(
-                    clippy::cast_precision_loss,
-                    reason = "f64 has sufficient precision for process count statistics"
-                )]
-                let hit_rate = (cache_hits as f64 / total_lookups as f64) * 100.0;
-                debug!(
-                    "AppIdentifier cache: {} hits, {} misses ({:.1}% hit rate)",
-                    cache_hits, cache_misses, hit_rate
-                );
+            debug!("Found {} monitored processes", current_processes.len());
+
+            // An app that was disabled and re-enabled between two polls never left
+            // `running_processes`, but the controller has forgotten it. Announce it again.
+            if generation != self.synced_generation {
+                self.synced_generation = generation;
+                for app_id in current_processes.intersection(&self.running_processes) {
+                    self.send_event(ProcessEvent::Started(app_id.clone()));
+                }
             }
 
             self.detect_changes(current_processes);
@@ -394,6 +358,53 @@ impl ProcessMonitor {
             Err(EasyHdrError::ProcessMonitorError(
                 crate::error::StringError::new("Process monitoring is only supported on Windows"),
             ))
+        }
+    }
+
+    /// Look up the package a process belongs to, reusing the previous poll's answer.
+    ///
+    /// Returns `None` if the process could not be queried, so that it is retried next time.
+    ///
+    /// # Safety
+    ///
+    /// The handle comes from a successful `OpenProcess` call with the access right
+    /// `detect_uwp_process` needs, and `HandleGuard` keeps it open for the duration of the call.
+    #[cfg(windows)]
+    #[expect(
+        unsafe_code,
+        reason = "Windows FFI for querying the package identity of a process"
+    )]
+    fn lookup_package(&mut self, pid: u32, exe_name: &str) -> Option<CachedPackage> {
+        if let Some(cached) = self.package_cache.remove(&pid)
+            && cached.exe_name == exe_name
+        {
+            return Some(cached);
+        }
+
+        // Expected to fail for protected system processes
+        let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }.ok()?;
+        let handle = HandleGuard(handle);
+
+        match unsafe { crate::uwp::detect_uwp_process(handle.0) } {
+            Ok(family_name) => Some(CachedPackage {
+                exe_name: exe_name.to_owned(),
+                family_name,
+            }),
+            Err(e) => {
+                tracing::debug!("Failed to detect the package of process {pid}: {e:#}");
+                None
+            }
+        }
+    }
+
+    /// Send an event to the application controller.
+    #[cfg_attr(
+        all(not(windows), not(test)),
+        expect(dead_code, reason = "Used only on Windows for process monitoring")
+    )]
+    fn send_event(&self, event: ProcessEvent) {
+        if let Err(e) = self.event_sender.send(event) {
+            tracing::error!("Failed to send process event: {e}");
         }
     }
 
@@ -416,36 +427,16 @@ impl ProcessMonitor {
         for app_id in current.difference(&self.running_processes) {
             if Self::is_monitored(app_id, &apps) {
                 info!("Detected process started: {:?}", app_id);
-                if let Err(e) = self
-                    .event_sender
-                    .send(ProcessEvent::Started(app_id.clone()))
-                {
-                    use tracing::error;
-                    error!(
-                        "Failed to send ProcessEvent::Started for '{:?}': {}",
-                        app_id, e
-                    );
-                }
+                self.send_event(ProcessEvent::Started(app_id.clone()));
             }
         }
 
         for app_id in self.running_processes.difference(&current) {
             if Self::is_monitored(app_id, &apps) {
                 info!("Detected process stopped: {:?}", app_id);
-                if let Err(e) = self
-                    .event_sender
-                    .send(ProcessEvent::Stopped(app_id.clone()))
-                {
-                    use tracing::error;
-                    error!(
-                        "Failed to send ProcessEvent::Stopped for '{:?}': {}",
-                        app_id, e
-                    );
-                }
+                self.send_event(ProcessEvent::Stopped(app_id.clone()));
             }
         }
-
-        self.estimated_process_count = (self.estimated_process_count * 3 + current.len()) / 4;
 
         self.running_processes = current;
     }
@@ -478,58 +469,24 @@ impl ProcessMonitor {
     }
 }
 
-/// RAII guard for Windows snapshot handle.
+/// RAII guard that closes a Windows handle.
 #[cfg(windows)]
-struct SnapshotGuard(windows::Win32::Foundation::HANDLE);
+struct HandleGuard(windows::Win32::Foundation::HANDLE);
 
 #[cfg(windows)]
-impl Drop for SnapshotGuard {
+impl Drop for HandleGuard {
     /// # Safety
     ///
-    /// Handle from `CreateToolhelp32Snapshot`. Guard owns handle (closed once, not cloned/shared).
+    /// The guard owns the handle: it is closed once and never cloned or shared.
     #[expect(
         unsafe_code,
-        reason = "Windows FFI for CloseHandle to release snapshot handle"
+        reason = "Windows FFI for CloseHandle to release the handle"
     )]
     fn drop(&mut self) {
         unsafe {
             let _ = CloseHandle(self.0);
         }
     }
-}
-
-/// RAII guard for Windows process handle.
-#[cfg(windows)]
-struct ProcessHandleGuard(windows::Win32::Foundation::HANDLE);
-
-#[cfg(windows)]
-impl Drop for ProcessHandleGuard {
-    /// # Safety
-    ///
-    /// Handle from `OpenProcess`. Guard owns handle (closed once, not cloned/shared).
-    #[expect(
-        unsafe_code,
-        reason = "Windows FFI for CloseHandle to release process handle"
-    )]
-    fn drop(&mut self) {
-        unsafe {
-            let _ = CloseHandle(self.0);
-        }
-    }
-}
-
-/// Helper to extract Win32 app identifier from process entry.
-///
-/// Returns `None` if the process name cannot be extracted (invalid UTF-16, etc.).
-#[cfg(windows)]
-fn extract_win32_app_identifier(sz_exe_file: &[u16; 260], pid: u32) -> Option<AppIdentifier> {
-    use tracing::debug;
-
-    extract_process_name(sz_exe_file).map(|name| {
-        let name_lower = extract_filename_without_extension(&name);
-        debug!("Found Win32 process (PID {}): {}", pid, name_lower);
-        AppIdentifier::Win32(name_lower)
-    })
 }
 
 /// Extract process name from szExeFile field.
@@ -1013,53 +970,76 @@ mod tests {
                 // Results should be identical (same number of apps)
                 prop_assert_eq!(first_result_len, second_result_len);
             }
-
-            /// Property: PID cache handles reuse correctly with expiry
-            ///
-            /// Tests that the cache expires entries after the expiry duration,
-            /// preventing stale data from being returned when PIDs are reused.
-            /// This is critical for correctness on Windows where PIDs can be reused.
-            #[test]
-            fn pid_cache_expires_old_entries(
-                pid in 100u32..10000u32,
-                app_name in "[a-zA-Z0-9_-]+"
-            ) {
-                const CACHE_EXPIRY: Duration = Duration::from_secs(5);
-
-                let (tx, _rx) = mpsc::sync_channel(32);
-                let mut monitor = ProcessMonitor::new(Duration::from_secs(1), tx);
-
-                // Create an AppIdentifier for testing
-                let app_id = AppIdentifier::Win32(app_name.clone());
-
-                // Simulate cache entry creation (as poll_processes would do)
-                let initial_time = Instant::now();
-                monitor.app_id_cache.insert(pid, (app_id.clone(), initial_time));
-
-                // Verify cache contains the entry
-                prop_assert!(monitor.app_id_cache.contains_key(&pid));
-                prop_assert_eq!(&monitor.app_id_cache.get(&pid).unwrap().0, &app_id);
-
-                // Simulate time passing beyond expiry (5 seconds)
-                // We can't actually wait 5 seconds in a test, so we manually insert
-                // an old timestamp to simulate an expired entry
-                let old_time = initial_time
-                    .checked_sub(Duration::from_secs(6))
-                    .unwrap();
-                monitor.app_id_cache.insert(pid, (app_id.clone(), old_time));
-
-                // Simulate poll_processes expiry logic
-                let now = Instant::now();
-                monitor.app_id_cache.retain(|_pid, (_app_id, last_seen)| {
-                    now.duration_since(*last_seen) < CACHE_EXPIRY
-                });
-
-                // After expiry, cache should not contain the PID
-                prop_assert!(!monitor.app_id_cache.contains_key(&pid));
-
-                // Verify cache size is 0 (entry was removed)
-                prop_assert_eq!(monitor.app_id_cache.len(), 0);
-            }
         }
+    }
+
+    /// Every poll used to leak one handle per running process.
+    #[test]
+    #[cfg(windows)]
+    #[expect(
+        unsafe_code,
+        reason = "Windows FFI for counting this process's handles"
+    )]
+    fn polling_does_not_leak_handles() {
+        use crate::config::UwpApp;
+        use windows::Win32::System::Threading::{GetCurrentProcess, GetProcessHandleCount};
+
+        fn handle_count() -> u32 {
+            let mut count = 0;
+            unsafe { GetProcessHandleCount(GetCurrentProcess(), &raw mut count) }.unwrap();
+            count
+        }
+
+        let (tx, _rx) = mpsc::sync_channel(32);
+        let mut monitor = ProcessMonitor::new(Duration::from_secs(1), tx);
+        // Processes are only opened if a UWP app is watched
+        monitor.update_watch_list(vec![MonitoredApp::Uwp(UwpApp {
+            id: Uuid::new_v4(),
+            display_name: "Test".to_string(),
+            package_family_name: "Test_0000000000000".to_string(),
+            app_id: "App".to_string(),
+            enabled: true,
+            icon_data: None,
+        })]);
+
+        monitor.poll_processes().unwrap();
+        assert!(!monitor.package_cache.is_empty());
+
+        let before = handle_count();
+        for _ in 0..20 {
+            // Look every process up again
+            monitor.package_cache.clear();
+            monitor.poll_processes().unwrap();
+        }
+        // Tests running in parallel open a few handles of their own
+        let leaked = handle_count().saturating_sub(before);
+        assert!(leaked < 200, "{leaked} handles leaked in 20 polls");
+    }
+
+    /// The controller forgets an app that is disabled, so it must hear about it again.
+    #[test]
+    #[cfg(windows)]
+    fn replacing_the_watch_list_announces_running_apps_again() {
+        let own_name = std::env::current_exe().unwrap();
+        let own_name = extract_filename_without_extension(own_name.to_str().unwrap());
+        let started = ProcessEvent::Started(AppIdentifier::Win32(own_name.clone()));
+
+        let (tx, rx) = mpsc::sync_channel(32);
+        let mut monitor = ProcessMonitor::new(Duration::from_secs(1), tx);
+        let apps = vec![create_test_win32_app(&own_name, "Test")];
+
+        monitor.update_watch_list(apps.clone());
+        monitor.poll_processes().unwrap();
+        assert_eq!(
+            rx.try_iter().collect::<Vec<_>>(),
+            std::slice::from_ref(&started)
+        );
+
+        monitor.poll_processes().unwrap();
+        assert_eq!(rx.try_iter().count(), 0);
+
+        monitor.update_watch_list(apps);
+        monitor.poll_processes().unwrap();
+        assert_eq!(rx.try_iter().collect::<Vec<_>>(), [started]);
     }
 }
