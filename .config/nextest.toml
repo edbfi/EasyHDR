@@ -4,3 +4,9 @@
 default-filter = """
 not (binary(=cpu_profiling_test) | binary(=dhat_profiling_test) | binary(=uwp_process_detection_tests))
 """
+
+# It takes 10 seconds, so start it first and run the others meanwhile.
+[[profile.default.overrides]]
+filter = "binary(=cpu_usage_test)"
+priority = 100
+success-output = "final"  # Shows the measured CPU usage

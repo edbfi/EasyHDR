@@ -112,6 +112,13 @@ debug = "line-tables-only"  # Faster dev builds, useful backtraces
 [profile.dev.package."*"]
 debug = false       # Skip debug info for dependencies, faster incremental builds
 
+# Optimizing our own code takes longer than it saves when the tests run.
+[profile.test.package.easyhdr]
+opt-level = 0
+
+[profile.test.package.easyhdr-core]
+opt-level = 0
+
 [profile.profiling]
 inherits = "release"
 debug = 2           # Full debug info with line tables for accurate profiling
