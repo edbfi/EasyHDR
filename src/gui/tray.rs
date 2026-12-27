@@ -264,7 +264,7 @@ impl TrayIcon {
 
         // Set up the MenuEvent handler
         // This handler will be called whenever a menu item is clicked
-        MenuEvent::set_event_handler(Some(move |event: MenuEvent| {
+        MenuEvent::set_event_handler(Some(std::sync::Arc::new(move |event: MenuEvent| {
             use tracing::{debug, error};
 
             debug!("Menu event received: {:?}", event.id);
@@ -297,7 +297,7 @@ impl TrayIcon {
                 info!("Exiting application");
                 std::process::exit(0);
             }
-        }));
+        })));
 
         info!("Menu event handler set up successfully");
     }

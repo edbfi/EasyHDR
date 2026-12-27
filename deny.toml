@@ -8,9 +8,6 @@ version = 2
 unmaintained = "all"
 # Ignore specific advisories (add IDs here if needed)
 ignore = [
-    # proc-macro-error - unmaintained but only used at build time
-    "RUSTSEC-2024-0370", # proc-macro-error
-
     # ttf-parser - unmaintained (status: unmaintained, not an active vulnerability).
     # Since slint 1.18 it is reachable only on Linux: ttf-parser 0.25.1 <- owned_ttf_parser
     # <- ab_glyph <- sctk-adwaita (Wayland window decorations) <- winit <-
