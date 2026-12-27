@@ -59,7 +59,7 @@ windows = { workspace = true, features = [
     "Storage_Streams",                # RandomAccessStreamReference, DataReader
     "Foundation",                     # Size type for GetLogo
 ] }
-bytemuck = "1.25"  # Views of integer buffers that Windows fills
+bytemuck = { version = "1.25", features = ["derive"] }  # Plain data that Windows reads and writes
 windows-version = "0.1.7"
 winreg = "0.56"
 
