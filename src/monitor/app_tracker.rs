@@ -115,7 +115,12 @@ impl AppTracker {
             } else {
                 None
             };
-            running.extend(matching_apps(name, family_name, watched).cloned());
+            for app in matching_apps(name, family_name, watched) {
+                // Many processes may belong to one app
+                if !running.contains(app) {
+                    running.insert(app.clone());
+                }
+            }
         }
 
         // Only processes that still exist stay cached

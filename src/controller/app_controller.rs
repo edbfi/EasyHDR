@@ -86,14 +86,14 @@ impl AppController {
         thread::spawn(move || {
             info!("Entering main event loop");
             while Self::handle_next(&controller, &events) {}
-            warn!("Main event loop exited because all event senders are gone");
         })
     }
 
     /// Sleep until the next event or delayed switch, and handle it.
     ///
     /// Only locks the controller while it is awake, so that the GUI can use it. Returns whether
-    /// there can be more events.
+    /// there can be more events, which is always the case if the channel is the one that the
+    /// controller sends to.
     fn handle_next(controller: &Mutex<Self>, events: &mpsc::Receiver<AppEvent>) -> bool {
         // If the GUI thread schedules a switch from here on, it also sends an event
         let pending_at = controller.lock().hdr.pending_at();

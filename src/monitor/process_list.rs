@@ -7,7 +7,7 @@ use super::process_records::{Layout, Process, parse};
 use crate::error::{EasyHdrError, Result, StringError};
 use crate::uwp::detect_uwp_process;
 use std::time::Duration;
-use tracing::info;
+use tracing::{debug, info};
 use windows::Wdk::System::SystemInformation::{
     NtQuerySystemInformation, SYSTEM_INFORMATION_CLASS, SystemProcessInformation,
 };
@@ -24,6 +24,10 @@ const MAX_ATTEMPTS: usize = 5;
 
 /// Far more than any list needs: with all threads, 200 processes take about 300 KB.
 const MAX_BUFFER_SIZE: usize = 64 << 20;
+
+/// How many times in a row the basic list has to fail before it counts as not available. A single
+/// failure may be due to a lack of resources.
+const MAX_FAILURES: u32 = 3;
 
 /// The kind of list to ask Windows for
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -50,44 +54,77 @@ impl ListKind {
     }
 }
 
+/// Settles on the cheapest kind of list that works
+#[derive(Default)]
+struct Preference {
+    /// Of the basic list, in a row
+    failures: u32,
+}
+
+impl Preference {
+    fn kind(&self) -> ListKind {
+        if self.failures < MAX_FAILURES {
+            ListKind::Basic
+        } else {
+            ListKind::Full
+        }
+    }
+
+    fn record<T>(&mut self, used: ListKind, result: &Result<T>) {
+        if used == ListKind::Full {
+            return;
+        }
+        match result {
+            Ok(_) => self.failures = 0,
+            Err(e) => {
+                self.failures += 1;
+                debug!("Failed to list processes in the fast way: {e}");
+                if self.kind() == ListKind::Full {
+                    info!("Using the slower way to list processes from now on: {e}");
+                }
+            }
+        }
+    }
+}
+
 /// Lists the running processes, in the cheapest way that works
 pub struct ProcessList {
-    kind: ListKind,
+    preference: Preference,
     /// Reused by every scan. Made of `u64` because Windows wants it to be aligned.
     buffer: Vec<u64>,
 }
 
 impl Default for ProcessList {
     fn default() -> Self {
-        Self::new(ListKind::Basic)
+        Self {
+            preference: Preference::default(),
+            buffer: vec![0; (64 << 10) / size_of::<u64>()],
+        }
     }
 }
 
 impl ProcessSource for ProcessList {
     fn scan(&mut self) -> Result<Vec<Process<'_>>> {
-        let length = match self.query() {
-            Err(e) if self.kind == ListKind::Basic => {
-                info!("Using the slower way to list processes: {e}");
-                self.kind = ListKind::Full;
-                self.query()?
-            }
-            result => result?,
-        };
+        let mut kind = self.preference.kind();
+        let mut length = self.query(kind);
+        if length.is_err() && kind == ListKind::Basic {
+            self.preference.record(kind, &length);
+            kind = ListKind::Full;
+            length = self.query(kind);
+        }
+        let length = length?;
 
         let start = self.buffer.as_ptr();
         // SAFETY: `query` makes sure that the buffer is at least `length` bytes long, and every
         // byte of a `u64` is a valid `u8`.
         let list = unsafe { std::slice::from_raw_parts(start.cast::<u8>(), length) };
-        let processes = parse(list, start.addr(), self.kind.layout());
-        if processes.is_err() {
-            // If this was a basic list, the next scan does without it
-            self.kind = ListKind::Full;
-        }
+        let processes = parse(list, start.addr(), kind.layout());
+        self.preference.record(kind, &processes);
         processes
     }
 
     fn interval(&self) -> Duration {
-        match self.kind {
+        match self.preference.kind() {
             ListKind::Basic => Duration::from_millis(100),
             ListKind::Full => Duration::from_millis(250),
         }
@@ -95,15 +132,8 @@ impl ProcessSource for ProcessList {
 }
 
 impl ProcessList {
-    fn new(kind: ListKind) -> Self {
-        Self {
-            kind,
-            buffer: vec![0; (64 << 10) / size_of::<u64>()],
-        }
-    }
-
     /// Fill the buffer with the list of processes, and return the length of the list in bytes.
-    fn query(&mut self) -> Result<usize> {
+    fn query(&mut self, kind: ListKind) -> Result<usize> {
         for _ in 0..MAX_ATTEMPTS {
             let size = size_of_val(self.buffer.as_slice());
             let mut length = 0;
@@ -111,7 +141,7 @@ impl ProcessList {
             // variable.
             let status = unsafe {
                 NtQuerySystemInformation(
-                    self.kind.class(),
+                    kind.class(),
                     self.buffer.as_mut_ptr().cast(),
                     u32::try_from(size).unwrap_or(u32::MAX),
                     &raw mut length,
@@ -160,6 +190,36 @@ pub fn package_family_name(pid: u32) -> Result<Option<String>> {
 mod tests {
     use super::*;
 
+    fn list(kind: ListKind) -> ProcessList {
+        let mut list = ProcessList::default();
+        if kind == ListKind::Full {
+            list.preference.failures = MAX_FAILURES;
+        }
+        list
+    }
+
+    #[test]
+    fn basic_list_is_given_up_after_repeated_failures() {
+        let failure = || Err::<(), _>(EasyHdrError::ProcessMonitorError(StringError::new("no")));
+        let mut list = list(ListKind::Basic);
+
+        for _ in 1..MAX_FAILURES {
+            list.preference.record(ListKind::Basic, &failure());
+            assert_eq!(list.preference.kind(), ListKind::Basic);
+        }
+        list.preference.record(ListKind::Basic, &Ok(()));
+
+        for _ in 0..MAX_FAILURES {
+            assert_eq!(list.preference.kind(), ListKind::Basic);
+            assert_eq!(list.interval(), Duration::from_millis(100));
+            list.preference.record(ListKind::Basic, &failure());
+            // The full list that stands in for it says nothing about the basic one
+            list.preference.record(ListKind::Full, &Ok(()));
+        }
+        assert_eq!(list.preference.kind(), ListKind::Full);
+        assert_eq!(list.interval(), Duration::from_millis(250));
+    }
+
     /// Where Windows has no basic list, this checks the fallback instead.
     #[test]
     fn own_process_is_listed() {
@@ -167,7 +227,7 @@ mod tests {
         let own_name = own_path.file_stem().unwrap().to_str().unwrap();
 
         let instances = [ListKind::Basic, ListKind::Full].map(|kind| {
-            let mut list = ProcessList::new(kind);
+            let mut list = list(kind);
             // Too small, so it has to grow
             list.buffer.truncate(1);
             let instances = [(); 2].map(|()| {
@@ -178,7 +238,7 @@ mod tests {
                 assert!(own.name.stem().matches(&own_name.to_lowercase()));
                 own.instance
             });
-            println!("{kind:?} list requested, {:?} list used", list.kind);
+            println!("{kind:?} list, {} failures", list.preference.failures);
             assert_eq!(instances[0], instances[1]);
             instances[0]
         });
@@ -189,7 +249,7 @@ mod tests {
     #[test]
     fn instances_differ_between_processes() {
         for kind in [ListKind::Basic, ListKind::Full] {
-            let mut list = ProcessList::new(kind);
+            let mut list = list(kind);
             let processes = list.scan().unwrap();
             let instances: std::collections::HashSet<_> =
                 processes.iter().map(|process| process.instance).collect();
