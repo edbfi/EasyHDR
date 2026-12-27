@@ -99,11 +99,19 @@ panic = "abort"     # Smaller binary
 strip = false
 debug = 1
 
-# The smoke test of a PR: as release, but quick to build. Main and releases test the real thing.
+# The smoke test of a PR: our own code optimized as in a release, but quick to build. Main and
+# releases test the real thing.
 [profile.ci]
 inherits = "release"
+opt-level = 0
 lto = "off"
-codegen-units = 16
+codegen-units = 256
+
+[profile.ci.package.easyhdr]
+opt-level = 3
+
+[profile.ci.package.easyhdr-core]
+opt-level = 3
 
 [profile.dev]
 opt-level = 1       # Some optimization for dev builds
@@ -112,11 +120,8 @@ debug = "line-tables-only"  # Faster dev builds, useful backtraces
 [profile.dev.package."*"]
 debug = false       # Skip debug info for dependencies, faster incremental builds
 
-# Optimizing our own code takes longer than it saves when the tests run.
-[profile.test.package.easyhdr]
-opt-level = 0
-
-[profile.test.package.easyhdr-core]
+# Optimizing, dependencies above all, takes minutes longer than it saves when the tests run.
+[profile.test]
 opt-level = 0
 
 [profile.profiling]
