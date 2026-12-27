@@ -32,7 +32,8 @@ impl AppLibrary {
         library
     }
 
-    /// Read the settings and the list of applications. `read` must not use the library itself.
+    /// Read the settings and the list of applications. `read` must not read or change them through
+    /// the library again.
     pub fn read<T>(&self, read: impl FnOnce(&AppConfig) -> T) -> T {
         self.config.read(read)
     }

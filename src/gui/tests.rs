@@ -86,6 +86,30 @@ fn the_window_says_whether_hdr_is_on_and_why() {
     assert_eq!(platform::tray_status(), "HDR is off");
 }
 
+/// No state arrives when the window opens or the list changes.
+#[test]
+fn running_apps_stay_marked_until_they_are_disabled() {
+    let mut test = TestApp::new(vec![program("a"), program("b")]);
+    let both_run = AppState {
+        active_apps: test
+            .library
+            .read(|config| config.monitored_apps.iter().map(Into::into).collect()),
+        ..state(true)
+    };
+    test.receive(both_run.clone());
+
+    test.window.hide().unwrap();
+    test.window.invoke_open();
+    test.settle();
+    assert!(test.shows("a, running"));
+    test.click("Switch HDR for a");
+    assert!(!test.shows("a, running"));
+    assert!(test.shows("b, running"));
+    // Another entry may stand for the same program, so its state still lists it
+    test.receive(both_run);
+    assert!(!test.shows("a, running"));
+}
+
 /// New rows would show the other state at once instead of fading to it.
 #[test]
 fn a_display_that_changes_keeps_its_row() {
