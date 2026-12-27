@@ -1,10 +1,11 @@
-//! Startup time profiling utilities
-//!
-//! Tracks startup time from application launch to GUI display to ensure the 200ms target is met.
+//! Time from launch to window, to watch the target of 200 ms.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use parking_lot::Mutex;
+use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 use tracing::{debug, info, warn};
+
+const LIMIT_MS: f64 = 200.0;
 
 /// Startup phase identifiers
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,167 +35,89 @@ pub enum StartupPhase {
 }
 
 impl StartupPhase {
-    /// Get a human-readable name for the phase
-    pub fn name(&self) -> &'static str {
+    /// Human-readable name
+    pub fn name(self) -> &'static str {
         match self {
-            StartupPhase::AppStart => "Application Start",
-            StartupPhase::LoggingInit => "Logging Initialization",
-            StartupPhase::VersionDetection => "Version Detection",
-            StartupPhase::ConfigLoad => "Configuration Load",
-            StartupPhase::HdrControllerInit => "HDR Controller Init",
-            StartupPhase::HdrMonitorInit => "HDR State Monitor Init",
-            StartupPhase::ProcessMonitorInit => "Process Monitor Init",
-            StartupPhase::AppControllerInit => "App Controller Init",
-            StartupPhase::GuiControllerInit => "GUI Controller Init",
-            StartupPhase::GuiDisplay => "GUI Display",
-            StartupPhase::AppReady => "Application Ready",
+            Self::AppStart => "Application Start",
+            Self::LoggingInit => "Logging Initialization",
+            Self::VersionDetection => "Version Detection",
+            Self::ConfigLoad => "Configuration Load",
+            Self::HdrControllerInit => "HDR Controller Init",
+            Self::HdrMonitorInit => "HDR State Monitor Init",
+            Self::ProcessMonitorInit => "Process Monitor Init",
+            Self::AppControllerInit => "App Controller Init",
+            Self::GuiControllerInit => "GUI Controller Init",
+            Self::GuiDisplay => "GUI Display",
+            Self::AppReady => "Application Ready",
         }
     }
 }
 
-/// Timing information for a startup phase
+/// How long a startup phase took
 #[derive(Debug, Clone)]
 pub struct PhaseTimings {
     /// The startup phase
     pub phase: StartupPhase,
-    /// Time when this phase started
-    pub start_time: Instant,
-    /// Duration of this phase
+    /// Time since the previous phase ended
     pub duration: Duration,
 }
 
-/// Startup profiler for tracking initialization performance
+/// Records how long each startup phase takes
 pub struct StartupProfiler {
-    /// Application start time
     app_start: Instant,
-    /// Last phase end time (protected by mutex)
-    last_phase_end: parking_lot::Mutex<Instant>,
-    /// Recorded phase timings
-    timings: parking_lot::Mutex<Vec<PhaseTimings>>,
-    /// Whether profiling is enabled
-    enabled: AtomicBool,
+    progress: Mutex<Progress>,
+}
+
+struct Progress {
+    last_phase_end: Instant,
+    timings: Vec<PhaseTimings>,
 }
 
 impl StartupProfiler {
-    /// Create a new startup profiler
+    /// Create a profiler and start its clock.
     pub fn new() -> Self {
         let now = Instant::now();
         Self {
             app_start: now,
-            last_phase_end: parking_lot::Mutex::new(now),
-            timings: parking_lot::Mutex::new(Vec::new()),
-            enabled: AtomicBool::new(true),
+            progress: Mutex::new(Progress {
+                last_phase_end: now,
+                timings: Vec::new(),
+            }),
         }
     }
 
-    /// Record the start of a phase, calculating duration since the last phase ended
+    /// Record the end of a phase, which began when the previous one ended.
     pub fn record_phase(&self, phase: StartupPhase) {
-        if !self.enabled.load(Ordering::Relaxed) {
-            return;
-        }
-
+        let mut progress = self.progress.lock();
         let now = Instant::now();
-
-        // Lock last_phase_end to get the previous time and update it
-        let mut last_phase_end = self.last_phase_end.lock();
-        let duration = now.duration_since(*last_phase_end);
-        let start_time = *last_phase_end;
-
-        debug!(
-            "Startup phase: {} completed in {:.2}ms",
-            phase.name(),
-            duration.as_secs_f64() * 1000.0
-        );
-
-        let timing = PhaseTimings {
-            phase,
-            start_time,
-            duration,
-        };
-
-        // Update last phase end time for next phase
-        *last_phase_end = now;
-        drop(last_phase_end);
-
-        // Record the timing
-        let mut timings = self.timings.lock();
-        timings.push(timing);
+        let duration = now.duration_since(progress.last_phase_end);
+        progress.last_phase_end = now;
+        progress.timings.push(PhaseTimings { phase, duration });
+        debug!("Startup phase {} took {duration:.2?}", phase.name());
     }
 
-    /// Get total startup time from app start to current time
-    pub fn total_startup_time(&self) -> Duration {
-        Instant::now().duration_since(self.app_start)
-    }
-
-    /// Get total startup time in milliseconds
+    /// Time since the profiler was created, in milliseconds
     pub fn total_startup_ms(&self) -> f64 {
-        self.total_startup_time().as_secs_f64() * 1000.0
+        milliseconds(self.app_start.elapsed())
     }
 
-    /// Check if startup time is within acceptable limits (< 200ms)
-    pub fn is_within_limits(&self) -> bool {
-        self.total_startup_ms() < 200.0
-    }
-
-    /// Get all recorded phase timings
+    /// All recorded phases, in order
     pub fn get_timings(&self) -> Vec<PhaseTimings> {
-        self.timings.lock().clone()
+        self.progress.lock().timings.clone()
     }
 
-    /// Log startup performance summary
+    /// Log the time of each phase, with a warning if startup took longer than the target.
     pub fn log_summary(&self) {
         let total_ms = self.total_startup_ms();
-        let timings = self.get_timings();
-
-        info!("=== Startup Performance Summary ===");
-        info!("Total startup time: {:.2}ms", total_ms);
-
-        for timing in &timings {
-            let phase_ms = timing.duration.as_secs_f64() * 1000.0;
-            let percentage = (phase_ms / total_ms) * 100.0;
-            info!(
-                "  {}: {:.2}ms ({:.1}%)",
-                timing.phase.name(),
-                phase_ms,
-                percentage
-            );
+        info!("Startup took {total_ms:.2} ms");
+        for PhaseTimings { phase, duration } in self.get_timings() {
+            let phase_ms = milliseconds(duration);
+            let percentage = phase_ms / total_ms * 100.0;
+            info!("  {}: {phase_ms:.2} ms ({percentage:.1}%)", phase.name());
         }
-
-        if self.is_within_limits() {
-            info!("✓ Startup time is within target limit of 200ms");
-        } else {
-            warn!(
-                "⚠ Startup time ({:.2}ms) exceeds target limit of 200ms!",
-                total_ms
-            );
-
-            // Identify slowest phases
-            let mut sorted_timings = timings.clone();
-            sorted_timings.sort_by_key(|timing| std::cmp::Reverse(timing.duration));
-
-            warn!("Slowest phases:");
-            for timing in sorted_timings.iter().take(3) {
-                let phase_ms = timing.duration.as_secs_f64() * 1000.0;
-                warn!("  {}: {:.2}ms", timing.phase.name(), phase_ms);
-            }
+        if total_ms >= LIMIT_MS {
+            warn!("Startup exceeded the target of {LIMIT_MS} ms");
         }
-
-        info!("===================================");
-    }
-
-    /// Disable profiling (for production use)
-    pub fn disable(&self) {
-        self.enabled.store(false, Ordering::Relaxed);
-    }
-
-    /// Enable profiling
-    pub fn enable(&self) {
-        self.enabled.store(true, Ordering::Relaxed);
-    }
-
-    /// Check if profiling is enabled
-    pub fn is_enabled(&self) -> bool {
-        self.enabled.load(Ordering::Relaxed)
     }
 }
 
@@ -204,11 +127,13 @@ impl Default for StartupProfiler {
     }
 }
 
-/// Global startup profiler instance
-static STARTUP_PROFILER: std::sync::LazyLock<StartupProfiler> =
-    std::sync::LazyLock::new(StartupProfiler::new);
+fn milliseconds(duration: Duration) -> f64 {
+    duration.as_secs_f64() * 1000.0
+}
 
-/// Get the global startup profiler instance
+static PROFILER: LazyLock<StartupProfiler> = LazyLock::new(StartupProfiler::new);
+
+/// The profiler of this process, whose clock starts with the first call
 pub fn get_profiler() -> &'static StartupProfiler {
-    &STARTUP_PROFILER
+    &PROFILER
 }

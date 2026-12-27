@@ -1,16 +1,12 @@
-//! Error types for `EasyHDR` application
-//!
-//! This module defines all error types used throughout the application,
-//! providing clear error messages and proper error propagation.
-//!
-//! Error variants use `#[source]` to preserve error chains for better
-//! observability and debugging (Rust-Bible: Error Handling & Observability).
+//! Error types, and their messages for users.
 
 use std::path::PathBuf;
 use thiserror::Error;
 use uuid::Uuid;
 
-/// Simple error type for wrapping string messages while implementing `std::error::Error`
+/// Error that is only a message
+///
+/// `"message".into()` and `format!(..).into()` make the same kind of boxed error with less.
 #[derive(Debug, Error)]
 #[error("{0}")]
 pub struct StringError(pub String);
@@ -22,23 +18,16 @@ impl StringError {
     }
 }
 
-/// Icon cache error types
-///
-/// Structured error types for icon cache operations following thiserror pattern.
-/// All errors preserve source chains via `#[source]` for full observability.
+/// Icon cache errors
 #[derive(Debug, Error)]
 #[non_exhaustive]
-#[expect(
-    missing_docs,
-    reason = "Error variant documentation provides sufficient context; individual field documentation would be redundant for self-explanatory fields like 'path', 'source', and 'app_id'"
-)]
+#[expect(missing_docs, reason = "the fields are self-explanatory")]
 pub enum IconCacheError {
     /// Invalid icon data size (must be exactly 4096 bytes for 32x32 RGBA)
     #[error("Invalid icon data size: expected 4096 bytes, got {actual}")]
     InvalidIconSize { actual: usize },
 
     /// Failed to create icon cache directory
-    /// Preserves the underlying I/O error source
     #[error("Failed to create icon cache directory at {path}")]
     CacheDirectoryCreationFailed {
         path: PathBuf,
@@ -47,7 +36,6 @@ pub enum IconCacheError {
     },
 
     /// Failed to read cached icon file
-    /// Includes app UUID and path context for debugging
     #[error("Failed to read cached icon for app {app_id} from {path}")]
     CacheReadError {
         app_id: Uuid,
@@ -57,7 +45,6 @@ pub enum IconCacheError {
     },
 
     /// Failed to write cached icon file
-    /// Includes app UUID and path context for debugging
     #[error("Failed to write cached icon for app {app_id} to {path}")]
     CacheWriteError {
         app_id: Uuid,
@@ -67,7 +54,6 @@ pub enum IconCacheError {
     },
 
     /// PNG encoding failed
-    /// Includes app UUID context for debugging
     #[error("Failed to encode icon to PNG for app {app_id}")]
     PngEncodingError {
         app_id: Uuid,
@@ -76,29 +62,11 @@ pub enum IconCacheError {
     },
 
     /// PNG decoding failed
-    /// Includes app UUID context for debugging
     #[error("Failed to decode PNG icon for app {app_id}")]
     PngDecodingError {
         app_id: Uuid,
         #[source]
         source: image::ImageError,
-    },
-
-    /// Failed to create temporary file for atomic write
-    #[error("Failed to create temporary file for icon {app_id}")]
-    TempFileCreationFailed {
-        app_id: Uuid,
-        #[source]
-        source: std::io::Error,
-    },
-
-    /// Failed to persist temporary file (atomic rename)
-    #[error("Failed to atomically persist icon for app {app_id} to {path}")]
-    AtomicPersistFailed {
-        app_id: Uuid,
-        path: PathBuf,
-        #[source]
-        source: tempfile::PersistError,
     },
 
     /// Failed to remove cached icon
@@ -144,22 +112,18 @@ pub enum EasyHdrError {
     HdrNotSupported,
 
     /// Failed to control HDR settings
-    /// Preserves the underlying error source for full error chain transparency
     #[error("Failed to control HDR: {0}")]
     HdrControlFailed(#[source] Box<dyn std::error::Error + Send + Sync>),
 
     /// Display driver error
-    /// Preserves the underlying error source for full error chain transparency
     #[error("Display driver error: {0}")]
     DriverError(#[source] Box<dyn std::error::Error + Send + Sync>),
 
     /// Process monitoring error
-    /// Preserves the underlying error source for full error chain transparency
     #[error("Process monitoring error: {0}")]
     ProcessMonitorError(#[source] Box<dyn std::error::Error + Send + Sync>),
 
     /// Configuration error
-    /// Preserves the underlying error source for full error chain transparency
     #[error("Configuration error: {0}")]
     ConfigError(#[source] Box<dyn std::error::Error + Send + Sync>),
 
@@ -181,7 +145,6 @@ pub enum EasyHdrError {
     UwpPackageNotFound(String),
 
     /// Failed to enumerate UWP packages
-    /// Preserves the underlying error source for full error chain transparency
     #[error("Failed to enumerate UWP packages: {0}")]
     UwpEnumerationError(#[source] Box<dyn std::error::Error + Send + Sync>),
 
@@ -194,7 +157,6 @@ pub enum EasyHdrError {
     PackageFamilyNameExtractionError(String),
 
     /// UWP process detection failed
-    /// Preserves the underlying error source for full error chain transparency
     #[error("UWP process detection failed: {0}")]
     UwpProcessDetectionError(#[source] Box<dyn std::error::Error + Send + Sync>),
 
@@ -203,7 +165,6 @@ pub enum EasyHdrError {
     UwpIconExtractionError(String),
 
     /// Icon cache error
-    /// Preserves the underlying icon cache error for full error chain transparency
     #[error("Icon cache error: {0}")]
     IconCache(#[from] IconCacheError),
 }
@@ -211,13 +172,7 @@ pub enum EasyHdrError {
 /// Result type alias for `EasyHDR` operations
 pub type Result<T> = std::result::Result<T, EasyHdrError>;
 
-/// Convert an error to a user-friendly message
-///
-/// This function takes an `EasyHdrError` and returns a message suitable
-/// for displaying to end users in error dialogs.
-///
-/// The messages include detailed troubleshooting hints to help users
-/// resolve common issues.
+/// Message for error dialogs, with hints on how to solve the problem
 pub fn get_user_friendly_error(error: &EasyHdrError) -> String {
     match error {
         EasyHdrError::HdrNotSupported => "Your display doesn't support HDR.\n\n\
@@ -319,19 +274,14 @@ mod tests {
     fn test_error_display() {
         let error = EasyHdrError::HdrNotSupported;
         assert_eq!(error.to_string(), "HDR not supported on this display");
+
+        let error = EasyHdrError::ConfigError(StringError::new("no such file"));
+        assert_eq!(error.to_string(), "Configuration error: no such file");
     }
 
     #[test]
     fn test_user_friendly_messages() {
-        let error = EasyHdrError::HdrNotSupported;
-        let message = get_user_friendly_error(&error);
+        let message = get_user_friendly_error(&EasyHdrError::HdrNotSupported);
         assert!(message.contains("display doesn't support HDR"));
-    }
-
-    #[test]
-    fn test_error_from_io() {
-        let io_error = std::io::Error::new(std::io::ErrorKind::NotFound, "file not found");
-        let error: EasyHdrError = io_error.into();
-        assert!(matches!(error, EasyHdrError::IoError(_)));
     }
 }

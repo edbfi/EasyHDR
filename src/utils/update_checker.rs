@@ -1,23 +1,16 @@
-//! Update checker for `EasyHDR`
-//!
-//! This module provides functionality to check for application updates from GitHub releases.
-//! It implements rate limiting, caching, and graceful error handling.
+//! Update checks against the GitHub releases.
 
 use crate::error::{EasyHdrError, Result};
+use reqwest::blocking::{Client, Response};
 use semver::Version;
 use serde::Deserialize;
-use std::time::{SystemTime, UNIX_EPOCH};
-use tracing::{debug, info, warn};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use tracing::info;
 
-/// GitHub API response for a release
+/// The parts of a GitHub release that matter here
 #[derive(Debug, Deserialize)]
 struct GitHubRelease {
-    /// Release tag name (e.g., "v1.2.3" or "1.2.3")
     tag_name: String,
-    /// Release name (not currently used, but part of API response)
-    #[expect(dead_code)]
-    name: String,
-    /// Whether this is a prerelease
     prerelease: bool,
 }
 
@@ -34,27 +27,16 @@ pub struct UpdateCheckResult {
     pub releases_url: String,
 }
 
-/// Update checker for `EasyHDR`
+/// Update checker for a GitHub repository
 pub struct UpdateChecker {
-    /// GitHub repository owner
     repo_owner: String,
-    /// GitHub repository name
     repo_name: String,
-    /// Current application version
     current_version: Version,
-    /// Minimum time between checks in seconds (rate limiting)
     min_check_interval_secs: u64,
 }
 
 impl UpdateChecker {
-    /// Create a new update checker
-    ///
-    /// # Arguments
-    ///
-    /// * `repo_owner` - GitHub repository owner (e.g., "edbfi")
-    /// * `repo_name` - GitHub repository name (e.g., "`EasyHDR`")
-    /// * `current_version` - Current application version
-    /// * `min_check_interval_secs` - Minimum time between checks in seconds (default: 60)
+    /// Create an update checker that allows one check per interval.
     pub fn new(
         repo_owner: impl Into<String>,
         repo_name: impl Into<String>,
@@ -69,30 +51,13 @@ impl UpdateChecker {
         }
     }
 
-    /// Check if enough time has passed since the last check (rate limiting)
-    ///
-    /// # Arguments
-    ///
-    /// * `last_check_time` - Unix timestamp of the last check (0 if never checked)
-    ///
-    /// # Returns
-    ///
-    /// `true` if enough time has passed, `false` otherwise
+    /// Whether enough time has passed since the last check (a Unix timestamp, 0 for never)
     pub fn should_check(&self, last_check_time: u64) -> bool {
-        if last_check_time == 0 {
-            return true; // Never checked before
-        }
-
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_secs();
-
-        let elapsed = now.saturating_sub(last_check_time);
-        elapsed >= self.min_check_interval_secs
+        let elapsed = Self::current_timestamp().saturating_sub(last_check_time);
+        last_check_time == 0 || elapsed >= self.min_check_interval_secs
     }
 
-    /// Get the current Unix timestamp in seconds
+    /// Current Unix timestamp in seconds
     pub fn current_timestamp() -> u64 {
         SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -100,101 +65,39 @@ impl UpdateChecker {
             .as_secs()
     }
 
-    /// Check for updates from GitHub releases
-    ///
-    /// This method:
-    /// - Fetches the latest release from GitHub API
-    /// - Compares versions using semantic versioning
-    /// - Returns an `UpdateCheckResult` if successful
-    /// - Fails silently on network errors (returns `Err`)
-    ///
-    /// # Returns
-    ///
-    /// - `Ok(UpdateCheckResult)` if the check succeeded
-    /// - `Err(EasyHdrError)` if the check failed (network error, parse error, etc.)
+    /// Compare the latest GitHub release with the current version.
     pub fn check_for_updates(&self) -> Result<UpdateCheckResult> {
-        info!("Checking for updates from GitHub");
+        let release = self.latest_release().map_err(config_error)?;
+        self.compare(&release)
+    }
 
-        // Build GitHub API URL
-        let api_url = format!(
+    fn latest_release(&self) -> reqwest::Result<GitHubRelease> {
+        let url = format!(
             "https://api.github.com/repos/{}/{}/releases/latest",
             self.repo_owner, self.repo_name
         );
-
-        debug!("Fetching latest release from: {}", api_url);
-
-        // Create HTTP client with timeout
-        let client = reqwest::blocking::Client::builder()
-            .timeout(std::time::Duration::from_secs(10))
+        info!("Checking for updates at {url}");
+        Client::builder()
+            .timeout(Duration::from_secs(10))
             .user_agent(format!("EasyHDR/{}", self.current_version))
-            .build()
-            .map_err(|e| {
-                warn!("Failed to create HTTP client: {}", e);
-                // Preserve error chain by wrapping the source error
-                EasyHdrError::ConfigError(Box::new(e))
-            })?;
+            .build()?
+            .get(url)
+            .send()
+            .and_then(Response::error_for_status)?
+            .json()
+    }
 
-        // Fetch the latest release
-        let response = client.get(&api_url).send().map_err(|e| {
-            warn!("Failed to fetch latest release: {}", e);
-            // Preserve error chain by wrapping the source error
-            EasyHdrError::ConfigError(Box::new(e))
-        })?;
-
-        // Check HTTP status
-        if !response.status().is_success() {
-            warn!("GitHub API returned error status: {}", response.status());
-            return Err(EasyHdrError::ConfigError(crate::error::StringError::new(
-                format!("GitHub API returned error status: {}", response.status()),
-            )));
-        }
-
-        // Parse JSON response
-        let release: GitHubRelease = response.json().map_err(|e| {
-            warn!("Failed to parse GitHub API response: {}", e);
-            // Preserve error chain by wrapping the source error
-            EasyHdrError::ConfigError(Box::new(e))
-        })?;
-
-        debug!("Fetched release: {:?}", release);
-
-        // Skip prereleases
+    fn compare(&self, release: &GitHubRelease) -> Result<UpdateCheckResult> {
         if release.prerelease {
-            info!("Latest release is a prerelease, skipping");
-            return Err(EasyHdrError::ConfigError(crate::error::StringError::new(
-                "Latest release is a prerelease",
-            )));
+            return Err(config_error("Latest release is a prerelease"));
         }
-
-        // Parse version from tag name (strip leading 'v' if present)
-        let tag_name = release.tag_name.trim_start_matches('v');
-        let latest_version = Version::parse(tag_name).map_err(|e| {
-            warn!("Failed to parse version from tag '{}': {}", tag_name, e);
-            // Preserve error chain by wrapping the source error
-            EasyHdrError::ConfigError(Box::new(e))
-        })?;
-
-        info!(
-            "Current version: {}, Latest version: {}",
-            self.current_version, latest_version
-        );
-
-        // Compare versions
-        let update_available = latest_version > self.current_version;
-
-        if update_available {
-            info!(
-                "Update available: {} -> {}",
-                self.current_version, latest_version
-            );
-        } else {
-            info!("Application is up to date");
-        }
+        let latest_version =
+            Version::parse(release.tag_name.trim_start_matches('v')).map_err(config_error)?;
 
         Ok(UpdateCheckResult {
+            update_available: latest_version > self.current_version,
             current_version: self.current_version.clone(),
             latest_version,
-            update_available,
             releases_url: format!(
                 "https://github.com/{}/{}/releases",
                 self.repo_owner, self.repo_name
@@ -203,49 +106,47 @@ impl UpdateChecker {
     }
 }
 
+fn config_error(error: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> EasyHdrError {
+    EasyHdrError::ConfigError(error.into())
+}
+
 #[cfg(test)]
 #[expect(clippy::unwrap_used)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn test_should_check_never_checked() {
-        let checker = UpdateChecker::new("edbfi", "EasyHDR", Version::parse("0.1.0").unwrap(), 60);
-
-        // Should check if never checked before (last_check_time = 0)
-        assert!(checker.should_check(0));
+    fn checker() -> UpdateChecker {
+        UpdateChecker::new("edbfi", "EasyHDR", Version::new(0, 2, 0), 60)
     }
 
     #[test]
-    fn test_should_check_rate_limiting() {
-        let checker = UpdateChecker::new("edbfi", "EasyHDR", Version::parse("0.1.0").unwrap(), 60);
-
+    fn checks_are_rate_limited() {
         let now = UpdateChecker::current_timestamp();
-
-        // Should not check if last check was recent
-        assert!(!checker.should_check(now));
-
-        // Should check if last check was more than min_check_interval_secs ago
-        let old_timestamp = now.saturating_sub(61);
-        assert!(checker.should_check(old_timestamp));
+        assert!(checker().should_check(0));
+        assert!(!checker().should_check(now));
+        assert!(checker().should_check(now - 61));
     }
 
     #[test]
-    fn test_version_comparison() {
-        let current = Version::parse("0.1.0").unwrap();
-        let latest = Version::parse("0.2.0").unwrap();
-
-        assert!(latest > current);
+    fn only_newer_releases_are_updates() {
+        for (tag, update_available) in [("v0.10.0", true), ("0.2.0", false), ("v0.1.9", false)] {
+            let release = GitHubRelease {
+                tag_name: tag.to_string(),
+                prerelease: false,
+            };
+            let result = checker().compare(&release).unwrap();
+            assert_eq!(result.update_available, update_available, "{tag}");
+        }
     }
 
     #[test]
-    fn test_version_parsing_with_v_prefix() {
-        let tag_with_v = "v1.2.3";
-        let tag_without_v = "1.2.3";
-
-        let version_with_v = Version::parse(tag_with_v.trim_start_matches('v')).unwrap();
-        let version_without_v = Version::parse(tag_without_v).unwrap();
-
-        assert_eq!(version_with_v, version_without_v);
+    fn prereleases_and_other_tags_are_errors() {
+        for (tag, prerelease) in [("v1.0.0", true), ("nightly", false)] {
+            let release = GitHubRelease {
+                tag_name: tag.to_string(),
+                prerelease,
+            };
+            assert!(checker().compare(&release).is_err(), "{tag}");
+        }
     }
 }
