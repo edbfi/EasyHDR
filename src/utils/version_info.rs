@@ -23,9 +23,10 @@ fn file_description(path: &Path) -> Option<String> {
     use windows::Win32::Storage::FileSystem::{GetFileVersionInfoSizeW, GetFileVersionInfoW};
     use windows::core::HSTRING;
 
-    // For files that do not list their languages: US English as Unicode and Windows-1252, and
+    // Tried before the languages that the file lists: US English as Unicode and Windows-1252, and
     // language neutral
-    const COMMON_LANGUAGES: [[u16; 2]; 3] = [[0x0409, 0x04B0], [0x0409, 0x04E4], [0x0000, 0x04B0]];
+    const PREFERRED_LANGUAGES: [[u16; 2]; 3] =
+        [[0x0409, 0x04B0], [0x0409, 0x04E4], [0x0000, 0x04B0]];
 
     let path = HSTRING::from(path);
     // SAFETY: `path` is null-terminated.
@@ -41,9 +42,9 @@ fn file_description(path: &Path) -> Option<String> {
     let listed = query(&info, "\\VarFileInfo\\Translation", size_of::<u16>()).unwrap_or_default();
     let (listed, _) = listed.as_chunks::<2>();
 
-    listed
+    PREFERRED_LANGUAGES
         .iter()
-        .chain(&COMMON_LANGUAGES)
+        .chain(listed)
         .find_map(|[language, code_page]| {
             let key = format!("\\StringFileInfo\\{language:04X}{code_page:04X}\\FileDescription");
             // Strings have a length in UTF-16 units

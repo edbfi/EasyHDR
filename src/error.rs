@@ -281,7 +281,16 @@ mod tests {
 
     #[test]
     fn test_user_friendly_messages() {
-        let message = get_user_friendly_error(&EasyHdrError::HdrNotSupported);
-        assert!(message.contains("display doesn't support HDR"));
+        let cause = || StringError::new("cause");
+        for (error, advice) in [
+            (EasyHdrError::HdrNotSupported, "display doesn't support HDR"),
+            (EasyHdrError::HdrControlFailed(cause()), "display drivers"),
+            (EasyHdrError::DriverError(cause()), "display drivers"),
+            (EasyHdrError::ProcessMonitorError(cause()), "restarting"),
+            (EasyHdrError::ConfigError(cause()), "write permissions"),
+        ] {
+            let message = get_user_friendly_error(&error);
+            assert!(message.contains(advice), "{error}: {message}");
+        }
     }
 }
