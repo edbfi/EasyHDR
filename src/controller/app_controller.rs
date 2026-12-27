@@ -456,11 +456,13 @@ impl AppController {
         }
         if let Some(connected) = pending.wait_for_more_than {
             self.refresh_or_keep_displays();
-            if self.hdr.hdr_capable_count() <= connected {
-                pending.at = now + RETRY_DELAY;
-                self.pending_switch = Some(pending);
-                return;
+            if self.hdr.hdr_capable_count() > connected {
+                // Windows may still be restoring the HDR mode of the display
+                pending.wait_for_more_than = None;
             }
+            pending.at = now + RETRY_DELAY;
+            self.pending_switch = Some(pending);
+            return;
         }
         self.switch_hdr(pending.enable, pending.retries_left);
         self.send_state_update();
@@ -2287,6 +2289,7 @@ mod tests {
 
             hdr.edit(|display| display.disconnected = false);
             controller.run_pending_switch(Instant::now() + 2 * RETRY_DELAY);
+            controller.run_pending_switch(Instant::now() + 3 * RETRY_DELAY);
             assert_eq!(hdr.active(), [false; 2]);
         }
     }
@@ -2300,6 +2303,7 @@ mod tests {
 
         hdr.edit(|display| display.disconnected = false);
         controller.run_pending_switch(Instant::now() + RETRY_DELAY);
+        controller.run_pending_switch(Instant::now() + 2 * RETRY_DELAY);
         assert_eq!(hdr.active(), [true; 2]);
     }
 

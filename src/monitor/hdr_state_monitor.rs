@@ -15,6 +15,8 @@ use tracing::{debug, info, warn};
 #[cfg(windows)]
 use crate::error::EasyHdrError;
 #[cfg(windows)]
+use crate::hdr::DisplayTarget;
+#[cfg(windows)]
 use tracing::error;
 
 #[cfg(windows)]
@@ -52,7 +54,7 @@ pub enum HdrStateEvent {
     Disabled,
     /// Display configuration changed - HDR-capable displays added or removed
     ///
-    /// This event is sent when the number of HDR-capable displays changes,
+    /// This event is sent when the set of HDR-capable displays changes,
     /// allowing the application to refresh its display cache and enable HDR
     /// toggling if displays become available after startup.
     DisplayConfigurationChanged {
@@ -224,21 +226,14 @@ impl HdrStateMonitor {
             .collect();
 
         // Create shared state for window procedure
-        // Get initial HDR-capable count for change detection
-        let initial_hdr_count = self
-            .hdr_controller
-            .lock()
-            .get_display_cache()
-            .iter()
-            .filter(|d| d.supports_hdr)
-            .count();
+        let initial_hdr_displays = hdr_capable_displays(&self.hdr_controller.lock());
 
         let monitor_state = Arc::new(MonitorState {
             hdr_controller: self.hdr_controller.clone(),
             cached_hdr_state: self.cached_hdr_state.clone(),
             event_sender: self.event_sender.clone(),
             recheck_count: Arc::new(Mutex::new(0)),
-            cached_hdr_capable_count: Arc::new(Mutex::new(initial_hdr_count)),
+            cached_hdr_displays: Arc::new(Mutex::new(initial_hdr_displays)),
             // None means never refreshed, allowing immediate first refresh
             last_display_refresh: Arc::new(Mutex::new(None)),
         });
@@ -319,8 +314,9 @@ struct MonitorState {
     cached_hdr_state: Arc<Mutex<bool>>,
     event_sender: mpsc::SyncSender<HdrStateEvent>,
     recheck_count: Arc<Mutex<u32>>, // Counter for remaining rechecks
-    /// Cached count of HDR-capable displays for change detection
-    cached_hdr_capable_count: Arc<Mutex<usize>>,
+    /// HDR-capable displays found last, for change detection. Comparing their number is not
+    /// enough: Win+P can replace one display by another.
+    cached_hdr_displays: Arc<Mutex<Vec<DisplayTarget>>>,
     /// Last time display configuration was refreshed (for debouncing)
     /// `None` means never refreshed, allowing immediate first refresh
     last_display_refresh: Arc<Mutex<Option<std::time::Instant>>>,
@@ -459,14 +455,20 @@ fn stop_periodic_rechecks(hwnd: HWND) {
     });
 }
 
+#[cfg(windows)]
+fn hdr_capable_displays(controller: &HdrController) -> Vec<DisplayTarget> {
+    let displays = controller.get_display_cache().iter();
+    displays.filter(|d| d.supports_hdr).cloned().collect()
+}
+
 // Debounce interval for display re-enumeration (milliseconds)
 #[cfg(windows)]
 const DISPLAY_REFRESH_DEBOUNCE_MS: u64 = 1000;
 
 /// Check if display configuration has changed (HDR displays added/removed)
 ///
-/// Re-enumerates displays and compares HDR-capable count with cached value.
-/// Sends `DisplayConfigurationChanged` event if count changed.
+/// Re-enumerates displays and sends a `DisplayConfigurationChanged` event if the HDR-capable
+/// ones are not the same as before.
 ///
 /// Uses debouncing to prevent excessive API calls during rapid display changes.
 #[cfg(windows)]
@@ -493,19 +495,16 @@ fn check_display_configuration_change() {
                 return;
             }
 
-            let new_hdr_count = controller
-                .get_display_cache()
-                .iter()
-                .filter(|d| d.supports_hdr)
-                .count();
+            let hdr_displays = hdr_capable_displays(&controller);
+            let new_hdr_count = hdr_displays.len();
             drop(controller);
 
             // Update last refresh time
             *state.last_display_refresh.lock() = Some(std::time::Instant::now());
 
-            // Check if HDR-capable count changed
-            let mut cached_count = state.cached_hdr_capable_count.lock();
-            if new_hdr_count == *cached_count {
+            // Check if the HDR-capable displays changed
+            let mut cached_displays = state.cached_hdr_displays.lock();
+            if hdr_displays == *cached_displays {
                 debug!(
                     "Display configuration unchanged: {} HDR-capable displays",
                     new_hdr_count
@@ -513,9 +512,10 @@ fn check_display_configuration_change() {
             } else {
                 info!(
                     "Display configuration changed: HDR-capable displays {} -> {}",
-                    *cached_count, new_hdr_count
+                    cached_displays.len(),
+                    new_hdr_count
                 );
-                *cached_count = new_hdr_count;
+                *cached_displays = hdr_displays;
 
                 // Send event
                 let event = HdrStateEvent::DisplayConfigurationChanged {
@@ -624,7 +624,7 @@ mod tests {
             cached_hdr_state: Arc::new(Mutex::new(false)),
             event_sender: tx,
             recheck_count: Arc::new(Mutex::new(0)),
-            cached_hdr_capable_count: Arc::new(Mutex::new(0)),
+            cached_hdr_displays: Arc::new(Mutex::new(Vec::new())),
             last_display_refresh: Arc::new(Mutex::new(None)),
         };
 
@@ -647,7 +647,7 @@ mod tests {
                 cached_hdr_state: Arc::new(Mutex::new(current_state)),
                 event_sender: mpsc::sync_channel(32).0,
                 recheck_count: Arc::new(Mutex::new(0)),
-                cached_hdr_capable_count: Arc::new(Mutex::new(0)),
+                cached_hdr_displays: Arc::new(Mutex::new(Vec::new())),
                 last_display_refresh: Arc::new(Mutex::new(None)),
             })));
             unsafe {
