@@ -121,7 +121,7 @@ fn list_item(app: &MonitoredApp) -> AppListItem {
         display_name: app.display_name().into(),
         exe_path: exe_path.into(),
         enabled: app.is_enabled(),
-        icon: icons::to_image(app.icon_data().as_deref(), app.display_name()),
+        icon: icons::to_image(app.icon_data(), app.display_name()),
         app_type: app_type.into(),
     }
 }
