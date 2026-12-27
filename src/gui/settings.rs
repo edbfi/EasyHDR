@@ -47,18 +47,22 @@ fn apply(window: &MainWindow, controller: &SharedController) {
     let mut values = preferences.get_values();
 
     let auto_start = read_config(controller, |config| config.preferences.auto_start);
-    if values.auto_start != auto_start
-        && let Err(e) = platform::set_auto_start(values.auto_start)
-    {
+    let changes_auto_start = values.auto_start != auto_start;
+    if changes_auto_start && let Err(e) = platform::set_auto_start(values.auto_start) {
         warn!("Failed to change auto-start: {e}");
         show_error(window, &format!("Nothing was changed. {}", reason(&e)));
         values.auto_start = auto_start;
-        preferences.set_values(values.clone());
+        preferences.set_values(values);
+        return;
     }
 
     if let Err(e) = save(controller, &values) {
         warn!("Failed to save settings: {e}");
         show_error(window, &not_saved(&e));
+        // Windows would remember it, unlike EasyHDR
+        if changes_auto_start && let Err(e) = platform::set_auto_start(auto_start) {
+            warn!("Failed to restore auto-start: {e}");
+        }
     }
 }
 

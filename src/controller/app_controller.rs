@@ -761,6 +761,8 @@ mod tests {
         fixture.hdr.0.lock()[1].active = true;
         fixture.run_pending_switch_after(RETRY_DELAY);
         assert!(fixture.hdr.active()[1]);
+        fixture.controller.finish();
+        assert!(fixture.hdr.active()[1]);
     }
 
     #[test]

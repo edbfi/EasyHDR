@@ -122,9 +122,16 @@ impl HdrSwitch {
 
     /// Switch HDR off now if that is still to come, because there will be no later.
     pub fn finish(&mut self) {
-        if self.pending.take_if(|pending| !pending.enable).is_some() {
-            self.switch(false, 0);
+        let Some(pending) = self.pending.take_if(|pending| !pending.enable) else {
+            return;
+        };
+        if let Some(connected) = pending.wait_for_more_than {
+            self.refresh_displays();
+            if self.hdr.hdr_capable_count() <= connected {
+                return;
+            }
         }
+        self.switch(false, 0);
     }
 
     /// Bring HDR into the wanted state on every display, scheduling a retry if that fails.

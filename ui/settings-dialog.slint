@@ -121,6 +121,7 @@ export component SettingsDialog inherits DialogFrame {
                         text: "Wrong or missing app icons?";
                         hint: Preferences.icon-reload == IconReload.running ? "Reading the icons of your apps…"
                             : Preferences.icon-reload == IconReload.done ? "Icons reloaded"
+                            : Preferences.icon-reload == IconReload.failed ? "The icons could not be read"
                             : "";
                         action: "Reload icons";
                         enabled: Preferences.icon-reload != IconReload.running;

@@ -61,12 +61,9 @@ pub(super) fn describe(
             "All apps in your list are switched off.".to_string()
         }
         (false, []) => "It switches on when one of your apps starts.".to_string(),
-        (false, [name]) => format!("{name} is running, but HDR is switched off in Windows."),
+        (false, [name]) => format!("{name} is running, but HDR is off."),
         (false, running) => {
-            format!(
-                "{} are running, but HDR is switched off in Windows.",
-                join(running)
-            )
+            format!("{} are running, but HDR is off.", join(running))
         }
     };
     let reason = match (hdr_on, running) {
@@ -137,11 +134,11 @@ mod tests {
     fn a_running_app_without_hdr_is_explained() {
         assert_eq!(
             describe_with(false, true, &["Enshrouded"]).1,
-            "Enshrouded is running, but HDR is switched off in Windows."
+            "Enshrouded is running, but HDR is off."
         );
         assert_eq!(
             describe_with(false, true, &["A", "B"]).1,
-            "A and B are running, but HDR is switched off in Windows."
+            "A and B are running, but HDR is off."
         );
         assert_eq!(
             describe_with(false, false, &["Enshrouded"]).0,

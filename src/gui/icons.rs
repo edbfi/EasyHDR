@@ -1,8 +1,6 @@
 //! Application icons: conversion for Slint, memory use while hidden, and reloading
 
-use super::{
-    SharedController, app_list, platform, read_config, reason, settings, update_config, with_window,
-};
+use super::{SharedController, app_list, platform, read_config, update_config, with_window};
 use crate::{IconReload, MainWindow, Preferences};
 use easyhdr::config::{ConfigManager, MonitoredApp};
 use easyhdr::error::Result;
@@ -112,11 +110,7 @@ fn show_read(window: &MainWindow, controller: &SharedController, result: Result<
     let preferences = window.global::<Preferences>();
     if let Err(e) = result {
         warn!("Failed to reload icons: {e}");
-        settings::show_error(
-            window,
-            &format!("The icons could not be reloaded: {}", reason(&e)),
-        );
-        preferences.set_icon_reload(IconReload::Idle);
+        preferences.set_icon_reload(IconReload::Failed);
         return;
     }
     // With the window hidden in the meantime, the icons are loaded once it returns

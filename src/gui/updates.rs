@@ -35,10 +35,12 @@ pub(super) fn connect(window: &MainWindow, controller: &SharedController) {
 
     let controller = controller.clone();
     updates.on_check(with_window(window, move |window| {
+        settings::show_error(window, "");
         window.global::<Updates>().set_state(UpdateState::Checking);
         check_in_background(window, &controller, Trigger::Button, Duration::ZERO);
     }));
     updates.on_open_download_page(with_window(window, |window| {
+        settings::show_error(window, "");
         if let Err(e) = platform::open_url(RELEASES_URL) {
             warn!("Failed to open the download page: {e}");
             settings::show_error(
