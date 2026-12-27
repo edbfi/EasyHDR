@@ -175,13 +175,13 @@ fn extract_package_info(
     let package_family_name = package_id
         .FamilyName()
         .map_err(|e| EasyHdrError::UwpEnumerationError(Box::new(e)))?
-        .to_string();
+        .to_string_lossy();
 
     // Get display name
     let display_name = package
         .DisplayName()
         .map_err(|e| EasyHdrError::UwpEnumerationError(Box::new(e)))?
-        .to_string();
+        .to_string_lossy();
 
     // Skip packages with empty display names (typically system packages)
     if display_name.is_empty() {
@@ -192,7 +192,7 @@ fn extract_package_info(
     let publisher_display_name = package
         .PublisherDisplayName()
         .map_err(|e| EasyHdrError::UwpEnumerationError(Box::new(e)))?
-        .to_string();
+        .to_string_lossy();
 
     // Get logo stream reference using AppListEntry API
     // This is the recommended approach that automatically handles scale variants
