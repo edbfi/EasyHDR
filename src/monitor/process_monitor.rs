@@ -31,6 +31,13 @@ use windows::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFOR
 use crate::config::MonitoredApp;
 use crate::error::{EasyHdrError, Result};
 
+/// Windows processes that run with the identity of a package they work for.
+///
+/// `dllhost`, for example, stays around for as long as Explorer uses the context menu extension
+/// of Notepad, so it does not mean that the app itself is running.
+#[cfg(windows)]
+const PACKAGE_HOST_PROCESSES: [&str; 3] = ["backgroundtaskhost", "dllhost", "runtimebroker"];
+
 /// Identifier for a monitored application
 ///
 /// Distinguishes between Win32 desktop applications and UWP applications.
@@ -293,7 +300,10 @@ impl ProcessMonitor {
                 if let Some(name) = extract_process_name(&entry.szExeFile) {
                     let exe_name = extract_filename_without_extension(&name);
 
-                    if watches_packages && let Some(package) = self.lookup_package(pid, &exe_name) {
+                    if watches_packages
+                        && !PACKAGE_HOST_PROCESSES.contains(&exe_name.as_str())
+                        && let Some(package) = self.lookup_package(pid, &exe_name)
+                    {
                         if let Some(family_name) = &package.family_name {
                             let app_id = AppIdentifier::Uwp(family_name.clone());
                             if watched.contains(&app_id) {

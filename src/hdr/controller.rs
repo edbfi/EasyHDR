@@ -33,13 +33,12 @@ pub trait HdrControl: Send {
     /// Number of HDR-capable displays found by the last enumeration.
     fn hdr_capable_count(&self) -> usize;
 
-    /// Whether HDR is currently active on any HDR-capable display.
-    fn is_hdr_active(&self) -> bool;
+    /// Number of HDR-capable displays on which HDR is currently active.
+    fn hdr_active_count(&self) -> Result<usize>;
 
     /// Switch HDR on every HDR-capable display found by the last `refresh`.
     ///
-    /// Enabling succeeds if at least one display was switched. Disabling fails if any display
-    /// rejected the change, because HDR is then still active.
+    /// Fails if there is none or if any of them rejected the change.
     fn set_hdr(&mut self, enable: bool) -> Result<()>;
 }
 
@@ -53,17 +52,19 @@ impl HdrControl for HdrController {
         self.display_cache.iter().filter(|d| d.supports_hdr).count()
     }
 
-    fn is_hdr_active(&self) -> bool {
-        self.detect_current_hdr_state()
+    fn hdr_active_count(&self) -> Result<usize> {
+        self.display_cache
+            .iter()
+            .filter(|display| display.supports_hdr)
+            .try_fold(0, |count, display| {
+                Ok(count + usize::from(self.is_hdr_enabled(display)?))
+            })
     }
 
     fn set_hdr(&mut self, enable: bool) -> Result<()> {
         let results = self.set_hdr_global(enable)?;
         if results.is_empty() {
             return Err(crate::error::EasyHdrError::HdrNotSupported);
-        }
-        if enable && results.iter().any(|(_, result)| result.is_ok()) {
-            return Ok(());
         }
         results.into_iter().try_for_each(|(_, result)| result)
     }
@@ -87,8 +88,8 @@ impl HdrControl for NullHdrControl {
         1
     }
 
-    fn is_hdr_active(&self) -> bool {
-        self.active
+    fn hdr_active_count(&self) -> Result<usize> {
+        Ok(self.active.into())
     }
 
     fn set_hdr(&mut self, enable: bool) -> Result<()> {
@@ -209,7 +210,7 @@ impl HdrController {
     pub fn enumerate_displays(&mut self) -> Result<Vec<DisplayTarget>> {
         #[cfg(windows)]
         {
-            use tracing::{debug, info};
+            use tracing::debug;
 
             let mut path_count: u32 = 0;
             let mut mode_count: u32 = 0;
@@ -264,7 +265,7 @@ impl HdrController {
                 }
             }
 
-            info!(
+            debug!(
                 "Successfully queried display configuration: {} active paths",
                 path_count
             );
@@ -311,7 +312,7 @@ impl HdrController {
                 self.display_cache.push(target);
             }
 
-            info!(
+            debug!(
                 "Enumerated {} display targets ({} HDR-capable)",
                 self.display_cache.len(),
                 self.display_cache.iter().filter(|d| d.supports_hdr).count()
