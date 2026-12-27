@@ -53,10 +53,8 @@ impl IconStore {
 
     /// Keep the icon of a new application, or read it from its executable if there is none yet.
     pub fn add(&self, app: &MonitoredApp, icon: Option<Icon>) {
-        if let Some(icon) = icon {
+        if let Some(icon) = icon.or_else(|| extract(app)) {
             self.keep(app.id(), icon);
-        } else {
-            self.extract(app);
         }
     }
 
@@ -87,7 +85,9 @@ impl IconStore {
         self.loaded.lock().extend(restored);
 
         for app in self.missing(apps) {
-            self.extract(app);
+            if let Some(icon) = extract(app) {
+                self.keep(app.id(), icon);
+            }
         }
     }
 
@@ -115,9 +115,9 @@ impl IconStore {
             let logo = packages
                 .iter()
                 .find(|package| package.package_family_name == app.package_family_name)
-                .and_then(|package| package.logo_stream.as_ref());
+                .and_then(|package| crate::uwp::load_logo(package.logo_stream.as_ref()?));
             if let Some(logo) = logo {
-                self.keep(app.id, crate::uwp::load_logo(logo));
+                self.keep(app.id, logo);
             } else {
                 debug!("No icon found for {}", app.display_name);
             }
@@ -132,7 +132,7 @@ impl IconStore {
         let mut renewed = 0;
         for app in apps {
             let icon = match app {
-                MonitoredApp::Win32(app) => executable::extract_icon(&app.exe_path),
+                MonitoredApp::Win32(_) => extract(app),
                 MonitoredApp::Uwp(app) => store_icons.get(&app.package_family_name).cloned(),
             };
             if let Some(icon) = icon {
@@ -163,19 +163,6 @@ impl IconStore {
         })
     }
 
-    /// Read the icon of an application from its executable, if it has one.
-    fn extract(&self, app: &MonitoredApp) {
-        let MonitoredApp::Win32(app) = app else {
-            return;
-        };
-        if let Some(icon) = executable::extract_icon(&app.exe_path) {
-            self.keep(app.id, icon);
-        } else {
-            // Not on the disk, because the executable may be there again the next time
-            self.loaded.lock().insert(app.id, Icon::placeholder());
-        }
-    }
-
     /// Keep an icon in memory and on the disk.
     fn keep(&self, id: Uuid, icon: Icon) {
         if let Err(e) = self.cache.save_icon(id, &icon) {
@@ -185,12 +172,19 @@ impl IconStore {
     }
 }
 
+/// The icon from the executable of an application, if it has one
+fn extract(app: &MonitoredApp) -> Option<Icon> {
+    match app {
+        MonitoredApp::Win32(app) => executable::extract_icon(&app.exe_path),
+        MonitoredApp::Uwp(_) => None,
+    }
+}
+
 #[cfg(test)]
 #[expect(clippy::unwrap_used)]
 mod tests {
     use super::*;
     use crate::config::{UwpApp, Win32App};
-    use std::path::Path;
 
     fn icon(value: u8) -> Icon {
         Icon::from_rgba(&[value; Icon::BYTES]).unwrap()
@@ -198,29 +192,6 @@ mod tests {
 
     fn store_app(name: &str) -> MonitoredApp {
         MonitoredApp::Uwp(UwpApp::new(name, format!("{name}_123"), "App"))
-    }
-
-    /// A program whose executable is out of reach
-    fn unplugged(dir: &Path) -> MonitoredApp {
-        MonitoredApp::Win32(Win32App {
-            id: Uuid::new_v4(),
-            display_name: "Unplugged".to_string(),
-            exe_path: dir.join("missing.exe"),
-            process_name: "missing".to_string(),
-            enabled: true,
-        })
-    }
-
-    /// Saved, it would seem newer than the executable, and stay for good.
-    #[test]
-    fn the_placeholder_is_not_saved() {
-        let dir = tempfile::tempdir().unwrap();
-        let store = IconStore::new(dir.path());
-        let app = unplugged(dir.path());
-        store.load(std::slice::from_ref(&app));
-
-        assert_eq!(store.get(app.id()), Some(Icon::placeholder()));
-        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
     }
 
     #[test]
@@ -253,11 +224,14 @@ mod tests {
     fn renewed_icons_replace_those_on_the_disk() {
         let dir = tempfile::tempdir().unwrap();
         let store = IconStore::new(dir.path());
-        let apps = [
-            store_app("Photos"),
-            store_app("Halo"),
-            unplugged(dir.path()),
-        ];
+        let unplugged = MonitoredApp::Win32(Win32App {
+            id: Uuid::new_v4(),
+            display_name: "Unplugged".to_string(),
+            exe_path: dir.path().join("missing.exe"),
+            process_name: "missing".to_string(),
+            enabled: true,
+        });
+        let apps = [store_app("Photos"), store_app("Halo"), unplugged];
         for app in &apps {
             store.add(app, Some(icon(1)));
         }

@@ -161,7 +161,7 @@ mod tests {
         assert_eq!(cache.load_icon(app_id, None).unwrap(), Some(icon(128)));
     }
 
-    /// Such icons used to be replaced by the placeholder for good.
+    /// Such icons used to be replaced by a placeholder for good.
     #[test]
     fn load_icon_keeps_the_icon_of_an_executable_that_is_out_of_reach() {
         let (dir, cache) = test_cache();

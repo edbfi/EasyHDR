@@ -227,7 +227,7 @@ mod tests {
         let test = Fixture::new(vec![]);
         let app = MonitoredApp::Uwp(UwpApp::new("Photos", "Photos_123", "App"));
         let id = app.id();
-        let icon = Icon::placeholder();
+        let icon = Icon::from_rgba(&[7; Icon::BYTES]).unwrap();
         test.library.add_app(app, Some(icon.clone())).unwrap();
         assert_eq!(test.library.icons.get(id), Some(icon));
 

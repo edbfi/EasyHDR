@@ -558,6 +558,7 @@ fn finishing_waits_until_hdr_is_off() {
     assert_eq!(hdr.active(), [false; 2]);
     // The window and the end of the GUI event loop may both ask for it
     handle.finish();
+    drop(handle);
     event_loop.join().unwrap();
 }
 
@@ -573,6 +574,7 @@ fn nothing_switches_hdr_on_again_while_exiting() {
         generation: fixture.generation,
     };
     event_sender.send(started).unwrap();
+    drop(event_sender);
 
     fixture.controller.spawn(events).join().unwrap();
     assert_eq!(hdr.active(), [false; 2]);

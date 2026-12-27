@@ -102,7 +102,6 @@ fn main() -> Result<()> {
              Please ensure your display drivers are up to date."
         ))
     });
-    profiler.record_phase(StartupPhase::GuiDisplay);
     memory_profiler::log_usage(library.icons.usage());
 
     process_monitor.start();

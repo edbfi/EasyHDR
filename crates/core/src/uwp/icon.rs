@@ -1,7 +1,6 @@
 //! Icons of UWP packages.
 //!
-//! Package directories are protected, so icons that cannot be read are normal and become a
-//! placeholder.
+//! Package directories are protected, so icons that cannot be read are normal.
 
 use crate::error::{EasyHdrError, Result};
 use crate::icons::Icon;
@@ -11,14 +10,12 @@ use windows::Storage::Streams::{DataReader, RandomAccessStreamReference};
 
 const MAX_LOGO_BYTES: u64 = 10_000_000;
 
-/// Load a logo from a package. Returns a placeholder if that fails.
-pub fn load_logo(stream_ref: &RandomAccessStreamReference) -> Icon {
+/// Load a logo from a package, or `None` if it cannot be read.
+pub fn load_logo(stream_ref: &RandomAccessStreamReference) -> Option<Icon> {
     read(stream_ref)
         .and_then(|logo| decode(&logo))
-        .unwrap_or_else(|e| {
-            warn!("Using a placeholder for a package logo: {e}");
-            Icon::placeholder()
-        })
+        .inspect_err(|e| warn!("Failed to read a package logo: {e}"))
+        .ok()
 }
 
 fn read(stream_ref: &RandomAccessStreamReference) -> Result<Vec<u8>> {

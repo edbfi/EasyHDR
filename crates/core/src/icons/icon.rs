@@ -34,21 +34,6 @@ impl Icon {
         Self::from_rgba(image).expect("the image has the size of an icon")
     }
 
-    /// Gray square with a border, for applications whose icon cannot be loaded
-    pub fn placeholder() -> Self {
-        const BORDER: image::Rgba<u8> = image::Rgba([64, 64, 64, 255]);
-        const INTERIOR: image::Rgba<u8> = image::Rgba([128, 128, 128, 255]);
-
-        let is_edge = |position| position == 0 || position == Self::SIZE - 1;
-        Self::from_image(&RgbaImage::from_fn(Self::SIZE, Self::SIZE, |x, y| {
-            if is_edge(x) || is_edge(y) {
-                BORDER
-            } else {
-                INTERIOR
-            }
-        }))
-    }
-
     /// The pixels, row by row
     pub fn as_rgba(&self) -> &[u8; Self::BYTES] {
         &self.0
@@ -85,18 +70,6 @@ impl fmt::Debug for Icon {
 mod tests {
     use super::*;
     use proptest::prelude::*;
-
-    #[test]
-    fn placeholder_is_an_opaque_square_with_a_border() {
-        let icon = Icon::placeholder();
-        let (pixels, _) = icon.as_rgba().as_chunks::<4>();
-        let pixel = |x: usize, y: usize| pixels[y * 32 + x];
-        for (x, y) in [(0, 0), (31, 5), (5, 31)] {
-            assert_eq!(pixel(x, y), [64, 64, 64, 255]);
-        }
-        assert_eq!(pixel(1, 1), [128, 128, 128, 255]);
-        assert_eq!(pixel(30, 30), [128, 128, 128, 255]);
-    }
 
     #[test]
     fn images_are_scaled_to_the_icon_size() {

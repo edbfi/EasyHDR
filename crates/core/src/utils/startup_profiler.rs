@@ -26,8 +26,6 @@ pub enum StartupPhase {
     AppControllerInit,
     /// GUI controller creation
     GuiControllerInit,
-    /// GUI window display
-    GuiDisplay,
     /// Application fully initialized
     AppReady,
 }
@@ -45,7 +43,6 @@ impl StartupPhase {
             Self::ProcessMonitorInit => "Process Monitor Init",
             Self::AppControllerInit => "App Controller Init",
             Self::GuiControllerInit => "GUI Controller Init",
-            Self::GuiDisplay => "GUI Display",
             Self::AppReady => "Application Ready",
         }
     }
