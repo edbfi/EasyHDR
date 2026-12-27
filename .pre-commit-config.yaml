@@ -55,7 +55,7 @@ repos:
 
   # Shared edbfi CI policy hooks
   - repo: https://github.com/edbfi/edbfi-ci
-    rev: 92cafe1bbed1ae6dccb70188c33a0dfa5d776b1c  # Pilot the isolated uv hook before tagging
+    rev: 92cafe1bbed1ae6dccb70188c33a0dfa5d776b1c  # frozen: v0.2.0
     hooks:
       - id: privileged-jobs
 
