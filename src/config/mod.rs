@@ -1,8 +1,6 @@
-//! Configuration management module
-//!
-//! Handles loading, saving, and managing application configuration.
-//! Provides persistent storage with atomic writes to prevent corruption.
+//! Application configuration: the data model, its file on disk and the icons of its apps.
 
+mod icons;
 pub mod manager;
 pub mod models;
 

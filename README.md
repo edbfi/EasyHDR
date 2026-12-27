@@ -58,6 +58,7 @@ The application uses Windows Display Configuration APIs to control HDR state, wi
 6. Minimize to system tray
 
 Configuration is stored at `%APPDATA%\EasyHDR\config.json` and saved automatically.
+If EasyHDR cannot read all of it, it keeps a copy as `config.json.bak` in the same folder before saving again.
 
 ## First Time Setup
 
