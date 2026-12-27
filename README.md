@@ -38,7 +38,7 @@ A lightweight Windows utility that automatically enables HDR when you launch con
 
 ## How It Works
 
-EasyHDR checks the list of running processes every 100 ms on Windows 11 build 26100.4770 and later, and every 250 ms on older versions, where the check takes more CPU time. It does not check at all while no application is enabled. When a configured application starts, HDR is enabled on all capable displays. When the last monitored application closes, HDR is disabled, but not within 500 ms of the last switch, so that an application that restarts quickly does not make the displays flicker.
+EasyHDR checks the list of running processes every 100 ms on Windows 11 build 26100.4770 and later, and every 250 ms on older versions, where the check takes more CPU time. It does not check at all while no application is enabled. When a configured application starts, HDR is enabled on all capable displays. When the last monitored application closes, HDR is disabled 500 ms later, so that an application that restarts quickly does not make the displays flicker.
 
 The application uses Windows Display Configuration APIs to control HDR state, with version-specific implementations for Windows 10, Windows 11, and Windows 11 24H2+.
 

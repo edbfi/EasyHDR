@@ -74,10 +74,11 @@ impl ProcessSource for ProcessList {
             result => result?,
         };
 
-        // SAFETY: every byte of a `u64` is a valid `u8`.
-        let (_, bytes, _) = unsafe { self.buffer.align_to::<u8>() };
-        let base = self.buffer.as_ptr().addr();
-        let processes = parse(&bytes[..length], base, self.kind.layout());
+        let start = self.buffer.as_ptr();
+        // SAFETY: `query` makes sure that the buffer is at least `length` bytes long, and every
+        // byte of a `u64` is a valid `u8`.
+        let list = unsafe { std::slice::from_raw_parts(start.cast::<u8>(), length) };
+        let processes = parse(list, start.addr(), self.kind.layout());
         if processes.is_err() {
             // If this was a basic list, the next scan does without it
             self.kind = ListKind::Full;
@@ -121,7 +122,12 @@ impl ProcessList {
                 status
                     .ok()
                     .map_err(|e| EasyHdrError::ProcessMonitorError(Box::new(e)))?;
-                return Ok(length.min(size));
+                if length > size {
+                    return Err(EasyHdrError::ProcessMonitorError(StringError::new(
+                        "The list of processes is longer than the buffer",
+                    )));
+                }
+                return Ok(length);
             }
 
             // Leave room for processes that start in the meantime

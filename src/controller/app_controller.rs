@@ -104,7 +104,9 @@ impl AppController {
 
         let mut controller = controller.lock();
         match event {
-            Ok(AppEvent::Process(event)) => controller.handle_process_event(event, Instant::now()),
+            Ok(AppEvent::Process { event, generation }) => {
+                controller.handle_process_event(event, generation, Instant::now());
+            }
             Ok(AppEvent::HdrState(event)) => controller.handle_hdr_state_event(event),
             Ok(AppEvent::SwitchScheduled) | Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => return false,
@@ -114,11 +116,15 @@ impl AppController {
     }
 
     /// Switch HDR on when the first monitored app starts, and off when the last one stops.
-    fn handle_process_event(&mut self, event: ProcessEvent, now: Instant) {
+    /// `generation` is the one of the watch list that led to the event.
+    fn handle_process_event(&mut self, event: ProcessEvent, generation: u64, now: Instant) {
         match event {
             ProcessEvent::Started(app) => {
-                if !self.watch_list.current().identifiers.contains(&app) {
-                    debug!("Ignoring start of unmonitored application: {app}");
+                // The monitor announces all running apps again after the list has changed. The app
+                // may have stopped since this event, which would then not be reported.
+                let watched = self.watch_list.current();
+                if watched.generation != generation || !watched.identifiers.contains(&app) {
+                    debug!("Ignoring start of {app}, which the watch list has changed since");
                     return;
                 }
                 let was_idle = self.active_apps.is_empty();
@@ -376,21 +382,22 @@ mod tests {
         }
 
         fn start(&mut self, app: AppIdentifier) {
-            self.controller
-                .handle_process_event(ProcessEvent::Started(app), Instant::now());
+            self.handle(ProcessEvent::Started(app), Instant::now());
+        }
+
+        fn handle(&mut self, event: ProcessEvent, now: Instant) {
+            let generation = self.watch_list.current().generation;
+            self.controller.handle_process_event(event, generation, now);
         }
 
         /// Stop an app within the debounce window
         fn stop(&mut self, app: AppIdentifier) {
-            self.controller
-                .handle_process_event(ProcessEvent::Stopped(app), Instant::now());
+            self.handle(ProcessEvent::Stopped(app), Instant::now());
         }
 
         fn stop_after_debounce(&mut self, app: AppIdentifier) {
-            self.controller.handle_process_event(
-                ProcessEvent::Stopped(app),
-                Instant::now() + DISABLE_DEBOUNCE,
-            );
+            self.stop(app);
+            self.run_pending_switch_after(DISABLE_DEBOUNCE);
         }
 
         fn run_pending_switch_after(&mut self, delay: Duration) {
@@ -448,6 +455,8 @@ mod tests {
             (true, "Calculator"),
             (true, "Display name of app, Calculator"),
             (true, "Display name of app"),
+            // Until the debounce time is over
+            (true, ""),
             (false, ""),
         ];
         assert_eq!(states, expected.map(|(on, apps)| (on, apps.to_string())));
@@ -731,17 +740,19 @@ mod tests {
             events,
             ..
         } = Fixture::new(vec![win32_app("app")]);
+        let generation = controller.watch_list.current().generation;
         AppController::spawn_event_loop(Arc::new(Mutex::new(controller)), events);
         let send = |event| event_sender.send(event).unwrap();
         let next_state = || states.recv_timeout(TIMEOUT).unwrap();
 
-        send(AppEvent::Process(ProcessEvent::Started(win32("app"))));
+        let process = |event| AppEvent::Process { event, generation };
+        send(process(ProcessEvent::Started(win32("app"))));
         assert!(next_state().hdr_enabled);
         send(AppEvent::HdrState(HdrStateEvent::Disabled));
         assert!(!next_state().hdr_enabled);
 
         // Within the debounce window, so the event loop also has to do the delayed switch
-        send(AppEvent::Process(ProcessEvent::Stopped(win32("app"))));
+        send(process(ProcessEvent::Stopped(win32("app"))));
         assert_eq!(next_state().active_apps, Vec::<String>::new());
         next_state();
         assert_eq!(hdr.active(), [false; 2]);
@@ -832,5 +843,29 @@ mod tests {
 
         fixture.controller.toggle_app_enabled(id, false).unwrap();
         assert!(fixture.controller.hdr.pending_at().is_some());
+    }
+
+    /// Its end would never be reported if the app stopped before it was enabled again.
+    #[test]
+    fn start_from_before_the_app_was_disabled_and_enabled_is_ignored() {
+        let temp_dir = create_test_dir();
+        let _guard = AppdataGuard::new(&temp_dir);
+        let app = win32_app("app");
+        let id = *app.id();
+        let mut fixture = Fixture::new(vec![app]);
+        let outdated = fixture.watch_list.current().generation;
+        for enabled in [false, true] {
+            fixture.controller.toggle_app_enabled(id, enabled).unwrap();
+        }
+
+        let started = ProcessEvent::Started(win32("app"));
+        fixture
+            .controller
+            .handle_process_event(started, outdated, Instant::now());
+        assert_eq!(fixture.hdr.active(), [false; 2]);
+
+        // The monitor announces it again if it still runs
+        fixture.start(win32("app"));
+        assert_eq!(fixture.hdr.active(), [true; 2]);
     }
 }

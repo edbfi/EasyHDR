@@ -57,7 +57,7 @@ fn start_monitor(apps: &[MonitoredApp]) -> mpsc::Receiver<AppEvent> {
 fn wait_for(events: &mpsc::Receiver<AppEvent>, expected: &ProcessEvent) -> bool {
     let deadline = Instant::now() + TIMEOUT;
     while let Ok(event) = events.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
-        if event == AppEvent::Process(expected.clone()) {
+        if matches!(event, AppEvent::Process { event, .. } if event == *expected) {
             return true;
         }
     }

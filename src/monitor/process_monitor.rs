@@ -112,7 +112,10 @@ impl ProcessMonitor {
         );
         for event in events {
             debug!("Reporting {event:?}");
-            if let Err(e) = self.event_sender.send(AppEvent::Process(event)) {
+            if let Err(e) = self.event_sender.send(AppEvent::Process {
+                event,
+                generation: watched.generation,
+            }) {
                 error!("Failed to send process event: {e}");
             }
         }
@@ -225,12 +228,18 @@ mod tests {
         })
     }
 
-    fn started(name: &str) -> AppEvent {
-        AppEvent::Process(ProcessEvent::Started(AppIdentifier::Win32(name.into())))
+    fn started(generation: u64, name: &str) -> AppEvent {
+        AppEvent::Process {
+            event: ProcessEvent::Started(AppIdentifier::Win32(name.into())),
+            generation,
+        }
     }
 
-    fn stopped(name: &str) -> AppEvent {
-        AppEvent::Process(ProcessEvent::Stopped(AppIdentifier::Win32(name.into())))
+    fn stopped(generation: u64, name: &str) -> AppEvent {
+        AppEvent::Process {
+            event: ProcessEvent::Stopped(AppIdentifier::Win32(name.into())),
+            generation,
+        }
     }
 
     fn monitor(source: &FakeSource) -> (ProcessMonitor, mpsc::Receiver<AppEvent>) {
@@ -248,7 +257,7 @@ mod tests {
         let (mut monitor, events) = monitor(&source);
         monitor.watch_list().set_apps(&[app("App", true)]);
         monitor.poll().unwrap();
-        assert_eq!(events.try_iter().collect::<Vec<_>>(), [started("app")]);
+        assert_eq!(events.try_iter().collect::<Vec<_>>(), [started(1, "app")]);
 
         source.truncate();
         for _ in 0..3 {
@@ -262,7 +271,7 @@ mod tests {
         assert_eq!(events.try_iter().count(), 0);
         source.set(&["other.exe"]);
         monitor.poll().unwrap();
-        assert_eq!(events.try_iter().collect::<Vec<_>>(), [stopped("app")]);
+        assert_eq!(events.try_iter().collect::<Vec<_>>(), [stopped(1, "app")]);
     }
 
     #[test]
@@ -275,9 +284,9 @@ mod tests {
         source.wait_for_scans(3);
 
         source.set(&["app.exe"]);
-        assert_eq!(events.recv_timeout(TIMEOUT).unwrap(), started("app"));
+        assert_eq!(events.recv_timeout(TIMEOUT).unwrap(), started(1, "app"));
         source.set(&["other.exe"]);
-        assert_eq!(events.recv_timeout(TIMEOUT).unwrap(), stopped("app"));
+        assert_eq!(events.recv_timeout(TIMEOUT).unwrap(), stopped(1, "app"));
     }
 
     #[test]
@@ -291,7 +300,7 @@ mod tests {
         assert_eq!(source.scans(), 0);
 
         watch_list.set_apps(&[app("app", true)]);
-        assert_eq!(events.recv_timeout(TIMEOUT).unwrap(), started("app"));
+        assert_eq!(events.recv_timeout(TIMEOUT).unwrap(), started(2, "app"));
 
         watch_list.set_apps(&[]);
         // A scan may have been under way
@@ -308,10 +317,10 @@ mod tests {
         let watch_list = monitor.watch_list();
         watch_list.set_apps(&[app("app1", true)]);
         monitor.start();
-        assert_eq!(events.recv_timeout(TIMEOUT).unwrap(), started("app1"));
+        assert_eq!(events.recv_timeout(TIMEOUT).unwrap(), started(1, "app1"));
 
         watch_list.set_apps(&[app("app2", true)]);
-        assert_eq!(events.recv_timeout(TIMEOUT).unwrap(), started("app2"));
+        assert_eq!(events.recv_timeout(TIMEOUT).unwrap(), started(2, "app2"));
         assert_eq!(source.scans(), 2);
     }
 
@@ -370,7 +379,7 @@ mod tests {
         monitor.poll().unwrap();
         assert_eq!(
             events.try_iter().collect::<Vec<_>>(),
-            [started(&own_name.to_lowercase())]
+            [started(1, &own_name.to_lowercase())]
         );
     }
 }

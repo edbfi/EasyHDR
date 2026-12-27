@@ -104,9 +104,13 @@ impl AppTracker {
         let mut running = HashSet::new();
 
         for process in processes {
+            // The idle process: it has no name and cannot be opened
+            if process.pid == 0 {
+                continue;
+            }
             let name = process.name.stem();
-            // The idle process cannot be opened, and the package of a host process does not count
-            let family_name = if watches_packages && process.pid != 0 && !is_package_host(name) {
+            // The package of a host process does not count
+            let family_name = if watches_packages && !is_package_host(name) {
                 self.package_family_name(process, now, &mut query_package)
             } else {
                 None

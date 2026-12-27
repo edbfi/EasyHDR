@@ -19,7 +19,12 @@ pub use watch_list::{AppIdentifier, WatchList, WatchedApps};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AppEvent {
     /// A monitored application started or stopped
-    Process(ProcessEvent),
+    Process {
+        /// What happened
+        event: ProcessEvent,
+        /// Generation of the watch list that the monitor used
+        generation: u64,
+    },
     /// The displays changed
     HdrState(HdrStateEvent),
     /// The controller itself scheduled a switch, on another thread than the one that waits

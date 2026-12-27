@@ -5,7 +5,7 @@ use crate::hdr::{HdrActivity, HdrControl};
 use std::time::{Duration, Instant};
 use tracing::{debug, error, info, warn};
 
-/// Minimum time between switching HDR and switching it off again, so that an app restarting
+/// Time between the last app stopping and HDR being switched off, so that an app that restarts
 /// quickly does not make the displays flicker.
 pub(super) const DISABLE_DEBOUNCE: Duration = Duration::from_millis(500);
 
@@ -19,8 +19,6 @@ pub(super) struct HdrSwitch {
     hdr: Box<dyn HdrControl>,
     /// Last known state
     is_on: bool,
-    /// When HDR was last switched, for debouncing
-    last_switch: Option<Instant>,
     pending: Option<PendingSwitch>,
     /// Number of displays `EasyHDR` switched to HDR and has not switched back yet
     enabled_displays: usize,
@@ -42,7 +40,6 @@ impl HdrSwitch {
         Self {
             hdr,
             is_on,
-            last_switch: None,
             pending: None,
             enabled_displays: 0,
         }
@@ -72,18 +69,11 @@ impl HdrSwitch {
         self.switch(true, SWITCH_RETRIES);
     }
 
-    /// Switch HDR off, but not within the debounce window.
+    /// Switch HDR off after the debounce time.
     ///
-    /// An application starting in the meantime cancels the delayed switch.
+    /// An application starting in the meantime cancels that.
     pub fn disable(&mut self, now: Instant) {
-        if let Some(debounced_until) = self.last_switch.map(|last| last + DISABLE_DEBOUNCE)
-            && now < debounced_until
-        {
-            debug!("HDR was switched less than {DISABLE_DEBOUNCE:?} ago, delaying HDR disable");
-            self.disable_at(debounced_until);
-        } else {
-            self.switch(false, SWITCH_RETRIES);
-        }
+        self.disable_at(now + DISABLE_DEBOUNCE);
     }
 
     /// Switch HDR off when [`Self::run_pending`] is called at `at` or later.
@@ -174,7 +164,6 @@ impl HdrSwitch {
         }
 
         info!("Switching HDR {}", on_or_off(enable));
-        self.last_switch = Some(Instant::now());
         if enable {
             // Displays missing since an earlier session still have to be switched off
             self.enabled_displays = self.enabled_displays.max(capable);
@@ -257,7 +246,8 @@ mod tests {
         switch.enable();
         assert_eq!(hdr.active(), [false, true]);
         assert!(switch.is_on());
-        switch.disable(Instant::now() + DISABLE_DEBOUNCE);
+        switch.disable(Instant::now());
+        switch.run_pending(Instant::now() + DISABLE_DEBOUNCE, false);
         assert_eq!(hdr.active(), [false, false]);
     }
 }
