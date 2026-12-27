@@ -2,7 +2,7 @@
 //! GUI.
 
 use super::hdr_switch::HdrSwitch;
-use crate::config::{AppConfig, ConfigManager, MonitoredApp, UserPreferences};
+use crate::config::{AppConfig, ConfigManager, MonitoredApp};
 use crate::error::Result;
 use crate::hdr::HdrControl;
 use crate::monitor::{AppIdentifier, HdrStateEvent, ProcessEvent, WatchState};
@@ -235,15 +235,6 @@ impl AppController {
             app.set_enabled(enabled);
         }
         self.apply_app_changes();
-        Ok(())
-    }
-
-    /// Replace the user preferences.
-    pub fn update_preferences(&mut self, preferences: UserPreferences) -> Result<()> {
-        info!("Updating user preferences");
-        self.config.write().preferences = preferences;
-        self.save_config();
-        self.apply_monitoring_interval();
         Ok(())
     }
 
@@ -721,23 +712,19 @@ mod tests {
 
     #[test]
     fn monitoring_interval_applies_immediately() {
-        let temp_dir = create_test_dir();
-        let _guard = AppdataGuard::new(&temp_dir);
-
-        let mut fixture = Fixture::new(vec![]);
+        let Fixture {
+            controller,
+            watch_state,
+            ..
+        } = Fixture::new(vec![]);
         // Values outside of the supported range can only come from an edited config file
         for (interval_ms, expected_ms) in [(700, 700), (1, 500), (60_000, 2000)] {
-            let preferences = UserPreferences {
-                monitoring_interval_ms: interval_ms,
-                ..Default::default()
-            };
-            fixture.controller.update_preferences(preferences).unwrap();
+            controller.config.write().preferences.monitoring_interval_ms = interval_ms;
+            controller.apply_monitoring_interval();
             assert_eq!(
-                fixture.watch_state.read().poll_interval,
+                watch_state.read().poll_interval,
                 Some(Duration::from_millis(expected_ms))
             );
-            let config = ConfigManager::load().unwrap();
-            assert_eq!(config.preferences.monitoring_interval_ms, interval_ms);
         }
     }
 
