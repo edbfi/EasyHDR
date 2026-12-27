@@ -68,7 +68,7 @@ repos:
         entry: cargo fmt --all -- --check
         language: system
         pass_filenames: false
-        files: (\.rs$|^Cargo\.toml$|^(rustfmt|rust-toolchain)\.toml$)
+        files: (\.rs$|(^|/)Cargo\.toml$|^(rustfmt|rust-toolchain)\.toml$)
 
       # Commit-stage: clippy. On Windows host run native; on other hosts (dev convenience) fall back to cargo-xwin against the MSVC target.
       - id: cargo-clippy
@@ -76,10 +76,10 @@ repos:
         entry: bash -c 'if [ "$OS" = "Windows_NT" ]; then cargo clippy --locked --all-targets --all-features -- -D warnings; else cargo xwin clippy --locked --target x86_64-pc-windows-msvc --all-targets --all-features -- -D warnings; fi'
         language: system
         pass_filenames: false
-        files: (\.rs$|^Cargo\.(toml|lock)$|^rust-toolchain\.toml$|^ui/.*\.slint$|^assets/.*\.ico$)
+        files: (\.rs$|(^|/)Cargo\.(toml|lock)$|^rust-toolchain\.toml$|^ui/.*\.slint$|^assets/.*\.ico$)
 
       # Push-stage: library and GUI tests on Windows; check-only on non-Windows hosts.
-      # Also manual, so CI (Windows) runs it.
+      # Also manual. CI skips it in the checks job, because the tests job runs all tests.
       - id: cargo-test
         name: cargo test
         entry: bash -c 'if [ "$OS" = "Windows_NT" ]; then cargo test --locked --lib --bins; else cargo xwin check --locked --lib --target x86_64-pc-windows-msvc; fi'

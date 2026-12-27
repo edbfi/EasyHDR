@@ -1,18 +1,34 @@
 [package]
 name = "easyhdr"
-version = "0.2.0"
-edition = "2024"
-rust-version = "1.100"
-authors = ["engels74"]
 description = "Automatic HDR management for Windows"
-license = "AGPL-3.0-or-later"
+version = "0.2.0"
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
 
 # fuzz/ shares this workspace and its Cargo.lock, so a dependency bump re-locks the fuzz
 # crate too: Dependabot never re-locks a separate lockfile behind a path dependency
-# (dependabot-core#11500). Plain `cargo` commands at the root still select only easyhdr.
+# (dependabot-core#11500). Plain `cargo` commands at the root select the app and its library.
 [workspace]
-members = ["fuzz", "compat/chrono", "compat/spin_on"]
-default-members = ["."]
+members = ["crates/core", "fuzz", "compat/chrono", "compat/spin_on"]
+default-members = [".", "crates/core"]
+
+[workspace.package]
+edition = "2024"
+rust-version = "1.100"
+authors = ["engels74"]
+license = "AGPL-3.0-or-later"
+
+[workspace.dependencies]
+image = { version = "0.25", default-features = false, features = ["ico", "png"] }  # Icons
+parking_lot = "0.13"
+semver = "1.0"
+serde_json = "1.0"
+tempfile = "3.23"
+tracing = "0.1"
+uuid = { version = "1.18", features = ["v4", "serde"] }
+windows = "0.101"
 
 [patch.crates-io]
 # Remove when i-slint-core drops chrono (RUSTSEC-2026-0543). Cargo needs the
@@ -22,81 +38,39 @@ chrono = { path = "compat/chrono" }
 # Until then use core::pin::pin! in place of pin-utils (RUSTSEC-2026-0441).
 spin_on = { path = "compat/spin_on" }
 
-[lib]
-name = "easyhdr"
-path = "src/lib.rs"
-bench = false  # Disable libtest benchmark harness to allow Criterion args (--save-baseline, etc.)
-
 [[bin]]
 name = "easyhdr"
 path = "src/main.rs"
 bench = false  # Disable libtest benchmark harness to allow Criterion args (--save-baseline, etc.)
+doc = false  # The library in crates/core has the same name, and its docs would be overwritten
 
 [dependencies]
+# Everything but the window: configuration, monitoring and HDR control. It builds without Slint,
+# so its tests, fuzz targets and Miri do too.
+easyhdr-core = { path = "crates/core" }
+
 # GUI
 # Use Skia renderer for better font rendering quality on Windows
 # The default FemtoVG renderer has poor font rasterization (see: https://github.com/slint-ui/slint/issues/6365)
 slint = { version = "1.19.1", features = ["renderer-skia"] }
 
-# Serialization
-serde = { version = "1.0", features = ["derive"] }
-serde_json = "1.0"
-
-# Utilities
-uuid = { version = "1.18", features = ["v4", "serde"] }
-thiserror = "2.0"
 anyhow = "1.0.103"  # 1.0.103+ fixes RUSTSEC-2026-0190 (unsound Error::downcast_mut)
-semver = "1.0"
+image.workspace = true
+parking_lot.workspace = true
+semver.workspace = true
+tracing.workspace = true
+uuid.workspace = true
 
-# HTTP client for update checking (blocking API, no async runtime needed)
-reqwest = { version = "0.13", default-features = false, features = ["blocking", "json", "rustls"] }
-
-# Logging
-tracing = "0.1"
-tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
-tracing-appender = "0.2"
-
-# Concurrency
-parking_lot = "0.13"
-rayon = "1.11"  # Parallel iterator processing for icon cache loading
-
-# Image processing (for icon cache PNG encoding/decoding)
-image = { version = "0.25", default-features = false, features = ["ico", "png"] }
-
-# File system utilities (for atomic writes in icon cache)
-tempfile = "3.23"
-
-# Windows-specific dependencies
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.101", features = [
-    "Wdk_System_SystemInformation",   # NtQuerySystemInformation
-    "Wdk_System_SystemServices",      # RtlGetVersion
-    "Win32_Devices_Display",          # DisplayConfig API
+windows = { workspace = true, features = [
     "Win32_Foundation",
     "Win32_Graphics_Dwm",             # Color of the title bar
-    "Win32_Graphics_Gdi",
-    "Win32_Security",
-    "Win32_System_SystemInformation",
     "Win32_UI_Controls",              # Title bar without icon and text
-    "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
-    "Win32_Storage_FileSystem",
-    "Win32_System_ProcessStatus",
-    "Win32_System_Threading",
-    "Win32_System_WindowsProgramming",  # SYSTEM_PROCESS_INFORMATION
-    # UWP application support
-    "Win32_Storage_Packaging_Appx",  # GetPackageFullName API
-    "Management_Deployment",          # PackageManager (WinRT)
-    "ApplicationModel",               # Package types
-    "ApplicationModel_Core",          # Core app model (AppListEntry)
-    "Storage",                        # Package storage access
-    "Storage_Streams",                # RandomAccessStreamReference, DataReader
-    "Foundation",                     # Size type for GetLogo
 ] }
 # Slint's feature gives out the native window, through the types of raw-window-handle
 slint = { version = "1.19.1", features = ["raw-window-handle-06"] }
 raw-window-handle = "0.6"
-winreg = "0.56"
 tray-icon = "0.29"
 rfd = "0.18"  # File dialogs
 tauri-winrt-notification = "0.9"  # Windows toast notifications; 0.8 drops the quick-xml runtime dependency, unwinding quick-xml@0.37.5 from the Windows MSVC build and addressing RUSTSEC-2026-0194/0195 on the supported target.
@@ -111,31 +85,7 @@ winres = "0.1"
 [dev-dependencies]
 # Operates the window in tests without a display. Has to be the same version as slint.
 i-slint-backend-testing = "=1.19.1"
-proptest = "1.10"
-criterion = "0.8"
-# Allocation profiling (Rust port of DHAT, works on Windows)
-dhat = "0.3"
-crossbeam-channel = "0.5"
-
-[[bench]]
-name = "config"
-harness = false
-
-[[bench]]
-name = "hdr_detection"
-harness = false
-
-[[bench]]
-name = "icon_cache"
-harness = false
-
-[[bench]]
-name = "process_monitor_bench"
-harness = false
-
-[[bench]]
-name = "uwp_detection"
-harness = false
+tempfile.workspace = true
 
 [profile.release]
 opt-level = 3       # Optimize for performance
@@ -149,12 +99,25 @@ panic = "abort"     # Smaller binary
 strip = false
 debug = 1
 
+# The smoke test of a PR: as release, but quick to build. Main and releases test the real thing.
+[profile.ci]
+inherits = "release"
+lto = "off"
+codegen-units = 16
+
 [profile.dev]
 opt-level = 1       # Some optimization for dev builds
 debug = "line-tables-only"  # Faster dev builds, useful backtraces
 
 [profile.dev.package."*"]
 debug = false       # Skip debug info for dependencies, faster incremental builds
+
+# Optimizing our own code takes longer than it saves when the tests run.
+[profile.test.package.easyhdr]
+opt-level = 0
+
+[profile.test.package.easyhdr-core]
+opt-level = 0
 
 [profile.profiling]
 inherits = "release"
@@ -165,11 +128,11 @@ lto = "thin"        # Thin LTO for faster builds while keeping good performance
 # Build with: RUSTFLAGS="-C force-frame-pointers=yes" cargo build --profile profiling
 # For tests: RUSTFLAGS="-C force-frame-pointers=yes" cargo build --profile profiling --tests
 
-[lints.rust]
+[workspace.lints.rust]
 unsafe_code = "warn"
 missing_docs = "warn"
 
-[lints.clippy]
+[workspace.lints.clippy]
 all = { level = "warn", priority = -1 }
 pedantic = { level = "warn", priority = -1 }
 # Allow specific pedantic lints that are too noisy or not applicable
@@ -178,3 +141,6 @@ missing_errors_doc = "allow"
 missing_panics_doc = "allow"
 must_use_candidate = "allow"
 unwrap_used = "warn"
+
+[lints]
+workspace = true

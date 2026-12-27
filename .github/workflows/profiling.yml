@@ -2,8 +2,8 @@
 # Performance profiling: manual dispatch only; every selected job uploads its
 # results as an artifact.
 #   benchmarks  Criterion benches (target/criterion)
-#   cpu         flamegraph of tests/cpu_profiling_test.rs (blondie/ETW backend)
-#   allocation  DHAT heap profile of tests/dhat_profiling_test.rs (view at
+#   cpu         flamegraph of crates/core/tests/cpu_profiling_test.rs (blondie/ETW backend)
+#   allocation  DHAT heap profile of crates/core/tests/dhat_profiling_test.rs (view at
 #               https://nnethercote.github.io/dh_view/dh_view.html)
 name: Profiling
 on:
@@ -53,7 +53,7 @@ jobs:
       - env: { DTRACE: dtrace-disabled }
         run: |
           New-Item -ItemType Directory -Force -Path profiling | Out-Null
-          cargo flamegraph --profile profiling --test cpu_profiling_test --output profiling/cpu-flamegraph.svg -- --exact --nocapture profile_process_monitoring_hot_paths
+          cargo flamegraph --profile profiling --package easyhdr-core --test cpu_profiling_test --output profiling/cpu-flamegraph.svg -- --exact --nocapture profile_process_monitoring_hot_paths
           if ($LASTEXITCODE -ne 0) { throw "cargo flamegraph failed (exit $LASTEXITCODE)." }
           # An empty flamegraph is about 0.6 KB.
           $size = (Get-Item profiling/cpu-flamegraph.svg).Length
@@ -75,11 +75,11 @@ jobs:
         with: { persist-credentials: false }
       - run: rustup show active-toolchain
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      # Writes dhat-heap.json when the profiler drops at the end of the test.
+      # Writes crates/core/dhat-heap.json when the profiler drops at the end of the test.
       - run: cargo test --locked --release --test dhat_profiling_test -- profile_production_allocation_patterns --exact --nocapture
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dhat-heap-${{ github.sha }}
-          path: dhat-heap.json
+          path: crates/core/dhat-heap.json
           retention-days: 30
           if-no-files-found: error

@@ -1,6 +1,6 @@
 //! The complete window on a testing backend, with a real controller that has no displays
 
-#[path = "../test_utils.rs"]
+#[path = "../../crates/core/src/test_utils.rs"]
 mod test_utils;
 
 use super::platform::TrayIcon;

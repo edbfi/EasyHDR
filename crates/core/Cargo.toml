@@ -1,0 +1,93 @@
+[package]
+name = "easyhdr-core"
+description = "Configuration, process monitoring and HDR control of EasyHDR"
+publish = false
+version = "0.0.0"  # Only the app has a version
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[lib]
+name = "easyhdr"
+bench = false  # Disable libtest benchmark harness to allow Criterion args (--save-baseline, etc.)
+
+[dependencies]
+# Serialization
+serde = { version = "1.0", features = ["derive"] }
+serde_json.workspace = true
+
+# Utilities
+uuid.workspace = true
+thiserror = "2.0"
+semver.workspace = true
+
+# HTTP client for update checking (blocking API, no async runtime needed)
+reqwest = { version = "0.13", default-features = false, features = ["blocking", "json", "rustls"] }
+
+# Logging
+tracing.workspace = true
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+tracing-appender = "0.2"
+
+# Concurrency
+parking_lot.workspace = true
+rayon = "1.11"  # Parallel iterator processing for icon cache loading
+
+image.workspace = true
+tempfile.workspace = true  # Atomic writes in the icon cache
+
+[target.'cfg(windows)'.dependencies]
+windows = { workspace = true, features = [
+    "Wdk_System_SystemInformation",   # NtQuerySystemInformation
+    "Wdk_System_SystemServices",      # RtlGetVersion
+    "Win32_Devices_Display",          # DisplayConfig API
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_Security",
+    "Win32_System_SystemInformation",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_Storage_FileSystem",
+    "Win32_System_ProcessStatus",
+    "Win32_System_Threading",
+    "Win32_System_WindowsProgramming",  # SYSTEM_PROCESS_INFORMATION
+    # UWP application support
+    "Win32_Storage_Packaging_Appx",  # GetPackageFullName API
+    "Management_Deployment",          # PackageManager (WinRT)
+    "ApplicationModel",               # Package types
+    "ApplicationModel_Core",          # Core app model (AppListEntry)
+    "Storage",                        # Package storage access
+    "Storage_Streams",                # RandomAccessStreamReference, DataReader
+    "Foundation",                     # Size type for GetLogo
+] }
+winreg = "0.56"
+
+[dev-dependencies]
+proptest = "1.10"
+criterion = "0.8"
+# Allocation profiling (Rust port of DHAT, works on Windows)
+dhat = "0.3"
+
+[[bench]]
+name = "config"
+harness = false
+
+[[bench]]
+name = "hdr_detection"
+harness = false
+
+[[bench]]
+name = "icon_cache"
+harness = false
+
+[[bench]]
+name = "process_monitor_bench"
+harness = false
+
+[[bench]]
+name = "uwp_detection"
+harness = false
+
+[lints]
+workspace = true

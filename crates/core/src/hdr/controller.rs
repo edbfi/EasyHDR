@@ -213,7 +213,8 @@ mod tests {
         use super::*;
         use parking_lot::Mutex;
 
-        /// Held by every test here, because they share the displays.
+        /// Held by every test here, because they share the displays. Nextest runs them in processes of
+        /// their own, so .config/nextest.toml makes them take turns there.
         static DISPLAYS: Mutex<()> = Mutex::new(());
 
         /// Restores the HDR state of every display, even if the test panics.

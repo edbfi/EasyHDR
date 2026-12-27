@@ -1,0 +1,20 @@
+[profile.default]
+# Two of these profile for 30 seconds, and the last one opens the Windows Calculator, which CI
+# runners lack. Run them by name with `cargo test --test`.
+default-filter = """
+not (binary(=cpu_profiling_test) | binary(=dhat_profiling_test) | binary(=uwp_process_detection_tests))
+"""
+
+# It takes 10 seconds, so start it first and run the others meanwhile.
+[[profile.default.overrides]]
+filter = "binary(=cpu_usage_test)"
+priority = 100
+success-output = "final"  # Shows the measured CPU usage
+
+# These switch the HDR of real displays, if there are any, so they have to take turns.
+[test-groups]
+real-displays = { max-threads = 1 }
+
+[[profile.default.overrides]]
+filter = "test(/::real_displays::/)"
+test-group = "real-displays"
