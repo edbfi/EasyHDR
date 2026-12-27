@@ -1,7 +1,7 @@
 //! System tray icon, showing the HDR state and giving access to the main window
 
 use crate::MainWindow;
-use easyhdr::error::{EasyHdrError, Result, StringError};
+use easyhdr::error::{EasyHdrError, Result};
 use image::ImageFormat;
 use slint::{ComponentHandle, Weak};
 use std::cell::RefCell;
@@ -175,7 +175,7 @@ fn small_icon_size() -> i32 {
 }
 
 fn tray_error<E: Display>(action: &str) -> impl FnOnce(E) -> EasyHdrError {
-    move |e| EasyHdrError::ConfigError(StringError::new(format!("Failed to {action}: {e}")))
+    move |e| EasyHdrError::Gui(format!("Failed to {action}: {e}").into())
 }
 
 #[cfg(test)]

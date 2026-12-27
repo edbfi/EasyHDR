@@ -114,6 +114,7 @@ fn modified(path: &Path) -> io::Result<SystemTime> {
 mod tests {
     use super::*;
     use crate::error::EasyHdrError;
+    use std::assert_matches;
     use std::time::Duration;
     use tempfile::TempDir;
 
@@ -182,10 +183,11 @@ mod tests {
         fs::write(cache.icon_path(app_id), "not a PNG").unwrap();
 
         let error = cache.load_icon(app_id, None).unwrap_err();
-        assert!(matches!(
+        assert_matches!(
             error,
-            EasyHdrError::IconCache(IconCacheError::PngDecodingError { app_id: id, .. }) if id == app_id
-        ));
+            EasyHdrError::IconCache(IconCacheError::PngDecodingError { app_id: id, .. })
+                if id == app_id
+        );
 
         cache.save_icon(app_id, &icon(2)).unwrap();
         assert_eq!(cache.load_icon(app_id, None).unwrap(), Some(icon(2)));

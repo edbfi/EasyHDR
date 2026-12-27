@@ -1,6 +1,6 @@
 //! Version display and update checks
 
-use super::{SharedLibrary, platform, reason, settings, with_window};
+use super::{SharedLibrary, platform, settings, with_window};
 use crate::{MainWindow, UpdateState, Updates};
 use easyhdr::error::Result;
 use easyhdr::utils::{UpdateCheckResult, UpdateChecker};
@@ -42,7 +42,7 @@ pub(super) fn connect(window: &MainWindow, library: &SharedLibrary) {
             warn!("Failed to open the download page: {e}");
             settings::show_error(
                 window,
-                &format!("{RELEASES_URL} could not be opened: {}", reason(&e)),
+                &format!("{RELEASES_URL} could not be opened: {}", e.reason()),
             );
         }
     }));
@@ -169,7 +169,7 @@ mod tests {
     }
 
     fn failed() -> Result<UpdateCheckResult> {
-        Err(EasyHdrError::ConfigError("offline".into()))
+        Err(EasyHdrError::UpdateCheck("offline".into()))
     }
 
     #[test]

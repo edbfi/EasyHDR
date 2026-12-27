@@ -9,7 +9,7 @@ use super::controller::DisplayId;
 use super::display::{Resolution, TargetName};
 use super::status::HdrStatus;
 use super::version::WindowsVersion;
-use crate::error::{EasyHdrError, Result, StringError};
+use crate::error::{EasyHdrError, Result};
 use bytemuck::{Pod, Zeroable};
 use std::mem::offset_of;
 use tracing::{debug, warn};
@@ -347,7 +347,7 @@ fn set<T: Request>(id: DisplayId, fields: T) -> Result<()> {
 }
 
 fn check(operation: &str, result: WIN32_ERROR) -> Result<()> {
-    result.ok().map_err(|e| {
-        EasyHdrError::HdrControlFailed(StringError::new(format!("{operation} failed: {e}")))
-    })
+    result
+        .ok()
+        .map_err(|e| EasyHdrError::HdrControl(format!("{operation} failed: {e}").into()))
 }

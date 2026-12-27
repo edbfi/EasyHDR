@@ -2,7 +2,7 @@
 
 use super::process_monitor::ProcessSource;
 use super::process_records::Process;
-use crate::error::{EasyHdrError, Result, StringError};
+use crate::error::{EasyHdrError, Result};
 use std::time::Duration;
 
 #[derive(Default)]
@@ -23,7 +23,5 @@ pub fn package_family_name(_pid: u32) -> Result<Option<String>> {
 }
 
 fn unsupported() -> EasyHdrError {
-    EasyHdrError::ProcessMonitorError(StringError::new(
-        "Process monitoring is only supported on Windows",
-    ))
+    EasyHdrError::ProcessMonitor("Process monitoring is only supported on Windows".into())
 }

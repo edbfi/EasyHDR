@@ -8,7 +8,6 @@ pub mod startup_profiler;
 pub mod update_checker;
 mod version_info;
 
-pub use autostart::AutoStartManager;
 pub use logging::init_logging;
 pub use single_instance::SingleInstanceGuard;
 pub use update_checker::{UpdateCheckResult, UpdateChecker};

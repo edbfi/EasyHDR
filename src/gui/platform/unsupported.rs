@@ -1,6 +1,6 @@
 use super::InstalledStoreApp;
 use crate::MainWindow;
-use easyhdr::error::{EasyHdrError, Result, StringError};
+use easyhdr::error::{EasyHdrError, Result};
 use easyhdr::utils::{UpdateCheckResult, UpdateChecker};
 use slint::Color;
 use std::path::PathBuf;
@@ -50,5 +50,5 @@ pub fn exit() {
 }
 
 fn unsupported() -> EasyHdrError {
-    EasyHdrError::ConfigError(StringError::new("EasyHDR is a Windows-only application"))
+    EasyHdrError::Gui("EasyHDR is a Windows-only application".into())
 }

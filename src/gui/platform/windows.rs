@@ -1,6 +1,6 @@
 use super::InstalledStoreApp;
 use easyhdr::error::{EasyHdrError, Result};
-use easyhdr::utils::{AutoStartManager, UpdateCheckResult, UpdateChecker};
+use easyhdr::utils::{UpdateCheckResult, UpdateChecker, autostart};
 use easyhdr::uwp::{self, UwpPackageInfo};
 use std::path::PathBuf;
 use tauri_winrt_notification::{Duration, Toast};
@@ -39,7 +39,7 @@ fn toast(title: &str, message: &str, duration: Duration) {
 
 /// Open `url` in the default browser
 pub fn open_url(url: &str) -> Result<()> {
-    open::that(url).map_err(|e| EasyHdrError::ConfigError(Box::new(e)))
+    open::that(url).map_err(|e| EasyHdrError::Gui(Box::new(e)))
 }
 
 /// Store apps of the current user. Reading their icons takes a while.
@@ -63,9 +63,9 @@ fn store_app(package: UwpPackageInfo) -> InstalledStoreApp {
 /// Start `EasyHDR` with Windows, or no longer
 pub fn set_auto_start(enabled: bool) -> Result<()> {
     if enabled {
-        AutoStartManager::enable()
+        autostart::enable()
     } else {
-        AutoStartManager::disable()
+        autostart::disable()
     }
 }
 

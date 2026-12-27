@@ -1,22 +1,12 @@
-//! Error types, and their messages for users.
+//! Error types, and what to tell the user about them.
 
+use std::error::Error;
 use std::path::PathBuf;
 use thiserror::Error;
 use uuid::Uuid;
 
-/// Error that is only a message
-///
-/// `"message".into()` and `format!(..).into()` make the same kind of boxed error with less.
-#[derive(Debug, Error)]
-#[error("{0}")]
-pub struct StringError(pub String);
-
-impl StringError {
-    /// Create a new `StringError` from a string message
-    pub fn new(msg: impl Into<String>) -> Box<Self> {
-        Box::new(Self(msg.into()))
-    }
-}
+/// Any cause of an error. Made from a message with `.into()`.
+pub type BoxError = Box<dyn Error + Send + Sync>;
 
 /// Icon cache errors
 #[derive(Debug, Error)]
@@ -68,193 +58,129 @@ pub enum IconCacheError {
 }
 
 /// Main error type for `EasyHDR` application
+///
+/// Every variant says what failed, and its source, if there is one, says why.
 #[derive(Debug, Error)]
 #[non_exhaustive]
 pub enum EasyHdrError {
-    /// HDR is not supported on the display
+    /// No display supports HDR
     #[error("HDR not supported on this display")]
     HdrNotSupported,
 
-    /// Failed to control HDR settings
+    /// Failed to read or switch the HDR mode of a display
     #[error("Failed to control HDR: {0}")]
-    HdrControlFailed(#[source] Box<dyn std::error::Error + Send + Sync>),
+    HdrControl(#[source] BoxError),
 
-    /// Display driver error
-    #[error("Display driver error: {0}")]
-    DriverError(#[source] Box<dyn std::error::Error + Send + Sync>),
-
-    /// Process monitoring error
+    /// Failed to list the running processes
     #[error("Process monitoring error: {0}")]
-    ProcessMonitorError(#[source] Box<dyn std::error::Error + Send + Sync>),
+    ProcessMonitor(#[source] BoxError),
 
-    /// Configuration error
-    #[error("Configuration error: {0}")]
-    ConfigError(#[source] Box<dyn std::error::Error + Send + Sync>),
+    /// The file cannot be added as an application
+    #[error("{0}")]
+    InvalidProgram(String),
+
+    /// Failed to change whether the application starts with Windows
+    #[error("Auto-start error: {0}")]
+    AutoStart(#[source] BoxError),
+
+    /// Failed to look for a newer version
+    #[error("Update check error: {0}")]
+    UpdateCheck(#[source] BoxError),
+
+    /// Failed to show something: the window, the tray icon or a page in the browser
+    #[error("User interface error: {0}")]
+    Gui(#[source] BoxError),
+
+    /// Failed to set up the log
+    #[error("Logging error: {0}")]
+    Logging(#[source] BoxError),
+
+    /// Only one instance may control HDR
+    #[error("Another instance of EasyHDR is already running")]
+    AlreadyRunning,
 
     /// Windows API error
     #[cfg(windows)]
     #[error("Windows API error: {0}")]
-    WindowsApiError(#[from] windows::core::Error),
+    Windows(#[from] windows::core::Error),
 
     /// IO error
     #[error("IO error: {0}")]
-    IoError(#[from] std::io::Error),
+    Io(#[from] std::io::Error),
 
     /// JSON serialization/deserialization error
     #[error("JSON error: {0}")]
-    JsonError(#[from] serde_json::Error),
-
-    /// UWP package not found
-    #[error("UWP package not found: {0}")]
-    UwpPackageNotFound(String),
+    Json(#[from] serde_json::Error),
 
     /// Failed to enumerate UWP packages
     #[error("Failed to enumerate UWP packages: {0}")]
-    UwpEnumerationError(#[source] Box<dyn std::error::Error + Send + Sync>),
+    UwpEnumeration(#[source] BoxError),
 
-    /// Invalid package family name
-    #[error("Invalid package family name: {0}")]
-    InvalidPackageFamilyName(String),
-
-    /// Failed to extract package family name from full name
-    #[error("Failed to extract package family name from full name: {0}")]
-    PackageFamilyNameExtractionError(String),
-
-    /// UWP process detection failed
+    /// Failed to look up the package of a process
     #[error("UWP process detection failed: {0}")]
-    UwpProcessDetectionError(#[source] Box<dyn std::error::Error + Send + Sync>),
+    UwpDetection(#[source] BoxError),
 
-    /// UWP icon extraction failed
-    #[error("UWP icon extraction failed: {0}")]
-    UwpIconExtractionError(String),
+    /// Windows returned a package name of an unknown format
+    #[error("Invalid package name: {0:?}")]
+    InvalidPackageName(String),
 
     /// Icon cache error
     #[error("Icon cache error: {0}")]
     IconCache(#[from] IconCacheError),
 }
 
-/// Result type alias for `EasyHDR` operations
-pub type Result<T> = std::result::Result<T, EasyHdrError>;
+impl EasyHdrError {
+    /// What went wrong, without the technical category that the error message starts with
+    pub fn reason(&self) -> String {
+        self.source()
+            .map_or_else(|| self.to_string(), ToString::to_string)
+    }
 
-/// Message for error dialogs, with hints on how to solve the problem
-pub fn get_user_friendly_error(error: &EasyHdrError) -> String {
-    match error {
-        EasyHdrError::HdrNotSupported => "Your display doesn't support HDR.\n\n\
-             Please check your hardware specifications and ensure:\n\
-             - Your display supports HDR10 or higher\n\
-             - Your GPU supports HDR output\n\
-             - You're using a compatible connection (HDMI 2.0+ or DisplayPort 1.4+)"
-            .to_string(),
-        EasyHdrError::HdrControlFailed(_) | EasyHdrError::DriverError(_) => {
-            "Unable to control HDR.\n\n\
-             Please ensure:\n\
-             - Your display drivers are up to date\n\
-             - HDR is enabled in Windows display settings\n\
-             - Your display is properly connected"
-                .to_string()
-        }
-        EasyHdrError::ProcessMonitorError(_) => "Failed to monitor processes.\n\n\
-             The application may not function correctly.\n\
-             Try restarting the application."
-            .to_string(),
-        EasyHdrError::ConfigError(_) => "Failed to load or save configuration.\n\n\
-             Your settings may not persist.\n\
-             Check that you have write permissions to:\n\
-             %APPDATA%\\EasyHDR"
-            .to_string(),
-        #[cfg(windows)]
-        EasyHdrError::WindowsApiError(e) => {
-            format!(
+    /// Message for the dialog about a failed start, with hints on how to solve the problem
+    pub fn startup_advice(&self) -> String {
+        match self {
+            Self::HdrControl(e) => format!(
+                "Unable to control HDR:\n\n{e}\n\n\
+                 Please ensure:\n\
+                 - Your display drivers are up to date\n\
+                 - HDR is enabled in Windows display settings\n\
+                 - Your display is properly connected"
+            ),
+            #[cfg(windows)]
+            Self::Windows(e) => format!(
                 "A Windows API error occurred:\n\n{e}\n\n\
                  Please ensure your Windows installation is up to date."
-            )
+            ),
+            _ => self.reason(),
         }
-        EasyHdrError::IoError(e) => {
-            format!(
-                "A file system error occurred:\n\n{e}\n\n\
-                 Please check file permissions and disk space."
-            )
-        }
-        EasyHdrError::JsonError(e) => {
-            format!(
-                "Configuration file is corrupted:\n\n{e}\n\n\
-                 The application will use default settings."
-            )
-        }
-        EasyHdrError::UwpPackageNotFound(package) => {
-            format!(
-                "UWP package not found: {package}\n\n\
-                 The application may have been uninstalled.\n\
-                 Please remove it from your monitored apps list."
-            )
-        }
-        EasyHdrError::UwpEnumerationError(_) => "Failed to enumerate UWP applications.\n\n\
-             Please ensure:\n\
-             - You have permission to access installed applications\n\
-             - Windows Store services are running\n\
-             - Your Windows installation is not corrupted"
-            .to_string(),
-        EasyHdrError::InvalidPackageFamilyName(name) => {
-            format!(
-                "Invalid package family name: {name}\n\n\
-                 The package name format is incorrect.\n\
-                 This may indicate a corrupted configuration file."
-            )
-        }
-        EasyHdrError::PackageFamilyNameExtractionError(full_name) => {
-            format!(
-                "Failed to extract package family name from: {full_name}\n\n\
-                 The package name format is not recognized.\n\
-                 This may indicate an incompatible UWP application."
-            )
-        }
-        EasyHdrError::UwpProcessDetectionError(_) => "Failed to detect UWP process.\n\n\
-             Process monitoring may not work correctly for UWP applications.\n\
-             Please ensure:\n\
-             - You have permission to query process information\n\
-             - Windows security settings allow process enumeration"
-            .to_string(),
-        EasyHdrError::UwpIconExtractionError(path) => {
-            format!(
-                "Failed to extract UWP icon from: {path}\n\n\
-                 The application will use a placeholder icon.\n\
-                 This does not affect functionality."
-            )
-        }
-        EasyHdrError::IconCache(_) => "Icon cache error occurred.\n\n\
-             Icon caching may not work correctly, but the application\n\
-             will continue to function normally with icons in memory.\n\
-             Check that you have write permissions to:\n\
-             %APPDATA%\\EasyHDR\\icon_cache"
-            .to_string(),
     }
 }
+
+/// Result type alias for `EasyHDR` operations
+pub type Result<T> = std::result::Result<T, EasyHdrError>;
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn test_error_display() {
-        let error = EasyHdrError::HdrNotSupported;
-        assert_eq!(error.to_string(), "HDR not supported on this display");
+    fn the_reason_leaves_out_the_category() {
+        let error = EasyHdrError::AutoStart("access is denied".into());
+        assert_eq!(error.to_string(), "Auto-start error: access is denied");
+        assert_eq!(error.reason(), "access is denied");
 
-        let error = EasyHdrError::ConfigError(StringError::new("no such file"));
-        assert_eq!(error.to_string(), "Configuration error: no such file");
+        let error = EasyHdrError::InvalidProgram("Path is not a file".to_string());
+        assert_eq!(error.reason(), "Path is not a file");
     }
 
     #[test]
-    fn test_user_friendly_messages() {
-        let cause = || StringError::new("cause");
-        for (error, advice) in [
-            (EasyHdrError::HdrNotSupported, "display doesn't support HDR"),
-            (EasyHdrError::HdrControlFailed(cause()), "display drivers"),
-            (EasyHdrError::DriverError(cause()), "display drivers"),
-            (EasyHdrError::ProcessMonitorError(cause()), "restarting"),
-            (EasyHdrError::ConfigError(cause()), "write permissions"),
-        ] {
-            let message = get_user_friendly_error(&error);
-            assert!(message.contains(advice), "{error}: {message}");
+    fn the_startup_dialog_gives_the_reason() {
+        let advice = EasyHdrError::HdrControl("rejected".into()).startup_advice();
+        for part in ["rejected", "display drivers are up to date"] {
+            assert!(advice.contains(part), "{advice}");
         }
+
+        let advice = EasyHdrError::Gui("no tray".into()).startup_advice();
+        assert_eq!(advice, "no tray");
     }
 }

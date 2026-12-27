@@ -3,7 +3,7 @@
 mod add_outcome;
 mod rows;
 
-use super::{SharedLibrary, not_saved, notice, platform, reason, with_window};
+use super::{SharedLibrary, not_saved, notice, platform, with_window};
 use crate::{AppListItem, Apps, MainWindow, Notice};
 use add_outcome::AddOutcome;
 use easyhdr::config::{MonitoredApp, Win32App};
@@ -110,7 +110,7 @@ pub(super) fn add_apps(
             Ok(app) => app,
             Err(e) => {
                 warn!("Failed to add application {name}: {e}");
-                outcome.failed.push(format!("{name}: {}", reason(&e)));
+                outcome.failed.push(format!("{name}: {}", e.reason()));
                 continue;
             }
         };

@@ -27,23 +27,15 @@ use crate::MainWindow;
 use easyhdr::error::EasyHdrError;
 use easyhdr::library::AppLibrary;
 use slint::ComponentHandle;
-use std::error::Error;
 use std::sync::Arc;
 
 type SharedLibrary = Arc<AppLibrary>;
-
-/// What went wrong, without the technical category that `error` starts with
-fn reason(error: &EasyHdrError) -> String {
-    error
-        .source()
-        .map_or_else(|| error.to_string(), ToString::to_string)
-}
 
 /// What to tell the user about a change that applies, but that is not on the disk
 fn not_saved(error: &EasyHdrError) -> String {
     format!(
         "The change could not be saved, and is lost when EasyHDR exits: {}",
-        reason(error)
+        error.reason()
     )
 }
 

@@ -135,6 +135,7 @@ mod tests {
     use crate::event::AppEvent;
     use crate::hdr::fake::FakeHdr;
     use crate::monitor::HdrStateEvent;
+    use std::assert_matches;
     use std::sync::mpsc;
     use windows::Win32::UI::WindowsAndMessaging::{SendMessageW, WM_CLOSE};
 
@@ -158,9 +159,6 @@ mod tests {
         handle_messages(window, monitor);
 
         let events: Vec<_> = events.try_iter().collect();
-        assert!(
-            matches!(events[..], [AppEvent::HdrState(HdrStateEvent::Enabled)]),
-            "{events:?}"
-        );
+        assert_matches!(events[..], [AppEvent::HdrState(HdrStateEvent::Enabled)]);
     }
 }

@@ -29,9 +29,7 @@ impl SingleInstanceGuard {
         };
         // For an existing mutex, `CreateMutexW` succeeds and sets this error.
         if WIN32_ERROR::from_thread() == ERROR_ALREADY_EXISTS {
-            return Err(EasyHdrError::ConfigError(
-                "Another instance of EasyHDR is already running".into(),
-            ));
+            return Err(EasyHdrError::AlreadyRunning);
         }
         Ok(Self { _mutex: mutex })
     }
@@ -46,12 +44,17 @@ impl SingleInstanceGuard {
 #[cfg(all(test, windows))]
 mod tests {
     use super::SingleInstanceGuard;
+    use crate::error::EasyHdrError;
+    use std::assert_matches;
 
     #[test]
     fn only_one_guard_exists_at_a_time() {
         let first = SingleInstanceGuard::new();
-        assert!(first.is_ok());
-        assert!(SingleInstanceGuard::new().is_err());
+        assert!(first.is_ok(), "{:?}", first.err());
+        assert_matches!(
+            SingleInstanceGuard::new().err(),
+            Some(EasyHdrError::AlreadyRunning)
+        );
 
         drop(first);
         assert!(SingleInstanceGuard::new().is_ok());

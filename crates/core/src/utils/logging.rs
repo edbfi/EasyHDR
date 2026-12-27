@@ -22,7 +22,7 @@ pub fn init_logging(log_dir: &Path) -> Result<()> {
         .filename_prefix("app")
         .filename_suffix("log")
         .build(log_dir)
-        .map_err(|e| EasyHdrError::ConfigError(Box::new(e)))?;
+        .map_err(|e| EasyHdrError::Logging(Box::new(e)))?;
 
     let subscriber = fmt()
         .with_writer(file_appender)
@@ -36,7 +36,7 @@ pub fn init_logging(log_dir: &Path) -> Result<()> {
         .with_line_number(true)
         .finish();
     tracing::subscriber::set_global_default(subscriber)
-        .map_err(|e| EasyHdrError::ConfigError(Box::new(e)))
+        .map_err(|e| EasyHdrError::Logging(Box::new(e)))
 }
 
 /// Rename `app.log` to `app.log.1`, `app.log.1` to `app.log.2` and so on, and delete the oldest.

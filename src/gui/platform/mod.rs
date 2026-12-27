@@ -12,23 +12,25 @@ mod tray;
 #[cfg(windows)]
 #[cfg_attr(test, expect(dead_code, reason = "tests use the fake platform"))]
 mod windows;
-#[cfg(all(windows, not(test)))]
-pub use {
-    native_window::{bring_to_front, style_title_bar},
-    tray::TrayIcon,
-    windows::*,
-};
 
 #[cfg(not(windows))]
 #[cfg_attr(test, expect(dead_code, reason = "tests use the fake platform"))]
 mod unsupported;
-#[cfg(not(any(windows, test)))]
-pub use unsupported::*;
 
-#[cfg(test)]
-mod fake;
-#[cfg(test)]
-pub use fake::*;
+cfg_select! {
+    test => {
+        mod fake;
+        pub use fake::*;
+    }
+    windows => {
+        pub use native_window::{bring_to_front, style_title_bar};
+        pub use tray::TrayIcon;
+        pub use windows::*;
+    }
+    _ => {
+        pub use unsupported::*;
+    }
+}
 
 use easyhdr::icons::Icon;
 

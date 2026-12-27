@@ -95,5 +95,5 @@ pub(super) fn connect(
 }
 
 fn platform_error(error: PlatformError) -> EasyHdrError {
-    EasyHdrError::ConfigError(Box::new(error))
+    EasyHdrError::Gui(Box::new(error))
 }

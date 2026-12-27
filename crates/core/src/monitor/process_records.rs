@@ -4,7 +4,7 @@
 //! the name of the process, which is stored in the same buffer. Neither is trusted: both only
 //! serve as offsets into the buffer that are checked before use.
 
-use crate::error::{EasyHdrError, Result, StringError};
+use crate::error::{EasyHdrError, Result};
 use std::mem::offset_of;
 
 /// A running process
@@ -219,9 +219,9 @@ fn field<const N: usize>(record: &[u8], offset: usize) -> Result<[u8; N]> {
 }
 
 fn malformed(problem: &str) -> EasyHdrError {
-    EasyHdrError::ProcessMonitorError(StringError::new(format!(
-        "Windows returned a malformed process list: {problem}"
-    )))
+    EasyHdrError::ProcessMonitor(
+        format!("Windows returned a malformed process list: {problem}").into(),
+    )
 }
 
 /// Process lists made by hand
