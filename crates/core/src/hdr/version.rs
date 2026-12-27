@@ -38,25 +38,17 @@ impl WindowsVersion {
 
 /// Build number of the running system, for example 22631.
 ///
-/// `RtlGetVersion` reports the real version, whereas `GetVersionExW` depends on the application
-/// manifest.
+/// This is the real version, whereas `GetVersionExW` depends on the application manifest.
 #[cfg(windows)]
-#[expect(unsafe_code, reason = "Windows FFI for RtlGetVersion")]
 pub fn build_number() -> Result<u32> {
-    use windows::Wdk::System::SystemServices::RtlGetVersion;
-    use windows::Win32::System::SystemInformation::OSVERSIONINFOW;
+    use windows::Win32::Foundation::E_FAIL;
+    use windows::core::Error;
 
-    #[expect(
-        clippy::cast_possible_truncation,
-        reason = "The structure is 276 bytes long"
-    )]
-    let mut info = OSVERSIONINFOW {
-        dwOSVersionInfoSize: size_of::<OSVERSIONINFOW>() as u32,
-        ..Default::default()
-    };
-    // SAFETY: `info` is a live local variable and states its own size.
-    unsafe { RtlGetVersion(&raw mut info) }.ok()?;
-    Ok(info.dwBuildNumber)
+    match windows_version::OsVersion::current().build {
+        // What remains if Windows fails to fill in the version
+        0 => Err(Error::new(E_FAIL, "Windows did not report its version").into()),
+        build => Ok(build),
+    }
 }
 
 /// Pretends to be Windows 11 23H2, so that code depending on the version can be tested.

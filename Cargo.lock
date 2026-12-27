@@ -1427,6 +1427,7 @@ dependencies = [
  "tracing-subscriber",
  "uuid",
  "windows 0.101.0",
+ "windows-version",
  "winreg",
 ]
 
