@@ -362,6 +362,20 @@ fn a_setting_that_windows_refuses_goes_back() {
 }
 
 #[test]
+fn starting_with_windows_is_taken_back_if_it_cannot_be_saved() {
+    let mut test = TestApp::new(vec![]);
+    let label = "Start when I sign in to Windows";
+    test.click("Settings");
+    test.block_saving();
+    test.click(label);
+
+    assert_eq!(platform::auto_start(), Some(false));
+    assert!(!test.is_checked(label));
+    let controller = test.controller.lock();
+    assert!(!controller.config.read().preferences.auto_start);
+}
+
+#[test]
 fn reloading_icons_shows_that_it_is_running() {
     let mut test = TestApp::new(vec![]);
     test.click("Settings");

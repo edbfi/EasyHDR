@@ -1,6 +1,8 @@
 //! Application icons: conversion for Slint, memory use while hidden, and reloading
 
-use super::{SharedController, app_list, platform, read_config, update_config, with_window};
+use super::{
+    SharedController, app_list, platform, read_config, settings, update_config, with_window,
+};
 use crate::{IconReload, MainWindow, Preferences};
 use easyhdr::config::{ConfigManager, MonitoredApp};
 use easyhdr::error::Result;
@@ -82,6 +84,7 @@ pub(super) fn reload(controller: &SharedController) {
 
 /// Replace the saved icons with new ones from the applications, in the background
 fn read_again(window: &MainWindow, controller: &SharedController) {
+    settings::show_error(window, "");
     window
         .global::<Preferences>()
         .set_icon_reload(IconReload::Running);
