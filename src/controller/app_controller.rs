@@ -4,7 +4,7 @@
 use super::hdr_switch::HdrSwitch;
 use crate::config::{AppConfig, ConfigManager, MonitoredApp};
 use crate::error::Result;
-use crate::hdr::HdrControl;
+use crate::hdr::{DisplayState, HdrControl};
 use crate::monitor::{AppEvent, AppIdentifier, HdrStateEvent, ProcessEvent, WatchList};
 use crate::utils::icon_cache::IconCache;
 use parking_lot::{Mutex, RwLock};
@@ -18,11 +18,19 @@ use uuid::Uuid;
 
 /// Application state for GUI updates
 #[derive(Debug, Clone)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "Independent facts, not a state machine"
+)]
 pub struct AppState {
     /// Whether HDR is currently enabled
     pub hdr_enabled: bool,
-    /// Display names of the monitored applications that are running
-    pub active_apps: Vec<String>,
+    /// Whether an HDR-capable display is connected
+    pub hdr_available: bool,
+    /// Every display that is part of the desktop
+    pub displays: Vec<DisplayState>,
+    /// IDs of the monitored applications that are running
+    pub active_apps: Vec<Uuid>,
     /// Tell the user that an HDR display was connected after there had been none.
     /// Set in one update only.
     pub show_hdr_available_notification: bool,
@@ -152,9 +160,12 @@ impl AppController {
     }
 
     fn handle_hdr_state_event(&mut self, event: HdrStateEvent) {
+        // The GUI shows them. The monitor that sent the event has a list of its own.
+        self.hdr.refresh_displays();
         match event {
             HdrStateEvent::Enabled => self.hdr.record_state(true),
             HdrStateEvent::Disabled => self.hdr.record_state(false),
+            HdrStateEvent::DisplaysChanged => {}
             HdrStateEvent::DisplayConfigurationChanged { hdr_capable_count } => {
                 info!("Displays changed: {hdr_capable_count} HDR-capable display(s) connected");
                 let available = hdr_capable_count > 0;
@@ -177,6 +188,15 @@ impl AppController {
         }
     }
 
+    /// Switch HDR off now if that is still to come. To be called before the process ends.
+    ///
+    /// While an app is running, HDR stays on: switching it would disturb the app.
+    pub fn finish(&mut self) {
+        if self.active_apps.is_empty() {
+            self.hdr.finish();
+        }
+    }
+
     fn send_state_update(&mut self) {
         let active_apps = self
             .config
@@ -184,10 +204,12 @@ impl AppController {
             .monitored_apps
             .iter()
             .filter(|app| app.is_enabled() && self.active_apps.contains(&AppIdentifier::from(*app)))
-            .map(|app| app.display_name().to_string())
+            .map(|app| *app.id())
             .collect();
         let state = AppState {
             hdr_enabled: self.hdr.is_on(),
+            hdr_available: self.hdr_displays_available,
+            displays: self.hdr.displays(),
             active_apps,
             show_hdr_available_notification: std::mem::take(&mut self.announce_hdr_displays),
             show_no_hdr_warning: std::mem::take(&mut self.warn_about_missing_hdr),
@@ -205,6 +227,9 @@ impl AppController {
     }
 
     /// Add an application to the configuration and monitor it.
+    ///
+    /// This and the other changes fail if they cannot be saved. They apply all the same, until
+    /// the process ends.
     pub fn add_application(&mut self, app: MonitoredApp) -> Result<()> {
         info!(
             "Adding application: {} ({})",
@@ -212,8 +237,7 @@ impl AppController {
             AppIdentifier::from(&app)
         );
         self.config.write().monitored_apps.push(app);
-        self.apply_app_changes();
-        Ok(())
+        self.apply_app_changes()
     }
 
     /// Remove an application from the configuration and stop monitoring it.
@@ -230,8 +254,7 @@ impl AppController {
             warn!("Failed to remove the cached icon of application {id}: {e}");
         }
 
-        self.apply_app_changes();
-        Ok(())
+        self.apply_app_changes()
     }
 
     /// Start or stop monitoring an application without removing it.
@@ -246,21 +269,15 @@ impl AppController {
         {
             app.set_enabled(enabled);
         }
-        self.apply_app_changes();
-        Ok(())
+        self.apply_app_changes()
     }
 
-    fn apply_app_changes(&mut self) {
-        self.save_config();
+    fn apply_app_changes(&mut self) -> Result<()> {
+        let saved = ConfigManager::save(&self.config.read())
+            .inspect_err(|e| warn!("Failed to save the configuration: {e}"));
         self.update_watch_list();
         self.send_state_update();
-    }
-
-    /// Save the configuration. If that fails, the application continues with the one in memory.
-    fn save_config(&self) {
-        if let Err(e) = ConfigManager::save(&self.config.read()) {
-            warn!("Failed to save the configuration, changes will be lost on restart: {e}");
-        }
+        saved
     }
 
     /// Make the process monitor watch the enabled applications from the config.
@@ -440,7 +457,9 @@ mod tests {
 
     #[test]
     fn state_updates_list_the_running_apps() {
-        let mut fixture = Fixture::new(vec![win32_app("app"), uwp_app()]);
+        let apps = [win32_app("app"), uwp_app()];
+        let [app_id, uwp_id] = apps.each_ref().map(|app| *app.id());
+        let mut fixture = Fixture::new(apps.to_vec());
         fixture.start(uwp());
         fixture.start(win32("app"));
         fixture.stop_after_debounce(uwp());
@@ -449,17 +468,56 @@ mod tests {
         let states: Vec<_> = fixture
             .states
             .try_iter()
-            .map(|state| (state.hdr_enabled, state.active_apps.join(", ")))
+            .map(|state| (state.hdr_enabled, state.active_apps))
             .collect();
         let expected = [
-            (true, "Calculator"),
-            (true, "Display name of app, Calculator"),
-            (true, "Display name of app"),
+            (true, vec![uwp_id]),
+            (true, vec![app_id, uwp_id]),
+            (true, vec![app_id]),
             // Until the debounce time is over
-            (true, ""),
-            (false, ""),
+            (true, vec![]),
+            (false, vec![]),
         ];
-        assert_eq!(states, expected.map(|(on, apps)| (on, apps.to_string())));
+        assert_eq!(states, expected);
+    }
+
+    #[test]
+    fn state_updates_say_whether_an_hdr_display_is_connected() {
+        let mut fixture = Fixture::new(vec![]);
+        for hdr_capable_count in [0, 1] {
+            fixture
+                .controller
+                .handle_hdr_state_event(HdrStateEvent::DisplayConfigurationChanged {
+                    hdr_capable_count,
+                });
+            let state = fixture.states.try_recv().unwrap();
+            assert_eq!(state.hdr_available, hdr_capable_count > 0);
+        }
+    }
+
+    #[test]
+    fn state_updates_show_each_display_in_its_own_mode() {
+        let mut fixture = Fixture::new(vec![]);
+        fixture.hdr.0.lock()[1].active = true;
+        fixture
+            .controller
+            .handle_hdr_state_event(HdrStateEvent::Enabled);
+        fixture.hdr.0.lock()[0].disconnected = true;
+        fixture.connect_displays(1);
+
+        let shown = |state: AppState| {
+            let displays = state.displays.into_iter();
+            displays
+                .map(|display| (display.name, display.hdr_on))
+                .collect::<Vec<_>>()
+        };
+        let states: Vec<_> = fixture.states.try_iter().map(shown).collect();
+        let [first, second] = ["Display 1", "Display 2"].map(ToString::to_string);
+        let second = (second, Some(true));
+        assert_eq!(
+            states,
+            [vec![(first, Some(false)), second.clone()], vec![second]]
+        );
     }
 
     #[test]
@@ -498,6 +556,44 @@ mod tests {
         fixture.run_pending_switch_after(DISABLE_DEBOUNCE);
         assert!(!fixture.is_on());
         assert_eq!(fixture.hdr.active(), [false; 2]);
+    }
+
+    #[test]
+    fn hdr_is_disabled_when_exiting_within_the_debounce_window() {
+        let mut test = Fixture::new(vec![win32_app("app")]);
+        test.start(win32("app"));
+        test.controller.finish();
+        assert!(test.is_on(), "the app is still running");
+
+        test.stop(win32("app"));
+        test.controller.finish();
+        assert!(!test.is_on());
+    }
+
+    #[test]
+    fn hdr_is_disabled_on_a_returned_display_when_exiting() {
+        let mut test = Fixture::new(vec![win32_app("app")]);
+        test.start(win32("app"));
+        test.hdr.0.lock()[0].disconnected = true;
+        test.stop_after_debounce(win32("app"));
+        test.hdr.0.lock()[0].disconnected = false;
+
+        test.controller.finish();
+        assert_eq!(test.hdr.active(), [false, false]);
+    }
+
+    #[test]
+    fn change_of_one_display_does_not_switch_the_others() {
+        let mut test = Fixture::new(vec![win32_app("app")]);
+        test.start(win32("app"));
+        test.hdr.0.lock()[0].active = false;
+
+        test.controller
+            .handle_hdr_state_event(HdrStateEvent::DisplaysChanged);
+        assert_eq!(test.hdr.active(), [false, true]);
+        let displays = test.states.try_iter().last().unwrap().displays;
+        let modes: Vec<_> = displays.iter().map(|display| display.hdr_on).collect();
+        assert_eq!(modes, [Some(false), Some(true)]);
     }
 
     #[test]
@@ -665,6 +761,8 @@ mod tests {
         fixture.hdr.0.lock()[1].active = true;
         fixture.run_pending_switch_after(RETRY_DELAY);
         assert!(fixture.hdr.active()[1]);
+        fixture.controller.finish();
+        assert!(fixture.hdr.active()[1]);
     }
 
     #[test]
@@ -753,7 +851,7 @@ mod tests {
 
         // Within the debounce window, so the event loop also has to do the delayed switch
         send(process(ProcessEvent::Stopped(win32("app"))));
-        assert_eq!(next_state().active_apps, Vec::<String>::new());
+        assert_eq!(next_state().active_apps, Vec::<Uuid>::new());
         next_state();
         assert_eq!(hdr.active(), [false; 2]);
     }

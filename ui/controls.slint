@@ -1,0 +1,302 @@
+import { Theme } from "theme.slint";
+
+export component FocusRing inherits Rectangle {
+    border-width: 2px;
+    border-radius: Theme.radius;
+    border-color: Theme.text;
+}
+
+// Plain text in a tooltip, because the `text` of a Tooltip is markdown
+export component TooltipText inherits Rectangle {
+    in property <string> text <=> label.text;
+
+    background: Theme.button;
+    border-width: 1px;
+    border-radius: Theme.radius;
+    border-color: Theme.edge;
+
+    HorizontalLayout {
+        padding: Theme.space-m;
+        padding-top: 5px;
+        padding-bottom: 6px;
+
+        label := Text {
+            max-width: 420px;
+            color: Theme.text;
+            font-size: Theme.text-small;
+            wrap: word-wrap;
+        }
+    }
+}
+
+export component AppIcon inherits Image {
+    in property <image> icon;
+
+    property <bool> has-icon: root.icon.width > 0;
+
+    source: root.has-icon ? root.icon : @image-url("../assets/ui/program.svg");
+    colorize: root.has-icon ? transparent : Theme.text-quiet;
+    width: 32px;
+    height: 32px;
+    image-fit: contain;
+    accessible-role: none;
+}
+
+export enum ButtonKind {
+    normal,
+    // The most likely next step
+    primary,
+    // Without a surface of its own, for actions that should not compete for attention
+    quiet,
+}
+
+export component ActionButton {
+    in property <string> text;
+    in property <image> icon;
+    in property <string> label: root.text;
+    in property <string> tooltip;
+    in property <ButtonKind> kind;
+    in property <bool> enabled: true;
+    out property <bool> has-focus <=> keys.has-focus;
+    callback clicked;
+
+    property <bool> is-primary: root.kind == ButtonKind.primary && root.enabled;
+    property <color> surface: root.is-primary ? Theme.accent
+        : root.kind == ButtonKind.quiet || !root.enabled ? transparent
+        : Theme.button;
+    property <color> ink: !root.enabled ? Theme.text-disabled
+        : root.is-primary ? Theme.on-accent
+        : root.text == "" && !touch.has-hover && !root.has-focus ? Theme.text-quiet
+        : Theme.text;
+
+    min-width: max(Theme.target, content.min-width);
+    height: Theme.target;
+    horizontal-stretch: 0;
+    vertical-stretch: 0;
+    forward-focus: keys;
+
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-enabled: root.enabled;
+    accessible-action-default => {
+        if root.enabled {
+            root.clicked();
+        }
+    }
+
+    Rectangle {
+        border-radius: Theme.radius;
+        border-width: root.kind == ButtonKind.quiet || root.is-primary ? 0 : 1px;
+        border-color: Theme.edge;
+        background: !root.enabled ? root.surface
+            : touch.pressed ? (root.is-primary ? root.surface.with-alpha(0.75) : Theme.pressed)
+            : touch.has-hover ? (root.is-primary ? root.surface.with-alpha(0.88) : Theme.hover)
+            : root.surface;
+        animate background { duration: Theme.feedback; }
+
+        content := HorizontalLayout {
+            padding-left: root.text == "" ? 6px : Theme.space-l;
+            padding-right: self.padding-left;
+            alignment: center;
+
+            if root.icon.width > 0: Image {
+                source: root.icon;
+                width: 20px;
+                colorize: root.ink;
+                image-fit: contain;
+                accessible-role: none;
+            }
+
+            if root.text != "": Text {
+                text: root.text;
+                color: root.ink;
+                font-size: Theme.text-body;
+                vertical-alignment: center;
+                accessible-role: none;
+            }
+        }
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        clicked => { root.clicked(); }
+    }
+
+    keys := FocusScope {
+        x: 0;
+        width: 0; // Clicks are for the TouchArea
+        enabled: root.enabled;
+
+        key-pressed(event) => {
+            if event.text == Key.Space || event.text == Key.Return {
+                root.clicked();
+                return accept;
+            }
+            reject
+        }
+    }
+
+    @children
+
+    if root.has-focus: FocusRing { }
+
+    if root.tooltip != "": Rectangle {
+        Tooltip {
+            TooltipText { text: root.tooltip; }
+        }
+    }
+}
+
+// The switch of Windows 11 in the colours of the window. It fills the height it is given, so that
+// clicks just above and below it count too.
+export component Toggle {
+    in property <string> label;
+    in property <bool> enabled: true;
+    in-out property <bool> checked;
+    out property <bool> has-focus <=> keys.has-focus;
+    callback toggled;
+
+    property <color> ink: !root.enabled ? Theme.edge
+        : root.checked ? Theme.accent
+        : Theme.frame;
+
+    function toggle() {
+        if root.enabled {
+            root.checked = !root.checked;
+            root.toggled();
+        }
+    }
+
+    width: 40px;
+    min-height: Theme.target;
+    forward-focus: keys;
+
+    accessible-role: switch;
+    accessible-label: root.label;
+    accessible-enabled: root.enabled;
+    accessible-checkable: true;
+    accessible-checked <=> root.checked;
+    accessible-action-default => { root.toggle(); }
+
+    rail := Rectangle {
+        height: 20px;
+        border-radius: 10px;
+        border-width: root.checked ? 0 : 1.5px;
+        border-color: root.ink;
+        background: root.checked ? root.ink : transparent;
+
+        Rectangle {
+            property <length> center: root.checked ? parent.width - 10px : 10px;
+
+            x: self.center - self.width / 2;
+            width: touch.pressed ? 15px : touch.has-hover ? 14px : 12px;
+            height: touch.has-hover ? 14px : 12px;
+            border-radius: self.height / 2;
+            background: root.checked ? Theme.on-accent : root.ink;
+            animate center, width, height { duration: Theme.feedback; }
+        }
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        clicked => { root.toggle(); }
+    }
+
+    keys := FocusScope {
+        x: 0;
+        width: 0; // Clicks are for the TouchArea
+        enabled: root.enabled;
+
+        key-pressed(event) => {
+            if event.text == Key.Space || event.text == Key.Return {
+                root.toggle();
+                return accept;
+            }
+            reject
+        }
+    }
+
+    if root.has-focus: FocusRing {
+        x: -3px;
+        y: rail.y - 3px;
+        width: root.width + 6px;
+        height: rail.height + 6px;
+        border-radius: self.height / 2;
+    }
+}
+
+// What a row of the settings is about, with an optional second line
+export component RowText inherits VerticalLayout {
+    in property <string> text;
+    in property <string> hint;
+    in property <bool> enabled: true;
+
+    padding-top: 6px;
+    padding-bottom: 6px;
+    alignment: center;
+    horizontal-stretch: 1;
+
+    Text {
+        text: root.text;
+        color: root.enabled ? Theme.text : Theme.text-disabled;
+        font-size: Theme.text-body;
+        wrap: word-wrap;
+    }
+
+    if root.hint != "": Text {
+        text: root.hint;
+        color: root.enabled ? Theme.text-quiet : Theme.text-disabled;
+        font-size: Theme.text-small;
+        wrap: word-wrap;
+        accessible-live-region: polite;
+    }
+}
+
+// A setting that is on or off. The whole row switches it.
+export component SwitchRow {
+    in property <string> text;
+    in property <string> hint;
+    in property <bool> enabled: true;
+    in property <length> indent;
+    in-out property <bool> checked;
+    callback toggled;
+
+    min-height: max(40px, content.min-height);
+    vertical-stretch: 0;
+
+    Rectangle {
+        border-radius: Theme.radius;
+        background: !root.enabled ? transparent
+            : touch.pressed ? Theme.pressed
+            : touch.has-hover ? Theme.hover
+            : transparent;
+        animate background { duration: Theme.feedback; }
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        clicked => {
+            root.checked = !root.checked;
+            root.toggled();
+        }
+    }
+
+    content := HorizontalLayout {
+        padding-left: Theme.space-m + root.indent;
+        padding-right: Theme.space-m;
+        spacing: Theme.space-l;
+
+        RowText {
+            text: root.text;
+            hint: root.hint;
+            enabled: root.enabled;
+        }
+
+        Toggle {
+            enabled: root.enabled;
+            checked <=> root.checked;
+            label: root.text;
+            toggled => { root.toggled(); }
+        }
+    }
+}

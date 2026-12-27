@@ -24,17 +24,11 @@ A lightweight Windows utility that automatically enables HDR when you launch con
 ## Preview
 
 <p align="center">
-  <a href="assets/readme/png/05-application-added.png">
-    <img src="assets/readme/png/05-application-added.png" alt="Application Added" width="400"/>
-  </a>
-  <a href="assets/readme/png/06-settings-window.png">
-    <img src="assets/readme/png/06-settings-window.png" alt="Settings Window" width="400"/>
-  </a>
+  <img src="assets/readme/png/03-hdr-off.png" alt="EasyHDR at night: HDR is off and no app is running" width="400"/>
+  <img src="assets/readme/png/04-hdr-on.png" alt="EasyHDR by day: HDR is on because an app is running" width="400"/>
 </p>
 
-<p align="center">
-  <em>Click any preview to view full size</em>
-</p>
+The moon means that HDR is off, the sun that it is on. The tray icon shows the same.
 
 ## How It Works
 
@@ -54,8 +48,8 @@ The application uses Windows Display Configuration APIs to control HDR state, wi
 2. Extract `easyhdr.exe` to a folder of your choice
 3. Run `easyhdr.exe`
 4. On first launch, Windows Defender SmartScreen will appear - click "More info" then "Run anyway"
-5. Click "Add Application" and select the `.exe` files you want to monitor
-6. Minimize to system tray
+5. Click "Add program" and select one or more `.exe` files, or "Add Store app" for Microsoft Store and Xbox apps
+6. Minimize EasyHDR to the tray, where it keeps running
 
 Configuration is stored at `%APPDATA%\EasyHDR\config.json` and saved automatically.
 If EasyHDR cannot read all of it, it keeps a copy as `config.json.bak` in the same folder before saving again.
@@ -66,9 +60,6 @@ If EasyHDR cannot read all of it, it keeps a copy as `config.json.bak` in the sa
   <a href="assets/readme/gif/01-launch-app.gif">
     <img src="assets/readme/gif/01-launch-app.gif" alt="Launch and SmartScreen" width="280"/>
   </a>
-  <a href="assets/readme/gif/02-add-application.gif">
-    <img src="assets/readme/gif/02-add-application.gif" alt="Adding Applications" width="280"/>
-  </a>
 </p>
 
 <p align="center">
@@ -76,8 +67,7 @@ If EasyHDR cannot read all of it, it keeps a copy as `config.json.bak` in the sa
 </p>
 
 <p align="center">
-  <sub><strong>Launch:</strong> Bypassing SmartScreen warning (unsigned app)</sub><br>
-  <sub><strong>Add Application:</strong> Adding applications to monitor</sub>
+  <sub>Passing the SmartScreen warning, which appears because the app is not signed</sub>
 </p>
 
 ## Dependencies

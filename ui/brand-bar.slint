@@ -1,0 +1,31 @@
+import { Theme } from "theme.slint";
+
+// Logo and name of the app. The native title bar above has the same color but neither of them, so
+// that the two look like one.
+export component BrandBar inherits HorizontalLayout {
+    height: 26px;
+    vertical-stretch: 0;
+    alignment: start;
+    spacing: Theme.space-m;
+    padding-left: 16px;
+    padding-bottom: 6px;
+
+    VerticalLayout {
+        alignment: center;
+
+        Image {
+            source: @image-url("../assets/ui/logo.svg");
+            width: 18px;
+            height: 18px;
+            accessible-role: none;
+        }
+    }
+
+    Text {
+        text: "EasyHDR";
+        color: Theme.text;
+        font-size: Theme.text-caption;
+        font-weight: 600;
+        vertical-alignment: center;
+    }
+}

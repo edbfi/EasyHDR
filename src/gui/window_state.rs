@@ -4,38 +4,59 @@ use super::{SharedController, read_config, update_config};
 use crate::MainWindow;
 use easyhdr::config::{ConfigManager, WindowState};
 use slint::{ComponentHandle, PhysicalPosition, PhysicalSize};
+use std::cell::RefCell;
+use std::rc::Rc;
 use tracing::{error, info, warn};
 
-pub(super) fn restore(window: &MainWindow, controller: &SharedController) {
-    let saved = read_config(controller, |config| config.window_state.clone());
-    let state = clamp(&saved);
-    if state == saved {
-        info!("Restoring window state: {state:?}");
-    } else {
-        warn!("Saved window state {saved:?} is out of bounds, using {state:?}");
+/// The last position and size worth restoring
+///
+/// A window that is hidden in the tray or minimized no longer has them: Windows moves minimized
+/// windows far off the screen.
+#[derive(Clone)]
+pub(super) struct Geometry(Rc<RefCell<WindowState>>);
+
+impl Geometry {
+    /// Give the window the position and size it had in the last session
+    pub(super) fn restore(window: &MainWindow, controller: &SharedController) -> Self {
+        let saved = read_config(controller, |config| config.window_state.clone());
+        let state = clamp(&saved);
+        if state == saved {
+            info!("Restoring window state: {state:?}");
+        } else {
+            warn!("Saved window state {saved:?} is out of bounds, using {state:?}");
+        }
+
+        let window = window.window();
+        window.set_size(PhysicalSize::new(state.width, state.height));
+        window.set_position(PhysicalPosition::new(state.x, state.y));
+        Self(Rc::new(RefCell::new(state)))
     }
 
-    let window = window.window();
-    window.set_size(PhysicalSize::new(state.width, state.height));
-    window.set_position(PhysicalPosition::new(state.x, state.y));
-}
-
-pub(super) fn save(window: &MainWindow, controller: &SharedController) {
-    let position = window.window().position();
-    let size = window.window().size();
-    let state = WindowState {
-        x: position.x,
-        y: position.y,
-        width: size.width,
-        height: size.height,
-    };
-    info!("Saving window state: {state:?}");
-    update_config(controller, |config| {
-        config.window_state = state;
-        if let Err(e) = ConfigManager::save(config) {
-            error!("Failed to save window state: {e}");
+    /// Remember where the window is, unless it is hidden, minimized or maximized
+    pub(super) fn remember(&self, window: &MainWindow) {
+        let window = window.window();
+        if !window.is_visible() || window.is_minimized() || window.is_maximized() {
+            return;
         }
-    });
+        let (position, size) = (window.position(), window.size());
+        *self.0.borrow_mut() = WindowState {
+            x: position.x,
+            y: position.y,
+            width: size.width,
+            height: size.height,
+        };
+    }
+
+    pub(super) fn save(&self, controller: &SharedController) {
+        let state = self.0.borrow().clone();
+        info!("Saving window state: {state:?}");
+        update_config(controller, |config| {
+            config.window_state = state;
+            if let Err(e) = ConfigManager::save(config) {
+                error!("Failed to save window state: {e}");
+            }
+        });
+    }
 }
 
 /// Limit a saved state to a usable size and a plausible position

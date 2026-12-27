@@ -14,8 +14,12 @@
 use std::process::Command;
 
 fn main() {
-    // Compile Slint UI files
-    slint_build::compile("ui/main.slint")
+    // Compile Slint UI files, with the same widgets on every platform. Tests find elements through
+    // the debug information.
+    let ui_config = slint_build::CompilerConfiguration::new()
+        .with_style("fluent".to_string())
+        .with_debug_info(true);
+    slint_build::compile_with_config("ui/main.slint", ui_config)
         .expect("Failed to compile Slint UI files. Check ui/main.slint for syntax errors.");
 
     // Embed version information for runtime access

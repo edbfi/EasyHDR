@@ -76,16 +76,5 @@ fn bench_save(c: &mut Criterion) {
     });
 }
 
-fn bench_stats(c: &mut Criterion) {
-    let mut group = c.benchmark_group("icon_cache_stats");
-    for count in APP_COUNTS {
-        let (_dir, cache, _) = populated_cache(count);
-        group.bench_function(BenchmarkId::new("get_stats", count), |b| {
-            b.iter(|| cache.get_cache_stats().unwrap());
-        });
-    }
-    group.finish();
-}
-
-criterion_group!(benches, bench_load, bench_save, bench_stats);
+criterion_group!(benches, bench_load, bench_save);
 criterion_main!(benches);

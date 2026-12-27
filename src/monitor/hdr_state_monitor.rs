@@ -14,7 +14,7 @@
 mod window;
 
 use super::AppEvent;
-use crate::hdr::{DisplayId, HdrControl};
+use crate::hdr::{DisplayId, DisplayState, HdrControl};
 use std::sync::mpsc;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -38,6 +38,8 @@ pub enum HdrStateEvent {
         /// Number of HDR-capable displays now available
         hdr_capable_count: usize,
     },
+    /// Something else about the displays changed, for example the mode of one of several
+    DisplaysChanged,
 }
 
 /// Watches the displays for changes
@@ -48,6 +50,8 @@ pub struct HdrStateMonitor {
     /// HDR-capable displays found last. Comparing their number is not enough: Win+P can replace
     /// one display by another.
     hdr_displays: Vec<DisplayId>,
+    /// All displays as the user last saw them
+    display_states: Vec<DisplayState>,
     last_refresh: Option<Instant>,
     rechecks_left: u32,
 }
@@ -73,6 +77,7 @@ impl HdrStateMonitor {
     pub fn new(hdr: Box<dyn HdrControl>, event_sender: mpsc::SyncSender<AppEvent>) -> Self {
         Self {
             hdr_active: hdr.hdr_activity().is_on().unwrap_or(false),
+            display_states: hdr.display_states(),
             hdr_displays: hdr.hdr_displays(),
             hdr,
             event_sender,
@@ -99,10 +104,26 @@ impl HdrStateMonitor {
 
     fn handle(&mut self, trigger: Trigger, now: Instant) -> RecheckTimer {
         // Refreshes the displays that the state check queries, so this comes first
-        if trigger != Trigger::SettingChange {
-            self.check_displays(now);
+        let displays_change = if trigger == Trigger::SettingChange {
+            None
+        } else {
+            self.check_displays(now)
+        };
+        let hdr_change = self.check_hdr_state();
+        // Read before sending anything, so that a change the receiver misses is found by a recheck
+        let display_states = self.hdr.display_states();
+        let other_change = (displays_change.is_none()
+            && hdr_change.is_none()
+            && display_states != self.display_states)
+            .then_some(HdrStateEvent::DisplaysChanged);
+        self.display_states = display_states;
+
+        for event in [displays_change, hdr_change, other_change]
+            .into_iter()
+            .flatten()
+        {
+            self.send_event(event);
         }
-        self.check_hdr_state();
 
         if trigger != Trigger::Recheck {
             self.rechecks_left = MAX_RECHECKS;
@@ -116,43 +137,43 @@ impl HdrStateMonitor {
         }
     }
 
-    /// Report a change of the HDR-capable displays.
-    fn check_displays(&mut self, now: Instant) {
+    /// Look for a change of the HDR-capable displays.
+    fn check_displays(&mut self, now: Instant) -> Option<HdrStateEvent> {
         if self
             .last_refresh
             .is_some_and(|last| now.saturating_duration_since(last) < REFRESH_DEBOUNCE)
         {
-            return;
+            return None;
         }
         if let Err(e) = self.hdr.refresh() {
             warn!("Failed to enumerate displays: {e}");
-            return;
+            return None;
         }
         self.last_refresh = Some(now);
 
         let hdr_displays = self.hdr.hdr_displays();
-        if hdr_displays != self.hdr_displays {
-            let hdr_capable_count = hdr_displays.len();
-            self.hdr_displays = hdr_displays;
-            self.send_event(HdrStateEvent::DisplayConfigurationChanged { hdr_capable_count });
+        if hdr_displays == self.hdr_displays {
+            return None;
         }
+        let hdr_capable_count = hdr_displays.len();
+        self.hdr_displays = hdr_displays;
+        Some(HdrStateEvent::DisplayConfigurationChanged { hdr_capable_count })
     }
 
-    /// Report that HDR was switched on or off.
+    /// Look whether HDR was switched on or off.
     ///
     /// A state that cannot be read counts as unchanged: a later recheck will see the real one.
-    fn check_hdr_state(&mut self) {
-        let Some(active) = self.hdr.hdr_activity().is_on() else {
-            return;
-        };
-        if active != self.hdr_active {
-            self.hdr_active = active;
-            self.send_event(if active {
-                HdrStateEvent::Enabled
-            } else {
-                HdrStateEvent::Disabled
-            });
+    fn check_hdr_state(&mut self) -> Option<HdrStateEvent> {
+        let active = self.hdr.hdr_activity().is_on()?;
+        if active == self.hdr_active {
+            return None;
         }
+        self.hdr_active = active;
+        Some(if active {
+            HdrStateEvent::Enabled
+        } else {
+            HdrStateEvent::Disabled
+        })
     }
 
     fn send_event(&self, event: HdrStateEvent) {
@@ -253,7 +274,8 @@ mod tests {
 
         hdr.0.lock()[0].disconnected = false;
         monitor.handle(Trigger::DisplayChange, now);
-        assert_eq!(received(&events), []);
+        // The fake shows its displays without a refresh
+        assert_eq!(received(&events), [HdrStateEvent::DisplaysChanged]);
         monitor.handle(Trigger::Recheck, now + REFRESH_DEBOUNCE);
         assert_eq!(received(&events), [displays(2)]);
     }
@@ -271,14 +293,27 @@ mod tests {
 
     /// Displays cannot be read for a moment while a driver restarts.
     #[test]
-    fn unreadable_state_is_not_a_change() {
+    fn unreadable_state_does_not_count_as_switched_off() {
         let hdr = FakeHdr::default();
         hdr.edit(|display| display.active = true);
         let (mut monitor, events) = monitor(&hdr);
 
         hdr.edit(|display| display.unreadable = true);
         monitor.handle(Trigger::DisplayChange, Instant::now());
-        assert_eq!(received(&events), []);
+        assert_eq!(received(&events), [HdrStateEvent::DisplaysChanged]);
+    }
+
+    #[test]
+    fn change_of_one_of_several_displays_is_reported_once() {
+        let hdr = FakeHdr::default();
+        hdr.edit(|display| display.active = true);
+        let (mut monitor, events) = monitor(&hdr);
+
+        hdr.0.lock()[0].active = false;
+        for expected in [&[HdrStateEvent::DisplaysChanged][..], &[]] {
+            monitor.handle(Trigger::SettingChange, Instant::now());
+            assert_eq!(received(&events), expected);
+        }
     }
 
     /// HDR is on as soon as one display is in HDR, whatever the others say.

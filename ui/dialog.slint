@@ -1,0 +1,62 @@
+import { Theme } from "theme.slint";
+
+// Frame of a modal dialog, to be placed in a PopupWindow that covers the whole window
+//
+// The popup keeps clicks and Tab away from the window behind it, and returns the focus when it
+// closes. Its close policy has to be `close-on-click-outside`: there is no outside, but the
+// policy also makes Esc close it.
+export component DialogFrame inherits Rectangle {
+    in property <string> title;
+    in property <length> panel-width: 480px;
+    in property <length> panel-height: 640px;
+
+    background: Theme.scrim;
+
+    // For dialogs without a control to start with. Screen readers then say the title.
+    public function take-focus() { start.focus(); }
+
+    // Swallows clicks and scrolling
+    TouchArea {
+        scroll-event(event) => { accept }
+    }
+
+    panel := Rectangle {
+        width: min(root.panel-width, root.width - 2 * Theme.space-l);
+        height: min(root.panel-height, root.height - 2 * Theme.space-l);
+        background: Theme.page;
+        border-width: 1px;
+        border-color: Theme.edge;
+        border-radius: Theme.radius-panel;
+        drop-shadow-blur: 32px;
+        drop-shadow-offset-y: 8px;
+        drop-shadow-color: #00000059;
+
+        accessible-role: groupbox;
+        accessible-label: root.title;
+
+        start := FocusScope {
+            focus-on-click: false;
+            focus-on-tab-navigation: false;
+        }
+
+        VerticalLayout {
+            padding-top: 18px;
+            padding-bottom: 18px;
+            spacing: Theme.space-l;
+
+            HorizontalLayout {
+                padding-left: Theme.margin;
+                padding-right: Theme.margin;
+
+                Text {
+                    text: root.title;
+                    color: Theme.text;
+                    font-size: Theme.text-title;
+                    font-weight: 600;
+                }
+            }
+
+            @children
+        }
+    }
+}

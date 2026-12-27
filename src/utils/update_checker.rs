@@ -23,8 +23,6 @@ pub struct UpdateCheckResult {
     pub latest_version: Version,
     /// Whether an update is available
     pub update_available: bool,
-    /// URL to the releases page
-    pub releases_url: String,
 }
 
 /// Update checker for a GitHub repository
@@ -102,10 +100,6 @@ impl UpdateChecker {
             update_available: latest_version > self.current_version,
             current_version: self.current_version.clone(),
             latest_version,
-            releases_url: format!(
-                "https://github.com/{}/{}/releases",
-                self.repo_owner, self.repo_name
-            ),
         })
     }
 }

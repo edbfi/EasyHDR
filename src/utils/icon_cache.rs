@@ -96,49 +96,8 @@ impl IconCache {
         }
     }
 
-    /// Remove all icons.
-    pub fn clear_cache(&self) -> Result<()> {
-        self.icon_files()
-            .and_then(|files| files.iter().try_for_each(fs::remove_file))
-            .map_err(|source| {
-                let path = self.cache_dir.clone();
-                IconCacheError::CacheClearFailed { path, source }.into()
-            })
-    }
-
-    /// Count the icons and their size on disk.
-    pub fn get_cache_stats(&self) -> Result<CacheStats> {
-        self.icon_files()
-            .and_then(|files| {
-                let sizes = files.iter().map(|file| Ok(fs::metadata(file)?.len()));
-                Ok(CacheStats {
-                    count: files.len(),
-                    size_bytes: sizes.sum::<io::Result<u64>>()?,
-                })
-            })
-            .map_err(|source| {
-                let path = self.cache_dir.clone();
-                IconCacheError::CacheStatsFailed { path, source }.into()
-            })
-    }
-
     fn icon_path(&self, app_id: Uuid) -> PathBuf {
         self.cache_dir.join(format!("{app_id}.png"))
-    }
-
-    fn icon_files(&self) -> io::Result<Vec<PathBuf>> {
-        let entries = match fs::read_dir(&self.cache_dir) {
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-            entries => entries?,
-        };
-        let mut files = Vec::new();
-        for entry in entries {
-            let path = entry?.path();
-            if path.extension().is_some_and(|extension| extension == "png") {
-                files.push(path);
-            }
-        }
-        Ok(files)
     }
 
     fn write_atomically(&self, path: &Path, contents: &[u8]) -> io::Result<()> {
@@ -177,33 +136,6 @@ fn encode_png(rgba_bytes: &[u8]) -> image::ImageResult<Vec<u8>> {
 fn decode_png(png: &[u8]) -> image::ImageResult<Vec<u8>> {
     let image = image::load_from_memory(png)?;
     Ok(rgba_icon::from_image(image.into_rgba8()))
-}
-
-/// Size of the icon cache
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct CacheStats {
-    /// Number of cached icons
-    pub count: usize,
-    /// Total size of all cached icons in bytes
-    pub size_bytes: u64,
-}
-
-impl CacheStats {
-    /// Size for display, for example "42 KB" or "1.5 MB"
-    #[expect(
-        clippy::cast_precision_loss,
-        reason = "exact values aren't needed for display"
-    )]
-    pub fn size_human_readable(&self) -> String {
-        const KB: u64 = 1024;
-        const MB: u64 = 1024 * KB;
-
-        match self.size_bytes {
-            bytes @ MB.. => format!("{:.1} MB", bytes as f64 / MB as f64),
-            bytes @ KB.. => format!("{} KB", bytes / KB),
-            bytes => format!("{bytes} bytes"),
-        }
-    }
 }
 
 #[cfg(test)]
@@ -297,56 +229,6 @@ mod tests {
         for _ in 0..2 {
             cache.remove_icon(app_id).unwrap();
             assert_eq!(cache.load_icon(app_id, None).unwrap(), None);
-        }
-    }
-
-    #[test]
-    fn stats_and_clearing_only_consider_icons() {
-        let (dir, cache) = test_cache();
-        let other_file = dir.path().join("readme.txt");
-        fs::write(&other_file, "not an icon").unwrap();
-        let empty = CacheStats {
-            count: 0,
-            size_bytes: 0,
-        };
-        assert_eq!(cache.get_cache_stats().unwrap(), empty);
-
-        cache.save_icon(Uuid::new_v4(), &[128; 4096]).unwrap();
-        let one_icon = cache.get_cache_stats().unwrap();
-        cache.save_icon(Uuid::new_v4(), &[128; 4096]).unwrap();
-        let two_icons = cache.get_cache_stats().unwrap();
-        assert_eq!((one_icon.count, two_icons.count), (1, 2));
-        assert!(one_icon.size_bytes > 0);
-        assert_eq!(two_icons.size_bytes, one_icon.size_bytes * 2);
-
-        for _ in 0..2 {
-            cache.clear_cache().unwrap();
-            assert_eq!(cache.get_cache_stats().unwrap(), empty);
-        }
-        assert!(other_file.exists());
-    }
-
-    #[test]
-    fn a_deleted_directory_counts_as_empty() {
-        let (dir, cache) = test_cache();
-        dir.close().unwrap();
-        cache.clear_cache().unwrap();
-        assert_eq!(cache.get_cache_stats().unwrap().count, 0);
-    }
-
-    #[test]
-    fn sizes_are_human_readable() {
-        for (size_bytes, text) in [
-            (512, "512 bytes"),
-            (1024, "1 KB"),
-            (43_500, "42 KB"),
-            (1_572_864, "1.5 MB"),
-        ] {
-            let stats = CacheStats {
-                count: 1,
-                size_bytes,
-            };
-            assert_eq!(stats.size_human_readable(), text);
         }
     }
 

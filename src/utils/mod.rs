@@ -12,7 +12,7 @@ pub mod update_checker;
 mod version_info;
 
 pub use autostart::AutoStartManager;
-pub use icon_cache::{CacheStats, IconCache};
+pub use icon_cache::IconCache;
 pub use icon_extractor::extract_icon_from_exe;
 pub use logging::init_logging;
 pub use single_instance::SingleInstanceGuard;

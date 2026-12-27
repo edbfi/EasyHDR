@@ -1,0 +1,91 @@
+import { Theme } from "theme.slint";
+import { ActionButton, ButtonKind } from "controls.slint";
+import { Notice } from "state.slint";
+
+export component NoticeBar inherits Rectangle {
+    background: Theme.button;
+    border-width: 1px;
+    border-radius: Theme.radius-panel;
+    border-color: Notice.is-error ? Theme.error : Theme.edge;
+
+    accessible-role: groupbox;
+    accessible-label: Notice.text;
+    accessible-live-region: Notice.is-error ? assertive : polite;
+
+    function take-focus() {
+        if Notice.can-undo && Notice.by-keyboard {
+            undo.focus();
+        }
+    }
+
+    init => { root.take-focus(); }
+
+    property <int> serial: Notice.serial;
+    changed serial => {
+        if timer.running {
+            timer.restart();
+        }
+        root.take-focus();
+    }
+
+    // Errors stay until they are dismissed. Others wait while the pointer or focus is on them.
+    timer := Timer {
+        interval: 8s;
+        running: !Notice.is-error && !hover.has-hover && !undo.has-focus && !dismiss.has-focus;
+        triggered => { Notice.dismiss(); }
+    }
+
+    // Around the buttons: a TouchArea behind them would not see a pointer that is on them
+    hover := TouchArea {
+        HorizontalLayout {
+            padding: Theme.space-m;
+            padding-left: Theme.space-l;
+            spacing: Theme.space-m;
+
+            if Notice.is-error: VerticalLayout {
+                alignment: center;
+
+                Image {
+                    source: @image-url("../assets/ui/error.svg");
+                    colorize: Theme.error;
+                    width: 20px;
+                    height: 20px;
+                    accessible-role: none;
+                }
+            }
+
+            Text {
+                text: Notice.text;
+                color: Theme.text;
+                font-size: Theme.text-body;
+                wrap: word-wrap;
+                horizontal-stretch: 1;
+                vertical-alignment: center;
+            }
+
+            VerticalLayout {
+                alignment: center;
+
+                undo := ActionButton {
+                    text: "Undo";
+                    visible: Notice.can-undo;
+                    width: Notice.can-undo ? self.min-width : 0px;
+                    enabled: Notice.can-undo;
+                    clicked => { Notice.undo(); }
+                }
+            }
+
+            VerticalLayout {
+                alignment: center;
+
+                dismiss := ActionButton {
+                    kind: ButtonKind.quiet;
+                    icon: @image-url("../assets/ui/close.svg");
+                    label: "Dismiss";
+                    tooltip: "Dismiss";
+                    clicked => { Notice.dismiss(); }
+                }
+            }
+        }
+    }
+}

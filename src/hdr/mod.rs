@@ -2,6 +2,7 @@
 
 pub mod control;
 pub mod controller;
+mod display;
 #[cfg_attr(not(windows), path = "display_config_unsupported.rs")]
 mod display_config;
 #[cfg(test)]
@@ -15,4 +16,5 @@ mod windows_api;
 pub use control::NullHdrControl;
 pub use control::{HdrActivity, HdrControl};
 pub use controller::{DisplayId, DisplayTarget, HdrController};
+pub use display::{DisplayState, Resolution};
 pub use version::WindowsVersion;

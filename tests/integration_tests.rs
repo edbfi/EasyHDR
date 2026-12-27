@@ -17,9 +17,10 @@ use uuid::Uuid;
 fn running_app_switches_hdr_on() {
     let exe_path = std::env::current_exe().expect("the path of the test is known");
     let process_name = exe_path.file_stem().expect("the test has a name");
+    let id = Uuid::new_v4();
     let config = AppConfig {
         monitored_apps: vec![MonitoredApp::Win32(Win32App {
-            id: Uuid::new_v4(),
+            id,
             display_name: "This test".to_string(),
             process_name: process_name.to_string_lossy().into_owned(),
             exe_path: exe_path.clone(),
@@ -46,5 +47,5 @@ fn running_app_switches_hdr_on() {
         .recv_timeout(Duration::from_secs(10))
         .expect("the running app is reported");
     assert!(state.hdr_enabled);
-    assert_eq!(state.active_apps, ["This test"]);
+    assert_eq!(state.active_apps, [id]);
 }

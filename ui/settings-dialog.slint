@@ -1,0 +1,189 @@
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { ActionButton, RowText, SwitchRow } from "controls.slint";
+import { DialogFrame } from "dialog.slint";
+import { IconReload, Preferences, Updates, UpdateState } from "state.slint";
+
+// Something that can be done, with the result below its name
+component ActionRow inherits HorizontalLayout {
+    in property <string> text;
+    in property <string> hint;
+    in property <string> action;
+    in property <bool> enabled: true;
+    callback clicked;
+
+    min-height: 40px;
+    padding-left: Theme.space-m;
+    padding-right: Theme.space-m;
+    spacing: Theme.space-l;
+
+    RowText {
+        text: root.text;
+        hint: root.hint;
+    }
+
+    VerticalLayout {
+        alignment: center;
+
+        ActionButton {
+            text: root.action;
+            enabled: root.enabled;
+            clicked => { root.clicked(); }
+        }
+    }
+}
+
+// Lets the content fade out where it continues out of sight
+component Fade inherits Rectangle {
+    in property <bool> at-bottom;
+    in property <bool> shown;
+
+    height: 36px;
+    background: @linear-gradient(root.at-bottom ? 0deg : 180deg, Theme.page 0%, Theme.page.with-alpha(0) 100%);
+    opacity: root.shown ? 1 : 0;
+    animate opacity { duration: Theme.feedback; }
+}
+
+// Every change applies at once, like in the Windows settings, so there is nothing to save or
+// cancel. If a change fails, the dialog says why and Rust restores the value.
+export component SettingsDialog inherits DialogFrame {
+    callback close();
+
+    title: "Settings";
+    panel-height: 530px;
+
+    init => {
+        Preferences.opened();
+        root.take-focus();
+    }
+
+    Rectangle {
+        vertical-stretch: 1;
+        clip: true;
+
+        scroll := ScrollView {
+            VerticalLayout {
+                padding-left: Theme.margin - Theme.space-m;
+                padding-right: Theme.margin - Theme.space-m;
+                spacing: Theme.space-l;
+                alignment: start;
+
+                VerticalLayout {
+                    SwitchRow {
+                        text: "Start when I sign in to Windows";
+                        checked <=> Preferences.values.auto-start;
+                        toggled => { Preferences.apply(); }
+                    }
+
+                    SwitchRow {
+                        text: "Start hidden in the tray";
+                        checked <=> Preferences.values.start-minimized-to-tray;
+                        toggled => { Preferences.apply(); }
+                    }
+
+                    SwitchRow {
+                        text: "Minimize to the tray";
+                        checked <=> Preferences.values.minimize-to-tray-on-minimize;
+                        toggled => { Preferences.apply(); }
+                    }
+
+                    SwitchRow {
+                        text: "Keep running in the tray when I close the window";
+                        checked <=> Preferences.values.minimize-to-tray-on-close;
+                        toggled => { Preferences.apply(); }
+                    }
+                }
+
+                VerticalLayout {
+                    SwitchRow {
+                        text: "Notify me when HDR switches on or off";
+                        checked <=> Preferences.values.show-tray-notifications;
+                        toggled => { Preferences.apply(); }
+                    }
+
+                    SwitchRow {
+                        text: "Notify me when an update is available";
+                        checked <=> Preferences.values.show-update-notifications;
+                        toggled => { Preferences.apply(); }
+                    }
+
+                    SwitchRow {
+                        text: "Open the download page as well";
+                        indent: Theme.margin;
+                        enabled: Preferences.values.show-update-notifications;
+                        checked <=> Preferences.values.auto-open-release-page;
+                        toggled => { Preferences.apply(); }
+                    }
+                }
+
+                VerticalLayout {
+                    ActionRow {
+                        text: "Wrong or missing app icons?";
+                        hint: Preferences.icon-reload == IconReload.running ? "Reading the icons of your apps…"
+                            : Preferences.icon-reload == IconReload.done ? "Icons reloaded"
+                            : Preferences.icon-reload == IconReload.failed ? "The icons could not be read"
+                            : "";
+                        action: "Reload icons";
+                        enabled: Preferences.icon-reload != IconReload.running;
+                        clicked => { Preferences.reload-icons(); }
+                    }
+
+                    ActionRow {
+                        property <bool> has-update: Updates.state == UpdateState.available;
+
+                        text: "Version " + Updates.version + " (" + Updates.build-id + ")";
+                        hint: Updates.state == UpdateState.checking ? "Checking for updates…"
+                            : Updates.state == UpdateState.up-to-date ? "This is the latest version"
+                            : Updates.state == UpdateState.failed ? "The check failed. Is this PC online?"
+                            : self.has-update ? "Version " + Updates.latest-version + " is available"
+                            : "";
+                        action: self.has-update ? "Open download page" : "Check for updates";
+                        enabled: Updates.state != UpdateState.checking;
+                        clicked => {
+                            if self.has-update {
+                                Updates.open-download-page();
+                            } else {
+                                Updates.check();
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        Fade {
+            y: 0;
+            shown: scroll.content-y < 0;
+        }
+
+        Fade {
+            y: parent.height - self.height;
+            at-bottom: true;
+            shown: scroll.content-height + scroll.content-y > scroll.visible-height + 1px;
+        }
+    }
+
+    if Preferences.error != "": HorizontalLayout {
+        padding-left: Theme.margin;
+        padding-right: Theme.margin;
+
+        Text {
+            text: Preferences.error;
+            color: Theme.error;
+            font-size: Theme.text-body;
+            wrap: word-wrap;
+            accessible-live-region: assertive;
+        }
+    }
+
+    HorizontalLayout {
+        padding-left: Theme.margin;
+        padding-right: Theme.margin;
+        alignment: end;
+
+        ActionButton {
+            text: "Close";
+            clicked => { root.close(); }
+        }
+    }
+}

@@ -2,6 +2,7 @@
 
 use crate::error::{EasyHdrError, Result};
 use tracing::{debug, warn};
+use windows::ApplicationModel::Core::AppListEntry;
 use windows::ApplicationModel::Package;
 use windows::Foundation::Size;
 use windows::Management::Deployment::PackageManager;
@@ -43,7 +44,9 @@ pub fn enumerate_packages() -> Result<Vec<UwpPackageInfo>> {
         .collect())
 }
 
-/// Metadata of a package, or `None` for frameworks and packages without a name
+/// Metadata of a package, or `None` if it has no app in the Start menu
+///
+/// These are frameworks, parts of Windows, codecs and language packs, two thirds of all packages.
 fn package_info(package: &Package) -> windows::core::Result<Option<UwpPackageInfo>> {
     if package.IsFramework()? {
         return Ok(None);
@@ -53,7 +56,12 @@ fn package_info(package: &Package) -> windows::core::Result<Option<UwpPackageInf
         return Ok(None);
     }
 
-    let logo_stream = logo(package)
+    let entries = package.GetAppListEntriesAsync()?.join()?;
+    let Some(app) = entries.into_iter().next() else {
+        return Ok(None);
+    };
+
+    let logo_stream = logo(&app)
         .inspect_err(|e| debug!("Package '{display_name}' has no logo: {e}"))
         .ok();
     Ok(Some(UwpPackageInfo {
@@ -66,12 +74,11 @@ fn package_info(package: &Package) -> windows::core::Result<Option<UwpPackageInf
     }))
 }
 
-/// Logo of the first app in a package, in the scale that suits the display
-fn logo(package: &Package) -> windows::core::Result<RandomAccessStreamReference> {
-    let entries = package.GetAppListEntriesAsync()?.join()?;
+/// Logo of an app, in the scale that suits the display
+fn logo(app: &AppListEntry) -> windows::core::Result<RandomAccessStreamReference> {
     // Larger than the 32x32 pixels needed, because Windows returns the largest logo that fits.
     // Asking for 32x32 can return one of 16x16 or 24x24.
-    entries.GetAt(0)?.DisplayInfo()?.GetLogo(Size {
+    app.DisplayInfo()?.GetLogo(Size {
         Width: 48.0,
         Height: 48.0,
     })

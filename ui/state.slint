@@ -1,0 +1,119 @@
+// Everything the Rust side shows and handles, one global for each module in src/gui.
+
+export struct Display {
+    name: string,
+    // Width divided by height
+    aspect: float,
+    // Whether it can show HDR, and whether it does
+    hdr: bool,
+    on: bool,
+}
+
+export global HdrStatus {
+    // Three at most, those with HDR first
+    in property <[Display]> displays;
+    // How many others there are
+    in property <int> more;
+    // Whether a display with HDR is connected
+    in property <bool> available: true;
+    // The apps that HDR is on for
+    in property <string> reason;
+    // All of it in words
+    in property <string> summary;
+}
+
+export struct AppListItem {
+    id: string,
+    display-name: string,
+    // Path of a program, or what stands in for it
+    source: string,
+    enabled: bool,
+    running: bool,
+    icon: image,
+}
+
+export global Apps {
+    in-out property <[AppListItem]> list;
+
+    callback add-program();
+    callback set-enabled(id: string, enabled: bool);
+    callback remove(id: string);
+}
+
+// The message bar of the main window. It holds one message at a time.
+export global Notice {
+    in-out property <string> text;
+    in-out property <bool> is-error;
+    in-out property <bool> can-undo;
+    // Changes with every message
+    in-out property <int> serial;
+    // Whether the keyboard led to the message, which then gets the focus
+    in-out property <bool> by-keyboard;
+
+    callback undo();
+    callback dismiss();
+}
+
+export struct StoreApp {
+    package-family-name: string,
+    app-id: string,
+    display-name: string,
+    publisher: string,
+    icon: image,
+    selected: bool,
+    in-list: bool,
+}
+
+export global StoreAppPicker {
+    // All apps that were found, and those of them that match the search
+    in-out property <[StoreApp]> found;
+    in-out property <[StoreApp]> shown;
+    // The shown apps that are not in the list yet come first. This is their number.
+    in-out property <int> choosable-count;
+    in-out property <int> selected-count;
+    in-out property <bool> loading;
+    in-out property <string> error;
+    in-out property <string> query;
+
+    callback load();
+    callback search();
+    callback toggle(package-family-name: string);
+    callback select-shown();
+    callback clear-selection();
+    callback add-selected();
+}
+
+export struct PreferenceValues {
+    auto-start: bool,
+    start-minimized-to-tray: bool,
+    minimize-to-tray-on-minimize: bool,
+    minimize-to-tray-on-close: bool,
+    show-tray-notifications: bool,
+    show-update-notifications: bool,
+    auto-open-release-page: bool,
+}
+
+export enum IconReload { idle, running, done, failed }
+
+export global Preferences {
+    in-out property <PreferenceValues> values;
+    in-out property <string> error;
+    in-out property <IconReload> icon-reload;
+
+    callback opened();
+    // Puts the values into effect and saves them
+    callback apply();
+    callback reload-icons();
+}
+
+export enum UpdateState { idle, checking, up-to-date, available, failed }
+
+export global Updates {
+    in-out property <string> version;
+    in-out property <string> build-id;
+    in-out property <UpdateState> state;
+    in-out property <string> latest-version;
+
+    callback check();
+    callback open-download-page();
+}
