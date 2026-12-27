@@ -164,9 +164,10 @@ fn initialize_components(config: AppConfig) -> Result<(ProcessMonitor, GuiContro
 
 /// Logs the displays and their HDR state, for diagnosing problems from a log file.
 fn log_displays(controller: &HdrController) {
-    for display in controller.displays() {
-        let id = display.id;
-        if !display.supports_hdr {
+    for target in controller.displays() {
+        let id = target.id;
+        info!("{id}: {}, {:?}", target.name, target.resolution);
+        if !target.supports_hdr {
             info!("{id}: HDR not supported");
             continue;
         }

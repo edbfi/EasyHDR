@@ -22,7 +22,7 @@ updates:
     cooldown: { exclude: ["*"] } # zizmor: ignore[dependabot-cooldown] -- updates merge on green without delay
     commit-message: { prefix: chore, include: scope }
     groups:
-      slint: { patterns: [slint, slint-build] }
+      slint: { patterns: [slint, slint-build, i-slint-backend-testing] }
       patch-minor: { patterns: ["*"], update-types: [minor, patch] }
   - package-ecosystem: rust-toolchain
     directory: /

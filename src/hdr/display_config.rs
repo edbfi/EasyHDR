@@ -6,6 +6,7 @@
 #![expect(unsafe_code, reason = "Windows FFI for the Display Configuration API")]
 
 use super::controller::DisplayId;
+use super::display::{Resolution, TargetName};
 use super::status::HdrStatus;
 use super::version::WindowsVersion;
 use super::windows_api::{
@@ -15,41 +16,115 @@ use super::windows_api::{
 use crate::error::{EasyHdrError, Result, StringError};
 use tracing::{debug, warn};
 use windows::Win32::Devices::Display::{
-    DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO, DISPLAYCONFIG_DEVICE_INFO_HEADER,
-    DISPLAYCONFIG_DEVICE_INFO_SET_ADVANCED_COLOR_STATE, DISPLAYCONFIG_DEVICE_INFO_TYPE,
-    DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO, DISPLAYCONFIG_MODE_INFO, DISPLAYCONFIG_PATH_INFO,
+    DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO, DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME,
+    DISPLAYCONFIG_DEVICE_INFO_HEADER, DISPLAYCONFIG_DEVICE_INFO_SET_ADVANCED_COLOR_STATE,
+    DISPLAYCONFIG_DEVICE_INFO_TYPE, DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO, DISPLAYCONFIG_MODE_INFO,
+    DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE, DISPLAYCONFIG_OUTPUT_TECHNOLOGY_DISPLAYPORT_EMBEDDED,
+    DISPLAYCONFIG_OUTPUT_TECHNOLOGY_INTERNAL, DISPLAYCONFIG_OUTPUT_TECHNOLOGY_LVDS,
+    DISPLAYCONFIG_OUTPUT_TECHNOLOGY_UDI_EMBEDDED, DISPLAYCONFIG_PATH_INFO,
+    DISPLAYCONFIG_ROTATION_ROTATE90, DISPLAYCONFIG_ROTATION_ROTATE270,
     DISPLAYCONFIG_SET_ADVANCED_COLOR_STATE, DISPLAYCONFIG_SET_ADVANCED_COLOR_STATE_0,
-    DisplayConfigGetDeviceInfo, DisplayConfigSetDeviceInfo, GetDisplayConfigBufferSizes,
-    QDC_ONLY_ACTIVE_PATHS, QueryDisplayConfig,
+    DISPLAYCONFIG_TARGET_DEVICE_NAME, DisplayConfigGetDeviceInfo, DisplayConfigSetDeviceInfo,
+    GetDisplayConfigBufferSizes, QDC_ONLY_ACTIVE_PATHS, QueryDisplayConfig,
 };
 use windows::Win32::Foundation::{ERROR_INSUFFICIENT_BUFFER, LUID, WIN32_ERROR};
 
 /// How often to ask for the displays if more of them appear while asking
 const QUERY_ATTEMPTS: usize = 3;
 
-/// List the displays that are part of the desktop.
-pub fn active_displays() -> Result<Vec<DisplayId>> {
-    let (mut result, mut paths) = query_active_paths()?;
+/// List the displays that are part of the desktop, with their resolution if it is known.
+pub fn active_displays() -> Result<Vec<(DisplayId, Option<Resolution>)>> {
+    let (mut result, mut paths, mut modes) = query_active_paths()?;
     for _ in 1..QUERY_ATTEMPTS {
         if result != ERROR_INSUFFICIENT_BUFFER {
             break;
         }
-        (result, paths) = query_active_paths()?;
+        (result, paths, modes) = query_active_paths()?;
     }
     check("QueryDisplayConfig", result)?;
 
     Ok(paths
         .iter()
-        .map(|path| DisplayId {
-            adapter_low: path.targetInfo.adapterId.LowPart,
-            adapter_high: path.targetInfo.adapterId.HighPart,
-            target: path.targetInfo.id,
+        .map(|path| {
+            let id = DisplayId {
+                adapter_low: path.targetInfo.adapterId.LowPart,
+                adapter_high: path.targetInfo.adapterId.HighPart,
+                target: path.targetInfo.id,
+            };
+            (id, resolution(path, &modes))
         })
         .collect())
 }
 
-/// Ask for the number of active paths and then for the paths themselves.
-fn query_active_paths() -> Result<(WIN32_ERROR, Vec<DISPLAYCONFIG_PATH_INFO>)> {
+fn resolution(
+    path: &DISPLAYCONFIG_PATH_INFO,
+    modes: &[DISPLAYCONFIG_MODE_INFO],
+) -> Option<Resolution> {
+    // SAFETY: both union members are views of the same `u32`. It is a plain index because the
+    // query does not ask for virtual modes.
+    let index = unsafe { path.sourceInfo.Anonymous.modeInfoIdx };
+    // An index that means "none" is out of range
+    let mode = modes
+        .get(index as usize)
+        .filter(|mode| mode.infoType == DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE)?;
+    // SAFETY: the type says that Windows filled in this member. All its fields are integers.
+    let source = unsafe { mode.Anonymous.sourceMode };
+    let (width, height) = (source.width, source.height);
+    if width == 0 || height == 0 {
+        return None;
+    }
+    let is_portrait = [
+        DISPLAYCONFIG_ROTATION_ROTATE90,
+        DISPLAYCONFIG_ROTATION_ROTATE270,
+    ]
+    .contains(&path.targetInfo.rotation);
+    // The documentation does not say whether the size is the one before or after the rotation
+    Some(if is_portrait {
+        (width.min(height), width.max(height))
+    } else {
+        (width, height)
+    })
+}
+
+/// Read what a display calls itself.
+pub fn target_name(id: DisplayId) -> Result<TargetName> {
+    let mut info = DISPLAYCONFIG_TARGET_DEVICE_NAME {
+        header: header::<DISPLAYCONFIG_TARGET_DEVICE_NAME>(
+            DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME,
+            id,
+        ),
+        ..Default::default()
+    };
+    // SAFETY: the pointer covers the whole structure, and its header holds the matching type and
+    // size. Every field is an integer, so any value Windows writes is valid.
+    let result = unsafe { DisplayConfigGetDeviceInfo((&raw mut info).cast()) };
+    check(
+        "Reading the name of a display",
+        WIN32_ERROR(result.cast_unsigned()),
+    )?;
+
+    let name = info.monitorFriendlyDeviceName;
+    let length = name.iter().position(|&c| c == 0).unwrap_or(name.len());
+    Ok(TargetName {
+        friendly: String::from_utf16_lossy(&name[..length]).trim().to_string(),
+        built_in: [
+            DISPLAYCONFIG_OUTPUT_TECHNOLOGY_INTERNAL,
+            DISPLAYCONFIG_OUTPUT_TECHNOLOGY_DISPLAYPORT_EMBEDDED,
+            DISPLAYCONFIG_OUTPUT_TECHNOLOGY_UDI_EMBEDDED,
+            DISPLAYCONFIG_OUTPUT_TECHNOLOGY_LVDS,
+        ]
+        .contains(&info.outputTechnology),
+    })
+}
+
+type ActivePaths = (
+    WIN32_ERROR,
+    Vec<DISPLAYCONFIG_PATH_INFO>,
+    Vec<DISPLAYCONFIG_MODE_INFO>,
+);
+
+/// Ask for the number of active paths and then for the paths themselves and their modes.
+fn query_active_paths() -> Result<ActivePaths> {
     let mut path_count = 0;
     let mut mode_count = 0;
     // SAFETY: both pointers refer to live local variables.
@@ -77,7 +152,8 @@ fn query_active_paths() -> Result<(WIN32_ERROR, Vec<DISPLAYCONFIG_PATH_INFO>)> {
     };
     // A display can also disappear between the two calls
     paths.truncate(path_count as usize);
-    Ok((result, paths))
+    modes.truncate(mode_count as usize);
+    Ok((result, paths, modes))
 }
 
 /// Read whether a display supports HDR and whether it is on.

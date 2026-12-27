@@ -1,6 +1,6 @@
 //! The HDR operations the rest of the application depends on.
 
-use super::DisplayId;
+use super::{DisplayId, DisplayState};
 use crate::error::Result;
 
 /// The HDR-capable displays by their current mode; the remaining ones are in SDR
@@ -39,6 +39,9 @@ pub trait HdrControl: Send {
         self.hdr_displays().len()
     }
 
+    /// Every display found by the last enumeration, with or without HDR, and its current mode.
+    fn display_states(&self) -> Vec<DisplayState>;
+
     /// Read on how many of the HDR-capable displays HDR is currently active.
     fn hdr_activity(&self) -> HdrActivity;
 
@@ -67,6 +70,15 @@ impl HdrControl for NullHdrControl {
             adapter_low: 0,
             adapter_high: 0,
             target: 0,
+        }]
+    }
+
+    fn display_states(&self) -> Vec<DisplayState> {
+        vec![DisplayState {
+            name: "Display 1".to_string(),
+            resolution: None,
+            supports_hdr: true,
+            hdr_on: Some(self.active),
         }]
     }
 

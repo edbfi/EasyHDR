@@ -1,27 +1,27 @@
 //! Creates the main window and runs its event loop
 
 use super::platform::TrayIcon;
-use super::state_sync::{UiPump, forward_states};
+use super::visibility::Visibility;
+use super::window_state::Geometry;
 use super::{
-    SharedController, app_list, icons, read_config, settings, updates, uwp_picker, visibility,
-    window_state,
+    SharedController, app_list, icons, notice, read_config, settings, state_sync, store_app_picker,
+    updates,
 };
 use crate::MainWindow;
 use easyhdr::controller::AppState;
 use easyhdr::error::{EasyHdrError, Result};
-use slint::{ComponentHandle, PlatformError, Timer, TimerMode};
+use slint::PlatformError;
+use std::rc::Rc;
 use std::sync::mpsc;
-use std::time::Duration;
 use tracing::{error, info};
-
-const UI_PUMP_INTERVAL: Duration = Duration::from_millis(50);
 
 /// Bridge between the Slint window, the tray icon and the application controller
 pub struct GuiController {
-    window: MainWindow,
+    /// Everything else only holds weak references to the window
+    _window: MainWindow,
     controller: SharedController,
-    state_receiver: mpsc::Receiver<AppState>,
-    tray_icon: TrayIcon,
+    visibility: Rc<Visibility>,
+    geometry: Geometry,
 }
 
 impl GuiController {
@@ -32,41 +32,29 @@ impl GuiController {
     ) -> Result<Self> {
         let window = MainWindow::new().map_err(platform_error)?;
 
-        window_state::restore(&window, &controller);
-        settings::show(&window, &controller);
-        icons::show_cache_stats(&window);
-        updates::show_version(&window);
-
-        app_list::connect(&window, &controller);
-        uwp_picker::connect(&window, &controller);
-        settings::connect(&window, &controller);
-        updates::connect(&window, &controller);
-        icons::connect(&window);
-        visibility::connect(&window, &controller);
+        let geometry = Geometry::restore(&window, &controller);
+        let visibility = connect(&window, &controller, &geometry);
 
         let tray_icon = TrayIcon::new(&window)?;
+        let states = state_sync::announce(&window, state_receiver);
+        state_sync::connect(&window, &controller, tray_icon, states);
         updates::check_after_startup(&window, &controller);
 
         info!("GUI controller created");
         Ok(Self {
-            window,
+            _window: window,
             controller,
-            state_receiver,
-            tray_icon,
+            visibility,
+            geometry,
         })
     }
 
     /// Run the event loop until the application quits
     pub fn run(self) -> Result<()> {
-        let states = forward_states(self.state_receiver);
-        let mut pump = UiPump::new(&self.window, &self.controller, self.tray_icon, states);
-        let pump_timer = Timer::default();
-        pump_timer.start(TimerMode::Repeated, UI_PUMP_INTERVAL, move || pump.tick());
-
         if read_config(&self.controller, |c| c.preferences.start_minimized_to_tray) {
             info!("Starting minimized to tray");
         } else {
-            self.window
+            self.visibility
                 .show()
                 .inspect_err(|e| error!("Failed to show main window: {e}"))
                 .map_err(platform_error)?;
@@ -77,10 +65,26 @@ impl GuiController {
             .inspect_err(|e| error!("Failed to run GUI event loop: {e}"))
             .map_err(platform_error)?;
 
-        // Closing the window saves its state too; this covers every other way out of the loop
-        window_state::save(&self.window, &self.controller);
+        // `Visibility` does this too when the user exits; this covers every other way out of the loop
+        self.geometry.save(&self.controller);
+        self.controller.lock().finish();
         Ok(())
     }
+}
+
+/// Handle everything the user can do in the window
+pub(super) fn connect(
+    window: &MainWindow,
+    controller: &SharedController,
+    geometry: &Geometry,
+) -> Rc<Visibility> {
+    app_list::connect(window, controller);
+    notice::connect(window);
+    store_app_picker::connect(window, controller);
+    settings::connect(window, controller);
+    updates::connect(window, controller);
+    icons::connect(window, controller);
+    Visibility::connect(window, controller, geometry)
 }
 
 fn platform_error(error: PlatformError) -> EasyHdrError {

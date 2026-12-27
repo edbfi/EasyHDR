@@ -1,7 +1,7 @@
 //! HDR control of the displays connected to this machine.
 
 use super::display_config;
-use super::{HdrActivity, HdrControl, WindowsVersion};
+use super::{DisplayState, HdrActivity, HdrControl, Resolution, WindowsVersion};
 use crate::error::{EasyHdrError, Result};
 use std::fmt;
 use std::time::Duration;
@@ -34,10 +34,14 @@ impl fmt::Display for DisplayId {
 }
 
 /// An active display
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DisplayTarget {
     /// Identifies the display to Windows
     pub id: DisplayId,
+    /// Name of the model, or what stands in for it
+    pub name: String,
+    /// `None` if Windows does not tell
+    pub resolution: Option<Resolution>,
     /// Whether the display supports HDR
     pub supports_hdr: bool,
 }
@@ -100,8 +104,11 @@ impl HdrControl for HdrController {
     fn refresh(&mut self) -> Result<()> {
         self.displays = display_config::active_displays()?
             .into_iter()
-            .map(|id| DisplayTarget {
+            .enumerate()
+            .map(|(index, (id, resolution))| DisplayTarget {
                 id,
+                name: display_name(id, index),
+                resolution,
                 supports_hdr: self.supports_hdr(id),
             })
             .collect();
@@ -119,6 +126,22 @@ impl HdrControl for HdrController {
             .iter()
             .filter(|display| display.supports_hdr)
             .map(|display| display.id)
+            .collect()
+    }
+
+    fn display_states(&self) -> Vec<DisplayState> {
+        self.displays
+            .iter()
+            .map(|display| DisplayState {
+                name: display.name.clone(),
+                resolution: display.resolution,
+                supports_hdr: display.supports_hdr,
+                hdr_on: if display.supports_hdr {
+                    self.is_hdr_enabled(display.id).ok()
+                } else {
+                    Some(false)
+                },
+            })
             .collect()
     }
 
@@ -145,6 +168,13 @@ impl HdrControl for HdrController {
             .collect();
         overall_result(results)
     }
+}
+
+fn display_name(id: DisplayId, index: usize) -> String {
+    display_config::target_name(id)
+        .inspect_err(|e| debug!("Failed to read the name of {id}: {e}"))
+        .unwrap_or_default()
+        .or_stand_in(index)
 }
 
 /// Combine the results of switching each display, as described at [`HdrControl::set_hdr`].
@@ -236,10 +266,23 @@ mod tests {
             // A display that was HDR-capable a moment ago does not disappear
             controller.displays.push(DisplayTarget {
                 id: unknown,
+                name: String::new(),
+                resolution: None,
                 supports_hdr: true,
             });
             assert!(controller.supports_hdr(unknown));
             assert!(controller.switch(unknown, true).is_err());
+        }
+
+        #[test]
+        fn every_display_has_a_name() {
+            let _displays = DISPLAYS.lock();
+            let controller = HdrController::new().expect("displays can be enumerated");
+            let states = controller.display_states();
+            eprintln!("{states:#?}");
+
+            assert_eq!(states.len(), controller.displays().len());
+            assert!(states.iter().all(|state| !state.name.is_empty()));
         }
 
         /// Does nothing on machines without an HDR display, such as CI runners.

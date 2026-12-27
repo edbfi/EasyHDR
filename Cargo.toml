@@ -73,9 +73,11 @@ windows = { version = "0.101", features = [
     "Wdk_System_SystemServices",      # RtlGetVersion
     "Win32_Devices_Display",          # DisplayConfig API
     "Win32_Foundation",
+    "Win32_Graphics_Dwm",             # Color of the title bar
     "Win32_Graphics_Gdi",
     "Win32_Security",
     "Win32_System_SystemInformation",
+    "Win32_UI_Controls",              # Title bar without icon and text
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
     "Win32_Storage_FileSystem",
@@ -91,6 +93,9 @@ windows = { version = "0.101", features = [
     "Storage_Streams",                # RandomAccessStreamReference, DataReader
     "Foundation",                     # Size type for GetLogo
 ] }
+# Slint's feature gives out the native window, through the types of raw-window-handle
+slint = { version = "1.19.1", features = ["raw-window-handle-06"] }
+raw-window-handle = "0.6"
 winreg = "0.56"
 tray-icon = "0.29"
 rfd = "0.18"  # File dialogs
@@ -104,6 +109,8 @@ slint-build = "1.19.1"
 winres = "0.1"
 
 [dev-dependencies]
+# Operates the window in tests without a display. Has to be the same version as slint.
+i-slint-backend-testing = "=1.19.1"
 proptest = "1.10"
 criterion = "0.8"
 # Allocation profiling (Rust port of DHAT, works on Windows)

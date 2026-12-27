@@ -1,22 +1,37 @@
 //! Everything the GUI needs from the operating system
 //!
 //! The application only runs on Windows; other platforms get stubs so that it can be type-checked
-//! there.
+//! there. Tests get a platform that only records what it is asked to do.
 
 #[cfg(windows)]
+#[cfg_attr(test, expect(dead_code, reason = "tests use the fake platform"))]
+mod title_bar;
+#[cfg(windows)]
+#[cfg_attr(test, expect(dead_code, reason = "tests use the fake platform"))]
+mod tray;
+#[cfg(windows)]
+#[cfg_attr(test, expect(dead_code, reason = "tests use the fake platform"))]
 mod windows;
-#[cfg(windows)]
-pub use windows::*;
+#[cfg(all(windows, not(test)))]
+pub use {title_bar::style_title_bar, tray::TrayIcon, windows::*};
 
 #[cfg(not(windows))]
+#[cfg_attr(test, expect(dead_code, reason = "tests use the fake platform"))]
 mod unsupported;
-#[cfg(not(windows))]
+#[cfg(not(any(windows, test)))]
 pub use unsupported::*;
 
-use easyhdr::error::{EasyHdrError, get_user_friendly_error};
+#[cfg(test)]
+mod fake;
+#[cfg(test)]
+pub use fake::*;
 
-/// Log `error` and explain it to the user in a modal dialog
-pub fn report_error(error: &EasyHdrError) {
-    tracing::error!("{error}");
-    show_error(&get_user_friendly_error(error));
+/// Store app found on this computer, in a form that can move between threads
+pub struct InstalledStoreApp {
+    pub package_family_name: String,
+    pub app_id: String,
+    pub display_name: String,
+    pub publisher: String,
+    /// 32x32 RGBA
+    pub icon: Option<Vec<u8>>,
 }

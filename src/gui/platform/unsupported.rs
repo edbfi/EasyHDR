@@ -1,5 +1,8 @@
-use crate::{MainWindow, UwpPackageListItem};
+use super::InstalledStoreApp;
+use crate::MainWindow;
 use easyhdr::error::{EasyHdrError, Result, StringError};
+use easyhdr::utils::{UpdateCheckResult, UpdateChecker};
+use slint::Color;
 use std::path::PathBuf;
 
 pub struct TrayIcon;
@@ -9,11 +12,7 @@ impl TrayIcon {
         Err(unsupported())
     }
 
-    pub fn show_hdr_state(&self, _hdr_enabled: bool) {}
-}
-
-pub fn show_error(message: &str) {
-    eprintln!("Error: {message}");
+    pub fn show_status(&self, _hdr_enabled: bool, _status: &str) {}
 }
 
 pub fn pick_executables() -> Vec<PathBuf> {
@@ -22,14 +21,28 @@ pub fn pick_executables() -> Vec<PathBuf> {
 
 pub fn show_toast(_title: &str, _message: &str) {}
 
-pub fn show_long_toast(_title: &str, _message: &str) -> bool {
-    false
-}
+pub fn show_long_toast(_title: &str, _message: &str) {}
 
 pub fn open_url(_url: &str) {}
 
-pub fn installed_uwp_packages() -> Result<Vec<UwpPackageListItem>> {
+pub fn installed_store_apps() -> Result<Vec<InstalledStoreApp>> {
     Err(unsupported())
+}
+
+pub fn set_auto_start(_enabled: bool) -> Result<()> {
+    Err(unsupported())
+}
+
+pub fn check_for_updates(_checker: &UpdateChecker) -> Result<UpdateCheckResult> {
+    Err(unsupported())
+}
+
+pub fn style_title_bar(_window: &MainWindow, _color: Color) -> bool {
+    true
+}
+
+pub fn exit() {
+    std::process::exit(0);
 }
 
 fn unsupported() -> EasyHdrError {

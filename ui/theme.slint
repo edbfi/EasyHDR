@@ -1,0 +1,50 @@
+import { Palette } from "std-widgets.slint";
+
+// Colours, type and spacing. The colours come from the logo: night, amber and cream. Amber is the
+// light of an HDR display, which nothing else may use.
+export global Theme {
+    property <bool> dark: Palette.color-scheme == ColorScheme.dark;
+
+    out property <color> amber: #FCC25E;
+    out property <color> amber-edge: root.dark ? root.amber : #A67325;
+    out property <color> night: #20253B;
+    out property <color> cream: #F5F6FA;
+
+    out property <color> page: root.dark ? #1B1E2B : #FAFAFD;
+    out property <color> header: root.dark ? root.night : #EFF1F7;
+    out property <color> text: root.dark ? root.cream : root.night;
+    out property <color> text-quiet: root.dark ? #B8BFCE : #555D71;
+    // Readable, because it still tells what could be enabled. The control itself looks disabled too.
+    out property <color> text-disabled: root.dark ? #8B91AD : #686E89;
+    out property <color> edge: root.dark ? #383D4E : #DCDFEA;
+    out property <color> button: root.dark ? #292E3D : #FFFFFF;
+    out property <color> hover: root.dark ? #303444 : #E6E9F1;
+    out property <color> pressed: root.dark ? #262A38 : #DCDFEA;
+    out property <color> error: root.dark ? #FF9D94 : #B3261E;
+    out property <color> scrim: #00000080;
+
+    // Whatever is switched on or chosen, and what is drawn on it
+    out property <color> accent: root.dark ? #B5C9E5 : #385779;
+    out property <color> on-accent: root.dark ? #1E283C : #FFFFFF;
+    // Outline of monitors and of switches that are off
+    out property <color> frame: root.dark ? #8690A6 : #70798C;
+    out property <color> screen: root.dark ? #30374E : #E0E5EF;
+
+    out property <length> text-small: 12px;
+    out property <length> text-caption: 13px;
+    out property <length> text-body: 14px;
+    out property <length> text-heading: 16px;
+    out property <length> text-title: 20px;
+
+    out property <length> space-s: 4px;
+    out property <length> space-m: 8px;
+    out property <length> space-l: 12px;
+    out property <length> margin: 24px;
+
+    out property <length> radius: 5px;
+    out property <length> radius-panel: 8px;
+
+    // Smallest side of anything that can be clicked
+    out property <length> target: 32px;
+    out property <duration> feedback: 120ms;
+}

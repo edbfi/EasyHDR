@@ -1,6 +1,6 @@
 //! Displays for tests of the code that depends on `HdrControl`.
 
-use super::{DisplayId, HdrActivity, HdrControl};
+use super::{DisplayId, DisplayState, HdrActivity, HdrControl};
 use crate::error::{EasyHdrError, Result, StringError};
 use parking_lot::Mutex;
 use std::sync::Arc;
@@ -48,6 +48,19 @@ impl HdrControl for FakeHdr {
                 adapter_low: 0,
                 adapter_high: 0,
                 target,
+            })
+            .collect()
+    }
+
+    fn display_states(&self) -> Vec<DisplayState> {
+        (1..)
+            .zip(self.0.lock().iter())
+            .filter(|(_, display)| !display.disconnected)
+            .map(|(number, display)| DisplayState {
+                name: format!("Display {number}"),
+                resolution: None,
+                supports_hdr: true,
+                hdr_on: (!display.unreadable).then_some(display.active),
             })
             .collect()
     }

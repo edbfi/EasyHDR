@@ -1,30 +1,18 @@
-pub use crate::gui::tray::TrayIcon;
-
-use crate::UwpPackageListItem;
-use crate::gui::icons;
+use super::InstalledStoreApp;
 use easyhdr::error::Result;
+use easyhdr::utils::{AutoStartManager, UpdateCheckResult, UpdateChecker};
 use easyhdr::uwp::{self, UwpPackageInfo};
 use std::path::PathBuf;
 use tauri_winrt_notification::{Duration, Toast};
 use tracing::{info, warn};
 
-/// Show a modal error dialog
+/// Let the user choose executables, returning none if they cancel
 ///
 /// Never call this with the controller lock held: monitoring would stop until the user responds.
-pub fn show_error(message: &str) {
-    info!("Showing error dialog: {message}");
-    rfd::MessageDialog::new()
-        .set_title("EasyHDR - Error")
-        .set_description(message)
-        .set_buttons(rfd::MessageButtons::Ok)
-        .show();
-}
-
-/// Let the user choose executables, returning none if they cancel
 pub fn pick_executables() -> Vec<PathBuf> {
     rfd::FileDialog::new()
-        .add_filter("Executable Files", &["exe"])
-        .set_title("Select Application(s)")
+        .add_filter("Programs", &["exe"])
+        .set_title("Add program")
         .pick_files()
         .unwrap_or_default()
 }
@@ -34,20 +22,21 @@ pub fn show_toast(title: &str, message: &str) {
     toast(title, message, Duration::Short);
 }
 
-/// Show a notification that stays longer, and return whether that worked
-pub fn show_long_toast(title: &str, message: &str) -> bool {
-    toast(title, message, Duration::Long)
+/// Show a notification that stays longer
+pub fn show_long_toast(title: &str, message: &str) {
+    toast(title, message, Duration::Long);
 }
 
-fn toast(title: &str, message: &str, duration: Duration) -> bool {
+fn toast(title: &str, message: &str, duration: Duration) {
     info!("Showing notification: {message}");
-    Toast::new(Toast::POWERSHELL_APP_ID)
+    let shown = Toast::new(Toast::POWERSHELL_APP_ID)
         .title(title)
         .text1(message)
         .duration(duration)
-        .show()
-        .inspect_err(|e| warn!("Failed to show notification: {e}"))
-        .is_ok()
+        .show();
+    if let Err(e) = shown {
+        warn!("Failed to show notification: {e}");
+    }
 }
 
 /// Open `url` in the default browser
@@ -57,25 +46,46 @@ pub fn open_url(url: &str) {
     }
 }
 
-/// UWP packages of the current user, with their icons
-pub fn installed_uwp_packages() -> Result<Vec<UwpPackageListItem>> {
+/// Store apps of the current user. Reading their icons takes a while.
+///
+/// Leaves out packages without a logo. They have no entry in the Start menu either: these are
+/// parts of Windows, codecs and language packs, two thirds of all packages.
+pub fn installed_store_apps() -> Result<Vec<InstalledStoreApp>> {
     Ok(uwp::enumerate_packages()?
         .into_iter()
-        .map(package_item)
+        .filter(|package| package.logo_stream.is_some())
+        .map(store_app)
         .collect())
 }
 
-fn package_item(package: UwpPackageInfo) -> UwpPackageListItem {
-    let icon = package
-        .logo_stream
-        .as_ref()
-        .and_then(|logo| uwp::extract_icon_from_stream(logo).ok());
-    UwpPackageListItem {
-        icon: icons::to_image(icon.as_deref(), &package.display_name),
-        display_name: package.display_name.into(),
-        publisher: package.publisher_display_name.into(),
-        package_family_name: package.package_family_name.into(),
-        app_id: package.app_id.into(),
-        selected: false,
+fn store_app(package: UwpPackageInfo) -> InstalledStoreApp {
+    InstalledStoreApp {
+        icon: package
+            .logo_stream
+            .as_ref()
+            .and_then(|logo| uwp::extract_icon_from_stream(logo).ok()),
+        package_family_name: package.package_family_name,
+        app_id: package.app_id,
+        display_name: package.display_name,
+        publisher: package.publisher_display_name,
     }
+}
+
+/// Start `EasyHDR` with Windows, or no longer
+pub fn set_auto_start(enabled: bool) -> Result<()> {
+    if enabled {
+        AutoStartManager::enable()
+    } else {
+        AutoStartManager::disable()
+    }
+}
+
+/// Ask GitHub for the latest release
+pub fn check_for_updates(checker: &UpdateChecker) -> Result<UpdateCheckResult> {
+    checker.check_for_updates()
+}
+
+/// End the process
+pub fn exit() {
+    std::process::exit(0);
 }

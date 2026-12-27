@@ -1,7 +1,7 @@
 //! Brings the displays into the wanted HDR state, now or later.
 
 use crate::error::{EasyHdrError, Result};
-use crate::hdr::{HdrActivity, HdrControl};
+use crate::hdr::{DisplayState, HdrActivity, HdrControl};
 use std::time::{Duration, Instant};
 use tracing::{debug, error, info, warn};
 
@@ -53,6 +53,11 @@ impl HdrSwitch {
     /// Whether the last enumeration found any HDR-capable display.
     pub fn has_displays(&self) -> bool {
         self.hdr.hdr_capable_count() > 0
+    }
+
+    /// The displays found by the last enumeration, and their current mode.
+    pub fn displays(&self) -> Vec<DisplayState> {
+        self.hdr.display_states()
     }
 
     /// Take note of a state reported by the monitor.
@@ -192,7 +197,7 @@ impl HdrSwitch {
     }
 
     /// Re-enumerate the displays, keeping the last known ones if that fails.
-    fn refresh_displays(&mut self) {
+    pub fn refresh_displays(&mut self) {
         if let Err(e) = self.hdr.refresh() {
             warn!("Failed to refresh displays, using the last known ones: {e}");
         }

@@ -1,0 +1,149 @@
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { ActionButton, AppIcon, ButtonKind, Toggle, TooltipText } from "controls.slint";
+import { AppListItem, Apps, Notice } from "state.slint";
+
+component AppRow inherits Rectangle {
+    in property <AppListItem> app;
+    in-out property <bool> enabled;
+
+    // The path and the button to remove the app only show where the user is
+    property <bool> active: hover.has-hover || keys.has-focus || remove.has-focus || toggle.has-focus;
+
+    height: 48px;
+    border-radius: Theme.radius;
+    background: root.active ? Theme.hover : transparent;
+    animate background { duration: Theme.feedback; }
+
+    accessible-role: list-item;
+    accessible-label: root.app.display-name + (root.app.running ? ", running" : "");
+    accessible-description: root.app.source;
+
+    // Around the controls: a TouchArea behind them would not see a pointer that is on them
+    hover := TouchArea {
+        // A click or a tap on the row keeps its details open
+        keys := FocusScope {
+            focus-on-tab-navigation: false;
+
+            // For keys that the controls in the row leave alone
+            KeyBinding {
+                keys: @keys(Delete);
+                activated => {
+                    Notice.by-keyboard = true;
+                    Apps.remove(root.app.id);
+                }
+            }
+
+            HorizontalLayout {
+                padding-left: Theme.space-l;
+                padding-right: Theme.space-l;
+                spacing: Theme.space-l;
+
+                VerticalLayout {
+                    alignment: center;
+
+                    AppIcon {
+                        icon: root.app.icon;
+                    }
+                }
+
+                Rectangle {
+                    horizontal-stretch: 1;
+                    min-width: 0;
+
+                    VerticalLayout {
+                        alignment: center;
+
+                        name := Text {
+                            text: root.app.display-name;
+                            color: root.enabled ? Theme.text : Theme.text-quiet;
+                            font-size: Theme.text-body;
+                            font-weight: root.app.running ? 600 : 400;
+                            overflow: elide;
+                            accessible-role: none;
+                        }
+
+                        source := Text {
+                            text: root.app.source;
+                            visible: root.active;
+                            height: root.active ? self.preferred-height : 0px;
+                            color: Theme.text-quiet;
+                            font-size: Theme.text-small;
+                            overflow: elide;
+                            accessible-role: none;
+                        }
+                    }
+
+                    if name.preferred-width > name.width || source.preferred-width > source.width: Tooltip {
+                        TooltipText { text: root.app.display-name + "\n" + root.app.source; }
+                    }
+                }
+
+                VerticalLayout {
+                    alignment: center;
+
+                    remove := ActionButton {
+                        icon: @image-url("../assets/ui/remove.svg");
+                        label: "Remove " + root.app.display-name;
+                        tooltip: "Remove from the list (Delete)";
+                        kind: ButtonKind.quiet;
+                        opacity: root.active ? 1 : 0;
+                        clicked => {
+                            Notice.by-keyboard = self.has-focus;
+                            Apps.remove(root.app.id);
+                        }
+                    }
+                }
+
+                toggle := Toggle {
+                    checked <=> root.enabled;
+                    label: "Switch HDR for " + root.app.display-name;
+                    toggled => { Apps.set-enabled(root.app.id, self.checked); }
+                }
+            }
+        }
+    }
+}
+
+export component AppList inherits Rectangle {
+    vertical-stretch: 1;
+
+    if Apps.list.length == 0: VerticalLayout {
+        alignment: center;
+        spacing: Theme.space-s;
+        padding: Theme.margin;
+
+        Text {
+            text: "Add your first app";
+            color: Theme.text;
+            font-size: Theme.text-heading;
+            font-weight: 600;
+            horizontal-alignment: center;
+        }
+
+        Text {
+            text: "HDR switches on while it runs.";
+            color: Theme.text-quiet;
+            font-size: Theme.text-body;
+            horizontal-alignment: center;
+        }
+    }
+
+    // Not a ListView: that only creates the visible rows, so Tab would skip all others
+    if Apps.list.length > 0: ScrollView {
+        accessible-role: list;
+        accessible-label: "Your apps";
+
+        VerticalLayout {
+            alignment: start;
+            padding: Theme.space-l;
+            padding-top: Theme.space-m;
+            padding-bottom: Theme.space-m;
+
+            for app in Apps.list: AppRow {
+                app: app;
+                enabled <=> app.enabled;
+            }
+        }
+    }
+}
