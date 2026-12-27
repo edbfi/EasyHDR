@@ -4,21 +4,21 @@ version: 2
 updates:
   - package-ecosystem: github-actions
     directory: /
-    schedule: { interval: weekly, day: monday, time: "05:00", timezone: Europe/Copenhagen }
+    schedule: { interval: weekly, day: monday, time: "01:05", timezone: Europe/Copenhagen }
     cooldown: { exclude: ["*"] } # zizmor: ignore[dependabot-cooldown] -- updates merge on green without delay
     commit-message: { prefix: chore, include: scope }
     groups:
       patch-minor: { patterns: ["*"], update-types: [minor, patch] }
   - package-ecosystem: pre-commit
     directory: /
-    schedule: { interval: weekly, day: monday, time: "05:00", timezone: Europe/Copenhagen }
+    schedule: { interval: weekly, day: monday, time: "01:15", timezone: Europe/Copenhagen }
     cooldown: { exclude: ["*"] } # zizmor: ignore[dependabot-cooldown] -- updates merge on green without delay
     commit-message: { prefix: chore, include: scope }
     groups:
       patch-minor: { patterns: ["*"], update-types: [minor, patch] }
   - package-ecosystem: cargo
     directory: /
-    schedule: { interval: weekly, day: monday, time: "05:00", timezone: Europe/Copenhagen }
+    schedule: { interval: weekly, day: monday, time: "01:25", timezone: Europe/Copenhagen }
     cooldown: { exclude: ["*"] } # zizmor: ignore[dependabot-cooldown] -- updates merge on green without delay
     commit-message: { prefix: chore, include: scope }
     groups:
@@ -26,7 +26,7 @@ updates:
       patch-minor: { patterns: ["*"], update-types: [minor, patch] }
   - package-ecosystem: rust-toolchain
     directory: /
-    schedule: { interval: weekly, day: monday, time: "05:00", timezone: Europe/Copenhagen }
+    schedule: { interval: weekly, day: monday, time: "01:35", timezone: Europe/Copenhagen }
     cooldown: { exclude: ["*"] } # zizmor: ignore[dependabot-cooldown] -- updates merge on green without delay
     commit-message: { prefix: chore, include: scope }
     groups:
