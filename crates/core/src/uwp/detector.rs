@@ -1,27 +1,39 @@
 //! Detection of UWP processes by their package name.
 
 use crate::error::{EasyHdrError, Result};
+use std::os::windows::io::{AsRawHandle, BorrowedHandle, FromRawHandle, OwnedHandle};
 use windows::Win32::Foundation::{APPMODEL_ERROR_NO_PACKAGE, ERROR_SUCCESS, HANDLE};
 use windows::Win32::Storage::Packaging::Appx::{GetPackageFullName, PACKAGE_FULL_NAME_MAX_LENGTH};
+use windows::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
 use windows::core::PWSTR;
+
+/// Open a process with the rights that [`detect_uwp_process`] needs.
+///
+/// Fails for protected processes and for processes that have exited.
+#[expect(unsafe_code, reason = "Windows FFI for opening a process")]
+pub fn open_process(pid: u32) -> Result<OwnedHandle> {
+    // SAFETY: `OpenProcess` takes no pointers, and nothing else owns the new handle.
+    let process = unsafe {
+        OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
+            .map(|process| OwnedHandle::from_raw_handle(process.0))
+    }?;
+    Ok(process)
+}
 
 /// Package family name of a process, or `None` if it is a Win32 process
 ///
-/// Fails if the process does not allow the query. That says nothing about its package.
-///
-/// # Safety
-///
-/// `h_process` must be an open process handle with `PROCESS_QUERY_LIMITED_INFORMATION` rights
-/// that stays valid for the duration of the call.
+/// Fails if the handle does not allow the query, for which it needs
+/// `PROCESS_QUERY_LIMITED_INFORMATION` rights. That says nothing about the package.
 #[expect(unsafe_code, reason = "Windows FFI for UWP package detection")]
-pub unsafe fn detect_uwp_process(h_process: HANDLE) -> Result<Option<String>> {
+pub fn detect_uwp_process(process: BorrowedHandle<'_>) -> Result<Option<String>> {
     // One more for the null terminator
     let mut full_name = [0u16; PACKAGE_FULL_NAME_MAX_LENGTH as usize + 1];
     let mut length = PACKAGE_FULL_NAME_MAX_LENGTH + 1;
-    // SAFETY: the caller guarantees the handle, and `full_name` has room for `length` units.
+    // SAFETY: the handle stays open while it is borrowed, and `full_name` has room for `length`
+    // units.
     let result = unsafe {
         GetPackageFullName(
-            h_process,
+            HANDLE(process.as_raw_handle()),
             &raw mut length,
             Some(PWSTR(full_name.as_mut_ptr())),
         )

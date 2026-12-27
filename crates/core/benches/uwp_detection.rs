@@ -5,15 +5,12 @@
 
 #[cfg(windows)]
 #[expect(clippy::unwrap_used)]
-#[expect(unsafe_code, reason = "Windows FFI to list and open processes")]
 mod windows_benches {
     use criterion::{BenchmarkId, Criterion};
-    use easyhdr::uwp::{detect_uwp_process, extract_package_family_name};
+    use easyhdr::uwp::{detect_uwp_process, extract_package_family_name, open_process};
     use std::hint::black_box;
-    use windows::Win32::Foundation::HANDLE;
+    use std::os::windows::io::{AsHandle, OwnedHandle};
     use windows::Win32::System::ProcessStatus::EnumProcesses;
-    use windows::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
-    use windows::core::Owned;
 
     pub(super) fn bench_family_name(c: &mut Criterion) {
         let full_names = [
@@ -64,22 +61,18 @@ mod windows_benches {
 
     fn count_uwp(process_ids: &[u32]) -> usize {
         open_all(process_ids)
-            // SAFETY: the handle is open, with the rights that detection needs.
-            .filter(|process| matches!(unsafe { detect_uwp_process(**process) }, Ok(Some(_))))
+            .filter(|process| matches!(detect_uwp_process(process.as_handle()), Ok(Some(_))))
             .count()
     }
 
     /// Open the processes that allow it.
-    fn open_all(process_ids: &[u32]) -> impl Iterator<Item = Owned<HANDLE>> {
-        black_box(process_ids).iter().filter_map(|&id| {
-            // SAFETY: nothing else closes the new handle.
-            unsafe {
-                let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, id).ok()?;
-                Some(Owned::new(process))
-            }
-        })
+    fn open_all(process_ids: &[u32]) -> impl Iterator<Item = OwnedHandle> {
+        black_box(process_ids)
+            .iter()
+            .filter_map(|&id| open_process(id).ok())
     }
 
+    #[expect(unsafe_code, reason = "Windows FFI for listing processes")]
     fn process_ids() -> Vec<u32> {
         let mut process_ids = vec![0; 4096];
         let mut length = 0;

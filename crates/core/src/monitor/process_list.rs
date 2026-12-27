@@ -1,19 +1,16 @@
 //! Lists the running processes and the packages they belong to.
 
-#![expect(unsafe_code, reason = "Windows FFI for listing and opening processes")]
-
 use super::process_monitor::ProcessSource;
 use super::process_records::{Layout, Process, parse};
 use crate::error::{EasyHdrError, Result, StringError};
-use crate::uwp::detect_uwp_process;
+use crate::uwp::{detect_uwp_process, open_process};
+use std::os::windows::io::AsHandle;
 use std::time::Duration;
 use tracing::{debug, info};
 use windows::Wdk::System::SystemInformation::{
     NtQuerySystemInformation, SYSTEM_INFORMATION_CLASS, SystemProcessInformation,
 };
 use windows::Win32::Foundation::STATUS_INFO_LENGTH_MISMATCH;
-use windows::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
-use windows::core::Owned;
 
 /// Not in the `windows` crate yet
 #[expect(non_upper_case_globals, reason = "Named like the constants of Windows")]
@@ -114,11 +111,9 @@ impl ProcessSource for ProcessList {
         }
         let length = length?;
 
-        let start = self.buffer.as_ptr();
-        // SAFETY: `query` makes sure that the buffer is at least `length` bytes long, and every
-        // byte of a `u64` is a valid `u8`.
-        let list = unsafe { std::slice::from_raw_parts(start.cast::<u8>(), length) };
-        let processes = parse(list, start.addr(), kind.layout());
+        // `query` makes sure that the list is not longer than the buffer
+        let list = &bytemuck::cast_slice(&self.buffer)[..length];
+        let processes = parse(list, list.as_ptr().addr(), kind.layout());
         self.preference.record(kind, &processes);
         processes
     }
@@ -133,6 +128,7 @@ impl ProcessSource for ProcessList {
 
 impl ProcessList {
     /// Fill the buffer with the list of processes, and return the length of the list in bytes.
+    #[expect(unsafe_code, reason = "Windows FFI for listing processes")]
     fn query(&mut self, kind: ListKind) -> Result<usize> {
         for _ in 0..MAX_ATTEMPTS {
             let size = size_of_val(self.buffer.as_slice());
@@ -177,12 +173,7 @@ impl ProcessList {
 ///
 /// Fails for protected processes and for processes that have exited.
 pub fn package_family_name(pid: u32) -> Result<Option<String>> {
-    // SAFETY: the call takes no pointers, and `Owned` is the only owner of the new handle.
-    let process = unsafe {
-        OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).map(|handle| Owned::new(handle))
-    }?;
-    // SAFETY: the handle has the required access right and stays open during the call.
-    unsafe { detect_uwp_process(*process) }
+    detect_uwp_process(open_process(pid)?.as_handle())
 }
 
 #[cfg(test)]

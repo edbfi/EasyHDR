@@ -61,6 +61,7 @@ windows = { workspace = true, features = [
     "Storage_Streams",                # RandomAccessStreamReference, DataReader
     "Foundation",                     # Size type for GetLogo
 ] }
+bytemuck = "1.25"  # Views of integer buffers that Windows fills
 winreg = "0.56"
 
 [dev-dependencies]
