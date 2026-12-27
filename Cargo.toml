@@ -11,8 +11,16 @@ license = "AGPL-3.0-or-later"
 # crate too: Dependabot never re-locks a separate lockfile behind a path dependency
 # (dependabot-core#11500). Plain `cargo` commands at the root still select only easyhdr.
 [workspace]
-members = ["fuzz"]
+members = ["fuzz", "compat/chrono", "compat/spin_on"]
 default-members = ["."]
+
+[patch.crates-io]
+# Remove when i-slint-core drops chrono (RUSTSEC-2026-0543). Cargo needs the
+# original package name here, so the local crate forwards to sad-chrono.
+chrono = { path = "compat/chrono" }
+# Remove when Slint ships https://github.com/slint-ui/slint/pull/15078.
+# Until then use core::pin::pin! in place of pin-utils (RUSTSEC-2026-0441).
+spin_on = { path = "compat/spin_on" }
 
 [lib]
 name = "easyhdr"
