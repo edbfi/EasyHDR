@@ -398,6 +398,9 @@ unsafe extern "system" fn window_proc(
             LRESULT(0)
         }
         WM_TIMER if wparam.0 == TIMER_ID_HDR_RECHECK => {
+            // Displays can return while re-enumeration is debounced, so look for them again
+            check_display_configuration_change();
+
             // Periodic recheck
             if check_hdr_state_change() {
                 // State changed - stop rechecking

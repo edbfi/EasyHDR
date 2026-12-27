@@ -997,6 +997,8 @@ mod tests {
 
         let before = handle_count();
         for _ in 0..20 {
+            // Look every process up again
+            monitor.package_cache.clear();
             monitor.poll_processes().unwrap();
         }
         // Tests running in parallel open a few handles of their own

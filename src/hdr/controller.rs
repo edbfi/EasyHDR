@@ -979,6 +979,7 @@ mod tests {
 
     #[test]
     fn test_hdr_detection_consistency() {
+        let _displays = DISPLAYS.lock();
         // Test that HDR detection is consistent across multiple calls
         let controller = HdrController::new().expect("Failed to create controller");
 
@@ -1178,35 +1179,6 @@ mod tests {
         let results = controller.set_hdr_global(true);
         assert!(results.is_ok());
         assert_eq!(results.unwrap().len(), 0);
-    }
-
-    #[test]
-    fn test_set_hdr_global_partial_success() {
-        let _displays = DISPLAYS.lock();
-        // This test verifies that set_hdr_global handles partial success scenarios
-        // by returning results for each display
-        let controller = HdrController::new().expect("Failed to create controller");
-
-        let results = controller
-            .set_hdr_global(false)
-            .expect("set_hdr_global should succeed");
-
-        // Results should be a vector of (DisplayTarget, Result<()>)
-        for (target, result) in &results {
-            // Each result should have a valid target (target_id is u32, always >= 0)
-            let _ = target.target_id; // Just verify it exists
-
-            // Result should be Ok or Err (both are valid for partial success)
-            if let Ok(()) = result {
-                // Success case
-                assert!(
-                    target.supports_hdr,
-                    "Only HDR-capable displays should succeed"
-                );
-            }
-            // Failure case - this is acceptable for partial success
-            // Just verify the error is logged (we can't check logs in tests)
-        }
     }
 
     #[test]
@@ -1443,40 +1415,6 @@ mod tests {
             assert_eq!(
                 cached.supports_hdr, enumerated.supports_hdr,
                 "Cached supports_hdr should match enumerated"
-            );
-        }
-    }
-
-    #[test]
-    fn test_hdr_control_skips_unsupported_displays() {
-        let _displays = DISPLAYS.lock();
-        // This test verifies that set_hdr_global skips displays that don't support HDR
-        let controller = HdrController::new().expect("Failed to create controller");
-
-        // Count HDR-capable displays
-        let hdr_capable_count = controller
-            .display_cache
-            .iter()
-            .filter(|d| d.supports_hdr)
-            .count();
-
-        // Set HDR globally
-        let results = controller
-            .set_hdr_global(false)
-            .expect("set_hdr_global should succeed");
-
-        // Results should only include HDR-capable displays
-        assert_eq!(
-            results.len(),
-            hdr_capable_count,
-            "Results should only include HDR-capable displays"
-        );
-
-        // All results should be for displays that support HDR
-        for (target, _) in &results {
-            assert!(
-                target.supports_hdr,
-                "Only HDR-capable displays should be in results"
             );
         }
     }

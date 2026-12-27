@@ -798,6 +798,7 @@ impl GuiController {
             config.preferences.start_minimized_to_tray = start_minimized_to_tray;
             // last_update_check_time and cached_latest_version are intentionally NOT modified
         }
+        controller_guard.apply_monitoring_interval();
 
         // Save configuration to disk
         // Phase 3.1: Use read lock for saving (no mutation needed)
@@ -814,7 +815,6 @@ impl GuiController {
             return;
         }
         drop(config);
-        controller_guard.apply_monitoring_interval();
         drop(controller_guard);
 
         // Handle auto-start registry management
@@ -919,9 +919,10 @@ impl GuiController {
             return;
         }
 
-        // Set checking state in UI
-        if let Some(window) = window.upgrade() {
-            window.set_checking_for_updates(true);
+        // Set checking state in UI (the startup check does not run on the GUI thread)
+        if let Err(e) = window.upgrade_in_event_loop(|window| window.set_checking_for_updates(true))
+        {
+            warn!("Failed to set the update check indicator: {}", e);
         }
 
         // Spawn background thread to check for updates

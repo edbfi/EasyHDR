@@ -55,9 +55,13 @@ impl ConfigManager {
             e
         })?;
 
-        let mut config = match serde_json::from_str(&json) {
+        let mut config = match serde_json::from_str::<AppConfig>(&json) {
             Ok(config) => {
                 info!("Configuration loaded successfully from {:?}", config_path);
+                // Entries that cannot be read are skipped
+                if Self::count_apps(&json) > config.monitored_apps.len() {
+                    Self::back_up(&config_path);
+                }
                 config
             }
             Err(e) => {
@@ -65,12 +69,7 @@ impl ConfigManager {
                     "Failed to parse configuration from {:?}, using defaults: {}",
                     config_path, e
                 );
-                // The next save overwrites the file, so keep what the user had
-                let backup_path = config_path.with_extension("json.bak");
-                match std::fs::copy(&config_path, &backup_path) {
-                    Ok(_) => warn!("Kept the unreadable configuration as {:?}", backup_path),
-                    Err(e) => error!("Failed to back up the configuration: {}", e),
-                }
+                Self::back_up(&config_path);
                 AppConfig::default()
             }
         };
@@ -80,6 +79,24 @@ impl ConfigManager {
         Self::regenerate_missing_icons(&mut config);
 
         Ok(config)
+    }
+
+    /// Number of application entries in the raw configuration, readable or not.
+    fn count_apps(json: &str) -> usize {
+        serde_json::from_str::<serde_json::Value>(json)
+            .ok()
+            .and_then(|config| Some(config.get("monitored_apps")?.as_array()?.len()))
+            .unwrap_or(0)
+    }
+
+    /// Keep a copy of a configuration that could not be read completely, because the next save
+    /// overwrites it.
+    fn back_up(config_path: &std::path::Path) {
+        let backup_path = config_path.with_extension("json.bak");
+        match std::fs::copy(config_path, &backup_path) {
+            Ok(_) => warn!("Kept the unreadable configuration as {backup_path:?}"),
+            Err(e) => warn!("Failed to back up the configuration: {e}"),
+        }
     }
 
     /// Restore icons that are not loaded from the disk cache, in parallel.
@@ -1038,5 +1055,40 @@ mod tests {
         );
 
         // TempDir and AppdataGuard automatically clean up when dropped
+    }
+
+    /// Saving used to delete everything the app could not read.
+    #[test]
+    fn load_backs_up_a_config_it_cannot_read_completely() {
+        let test_dir = create_test_dir();
+        let _guard = AppdataGuard::new(&test_dir);
+        let path = ConfigManager::get_config_path();
+        ConfigManager::ensure_config_dir().unwrap();
+
+        for json in [
+            "{ not json",
+            r#"{"monitored_apps":[{"app_type":"future"}]}"#,
+        ] {
+            fs::write(&path, json).unwrap();
+            assert_eq!(ConfigManager::load().unwrap().monitored_apps, []);
+            let backup = fs::read_to_string(path.with_extension("json.bak")).unwrap();
+            assert_eq!(backup, json);
+        }
+    }
+
+    /// A field added or removed by another version used to discard the whole config.
+    #[test]
+    fn load_tolerates_missing_and_unknown_fields() {
+        let test_dir = create_test_dir();
+        let _guard = AppdataGuard::new(&test_dir);
+        ConfigManager::ensure_config_dir().unwrap();
+        let json =
+            r#"{"preferences":{"auto_start":true,"future":1},"window_state":{"x":5},"future":{}}"#;
+        fs::write(ConfigManager::get_config_path(), json).unwrap();
+
+        let config = ConfigManager::load().unwrap();
+        assert!(config.preferences.auto_start);
+        assert!(config.preferences.minimize_to_tray_on_minimize);
+        assert_eq!((config.window_state.x, config.window_state.width), (5, 660));
     }
 }

@@ -75,6 +75,11 @@ pub struct AppController {
     /// When HDR was last switched, for debouncing
     last_toggle: Option<Instant>,
     pending_switch: Option<PendingSwitch>,
+    /// Whether `EasyHDR` made the last switch to HDR and has not switched it off since
+    enabled_by_us: bool,
+    /// Set if the last app stopped while no HDR display was connected. Windows remembers the
+    /// HDR mode of a display, so it still has to be switched off when the display returns.
+    disable_on_return: bool,
     /// Shared watch state with `ProcessMonitor` for atomic updates
     watch_state: Arc<RwLock<WatchState>>,
     /// Tracks whether HDR displays are currently available
@@ -162,6 +167,8 @@ impl AppController {
             gui_state_sender,
             last_toggle: None,
             pending_switch: None,
+            enabled_by_us: false,
+            disable_on_return: false,
             watch_state,
             hdr_displays_available: AtomicBool::new(hdr_displays_available),
             pending_hdr_available_notification: AtomicBool::new(false),
@@ -354,7 +361,9 @@ impl AppController {
 
         self.pending_switch = None;
 
-        if self.read_hdr_state() == enable {
+        let active = self.read_hdr_state();
+        self.disable_on_return = !enable && self.enabled_by_us && self.hdr.hdr_capable_count() == 0;
+        if active == enable {
             debug!("HDR is already {}", if enable { "on" } else { "off" });
             return;
         }
@@ -452,6 +461,14 @@ impl AppController {
                         active_count
                     );
                     self.switch_hdr(true, SWITCH_RETRIES);
+                } else if now_available && active_count == 0 && self.disable_on_return {
+                    info!("HDR display returned after the last application stopped, disabling HDR");
+                    // Give Windows time to restore the display's HDR mode first
+                    self.pending_switch = Some(PendingSwitch {
+                        enable: false,
+                        at: Instant::now() + RETRY_DELAY,
+                        retries_left: SWITCH_RETRIES,
+                    });
                 }
             }
         }
@@ -468,6 +485,7 @@ impl AppController {
         self.hdr.set_hdr(enable)?;
         self.current_hdr_state.store(enable, Ordering::SeqCst);
         self.last_toggle = Some(Instant::now());
+        self.enabled_by_us = enable;
 
         Ok(())
     }
@@ -729,7 +747,12 @@ impl AppController {
             }
         }
 
-        self.disable_hdr_when_idle();
+        // Called on the GUI thread: leave the slow switch to the event loop
+        self.pending_switch = Some(PendingSwitch {
+            enable: false,
+            at: Instant::now(),
+            retries_left: SWITCH_RETRIES,
+        });
     }
 }
 
@@ -2058,6 +2081,7 @@ mod tests {
     struct FakeHdr {
         active: Arc<AtomicBool>,
         failing: Arc<AtomicBool>,
+        disconnected: Arc<AtomicBool>,
     }
 
     impl HdrControl for FakeHdr {
@@ -2065,10 +2089,10 @@ mod tests {
             Ok(1)
         }
         fn hdr_capable_count(&self) -> usize {
-            1
+            usize::from(!self.disconnected.load(Ordering::SeqCst))
         }
         fn is_hdr_active(&self) -> bool {
-            self.active.load(Ordering::SeqCst)
+            self.hdr_capable_count() > 0 && self.active.load(Ordering::SeqCst)
         }
         fn set_hdr(&mut self, enable: bool) -> Result<()> {
             if self.failing.load(Ordering::SeqCst) {
@@ -2142,6 +2166,7 @@ mod tests {
         controller.last_toggle = None;
 
         controller.toggle_app_enabled(id, false).unwrap();
+        controller.run_pending_switch(Instant::now());
         assert!(!controller.current_hdr_state.load(Ordering::SeqCst));
 
         // The monitor announces the still running app again
@@ -2182,6 +2207,26 @@ mod tests {
         assert!(controller.current_hdr_state.load(Ordering::SeqCst));
 
         hdr.failing.store(false, Ordering::SeqCst);
+        controller.run_pending_switch(Instant::now() + RETRY_DELAY);
+        assert!(!hdr.is_hdr_active());
+    }
+
+    /// Windows restores the HDR mode of a display that was off when the app stopped.
+    #[test]
+    fn hdr_is_disabled_when_the_display_returns_after_the_app_stopped() {
+        let hdr = FakeHdr::default();
+        let (mut controller, _) = controller_watching_app(&hdr);
+        controller.handle_process_event(ProcessEvent::Started(app()));
+        controller.last_toggle = None;
+
+        hdr.disconnected.store(true, Ordering::SeqCst);
+        controller.handle_process_event(ProcessEvent::Stopped(app()));
+
+        hdr.disconnected.store(false, Ordering::SeqCst);
+        assert!(hdr.is_hdr_active());
+        controller.handle_hdr_state_event(HdrStateEvent::DisplayConfigurationChanged {
+            hdr_capable_count: 1,
+        });
         controller.run_pending_switch(Instant::now() + RETRY_DELAY);
         assert!(!hdr.is_hdr_active());
     }
