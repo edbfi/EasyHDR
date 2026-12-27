@@ -15,6 +15,11 @@ use uuid::Uuid;
 /// quickly does not make the displays flicker.
 const DISABLE_DEBOUNCE: Duration = Duration::from_millis(500);
 
+/// How often to retry a switch that Windows or the driver rejected, and how long to wait between
+/// attempts.
+const SWITCH_RETRIES: u8 = 5;
+const RETRY_DELAY: Duration = Duration::from_secs(2);
+
 /// Accepted range for the process monitoring interval, matching the settings dialog.
 const POLL_INTERVAL_RANGE_MS: std::ops::RangeInclusive<u64> = 500..=2000;
 
@@ -47,6 +52,13 @@ enum ControllerEvent {
     Tick,
 }
 
+/// A switch that is due later: after the debounce window or as a retry
+struct PendingSwitch {
+    enable: bool,
+    at: Instant,
+    retries_left: u8,
+}
+
 /// Application logic controller
 pub struct AppController {
     /// Application configuration (public for GUI access)
@@ -62,8 +74,7 @@ pub struct AppController {
     gui_state_sender: mpsc::SyncSender<AppState>,
     /// When HDR was last switched, for debouncing
     last_toggle: Option<Instant>,
-    /// When to switch HDR off, if the last app stopped within the debounce window
-    disable_at: Option<Instant>,
+    pending_switch: Option<PendingSwitch>,
     /// Shared watch state with `ProcessMonitor` for atomic updates
     watch_state: Arc<RwLock<WatchState>>,
     /// Tracks whether HDR displays are currently available
@@ -150,7 +161,7 @@ impl AppController {
             hdr_state_receiver: Some(hdr_state_receiver),
             gui_state_sender,
             last_toggle: None,
-            disable_at: None,
+            pending_switch: None,
             watch_state,
             hdr_displays_available: AtomicBool::new(hdr_displays_available),
             pending_hdr_available_notification: AtomicBool::new(false),
@@ -215,7 +226,7 @@ impl AppController {
         match event {
             ControllerEvent::Process(event) => self.handle_process_event(event),
             ControllerEvent::HdrState(event) => self.handle_hdr_state_event(event),
-            ControllerEvent::Tick => self.finish_debounce(Instant::now()),
+            ControllerEvent::Tick => self.run_pending_switch(Instant::now()),
         }
     }
 
@@ -274,7 +285,7 @@ impl AppController {
     ///
     /// Enables HDR when first monitored app starts, disables when last one stops.
     fn handle_process_event(&mut self, event: ProcessEvent) {
-        use tracing::{debug, error, info};
+        use tracing::{debug, info};
 
         match event {
             ProcessEvent::Started(app_id) => {
@@ -290,15 +301,9 @@ impl AppController {
                     return;
                 }
                 info!("Monitored application started: {app_id}");
-                self.disable_at = None;
 
-                if was_idle && !self.current_hdr_state.load(Ordering::SeqCst) {
-                    info!("First monitored application started, enabling HDR");
-                    if let Err(e) = self.toggle_hdr(true) {
-                        error!("Failed to enable HDR: {}", e);
-                    }
-                } else {
-                    debug!("HDR already enabled or other processes running, skipping toggle");
+                if was_idle {
+                    self.switch_hdr(true, SWITCH_RETRIES);
                 }
 
                 self.send_state_update();
@@ -323,35 +328,74 @@ impl AppController {
 
     /// Switch HDR off now that no monitored application is running.
     ///
-    /// Within the debounce window this only schedules the switch: `finish_debounce` performs it
-    /// unless a monitored application starts first.
+    /// Within the debounce window this only schedules the switch, so that an application
+    /// starting in the meantime cancels it.
     fn disable_hdr_when_idle(&mut self) {
-        use tracing::{debug, error, info};
-
-        if !self.current_hdr_state.load(Ordering::SeqCst) {
-            debug!("HDR already off, skipping toggle");
-            return;
-        }
-
         if let Some(last_toggle) = self.last_toggle
             && last_toggle.elapsed() < DISABLE_DEBOUNCE
         {
-            debug!("HDR was switched less than {DISABLE_DEBOUNCE:?} ago, delaying HDR disable");
-            self.disable_at = Some(last_toggle + DISABLE_DEBOUNCE);
+            tracing::debug!(
+                "HDR was switched less than {DISABLE_DEBOUNCE:?} ago, delaying HDR disable"
+            );
+            self.pending_switch = Some(PendingSwitch {
+                enable: false,
+                at: last_toggle + DISABLE_DEBOUNCE,
+                retries_left: SWITCH_RETRIES,
+            });
             return;
         }
 
-        info!("Last monitored application stopped, disabling HDR");
-        if let Err(e) = self.toggle_hdr(false) {
-            error!("Failed to disable HDR: {}", e);
+        self.switch_hdr(false, SWITCH_RETRIES);
+    }
+
+    /// Bring HDR into the wanted state, scheduling a retry if that fails.
+    fn switch_hdr(&mut self, enable: bool, retries_left: u8) {
+        use tracing::{debug, error, warn};
+
+        self.pending_switch = None;
+
+        if self.read_hdr_state() == enable {
+            debug!("HDR is already {}", if enable { "on" } else { "off" });
+            return;
+        }
+
+        match self.toggle_hdr(enable) {
+            Ok(()) => {}
+            // Connecting a display reports a configuration change, which enables HDR
+            Err(e @ EasyHdrError::HdrNotSupported) => error!("Failed to switch HDR: {e}"),
+            Err(e) if retries_left > 0 => {
+                warn!("Failed to switch HDR, trying again in {RETRY_DELAY:?}: {e}");
+                self.pending_switch = Some(PendingSwitch {
+                    enable,
+                    at: Instant::now() + RETRY_DELAY,
+                    retries_left: retries_left - 1,
+                });
+            }
+            Err(e) => error!("Failed to switch HDR, giving up: {e}"),
         }
     }
 
-    /// Perform a delayed HDR disable once its time has come.
-    fn finish_debounce(&mut self, now: Instant) {
-        if self.disable_at.is_some_and(|at| now >= at) {
-            self.disable_at = None;
-            self.disable_hdr_when_idle();
+    /// Read the actual HDR state from the displays.
+    ///
+    /// Decisions must not rely on the state monitor having reported every change. Refreshing
+    /// matters because display IDs change when a driver restarts or a display is reconnected.
+    fn read_hdr_state(&mut self) -> bool {
+        if let Err(e) = self.hdr.refresh() {
+            tracing::warn!("Failed to refresh displays, using the last known ones: {e}");
+        }
+        let active = self.hdr.is_hdr_active();
+        self.current_hdr_state.store(active, Ordering::SeqCst);
+        active
+    }
+
+    /// Perform a delayed switch once its time has come, if it is still wanted.
+    fn run_pending_switch(&mut self, now: Instant) {
+        let Some(pending) = self.pending_switch.take_if(|pending| now >= pending.at) else {
+            return;
+        };
+        let wanted = !self.active_apps.is_empty();
+        if pending.enable == wanted {
+            self.switch_hdr(pending.enable, pending.retries_left);
             self.send_state_update();
         }
     }
@@ -407,12 +451,7 @@ impl AppController {
                         "HDR displays now available with {} active monitored process(es), enabling HDR",
                         active_count
                     );
-                    if let Err(e) = self.toggle_hdr(true) {
-                        warn!(
-                            "Failed to enable HDR after display configuration change: {}",
-                            e
-                        );
-                    }
+                    self.switch_hdr(true, SWITCH_RETRIES);
                 }
             }
         }
@@ -2014,10 +2053,14 @@ mod tests {
         assert!(!controller.current_hdr_state.load(Ordering::SeqCst));
     }
 
-    /// `HdrControl` whose displays reject every change.
-    struct FailingHdr;
+    /// `HdrControl` whose state can be changed and whose switches can fail from outside.
+    #[derive(Clone, Default)]
+    struct FakeHdr {
+        active: Arc<AtomicBool>,
+        failing: Arc<AtomicBool>,
+    }
 
-    impl HdrControl for FailingHdr {
+    impl HdrControl for FakeHdr {
         fn refresh(&mut self) -> Result<usize> {
             Ok(1)
         }
@@ -2025,14 +2068,20 @@ mod tests {
             1
         }
         fn is_hdr_active(&self) -> bool {
-            false
+            self.active.load(Ordering::SeqCst)
         }
-        fn set_hdr(&mut self, _enable: bool) -> Result<()> {
-            Err(EasyHdrError::HdrNotSupported)
+        fn set_hdr(&mut self, enable: bool) -> Result<()> {
+            if self.failing.load(Ordering::SeqCst) {
+                return Err(EasyHdrError::HdrControlFailed(
+                    crate::error::StringError::new("rejected"),
+                ));
+            }
+            self.active.store(enable, Ordering::SeqCst);
+            Ok(())
         }
     }
 
-    fn controller_watching_app(hdr: Box<dyn HdrControl>) -> (AppController, Uuid) {
+    fn controller_watching_app(hdr: &FakeHdr) -> (AppController, Uuid) {
         let id = Uuid::new_v4();
         let mut config = AppConfig::default();
         config.monitored_apps.push(MonitoredApp::Win32(Win32App {
@@ -2049,7 +2098,7 @@ mod tests {
             mpsc::sync_channel(1).1,
             mpsc::sync_channel(1).0,
             Arc::new(RwLock::new(WatchState::new())),
-            hdr,
+            Box::new(hdr.clone()),
         );
         (controller, id)
     }
@@ -2060,7 +2109,7 @@ mod tests {
 
     #[test]
     fn hdr_is_disabled_after_the_debounce_window() {
-        let (mut controller, _) = controller_watching_app(Box::new(NullHdrControl::default()));
+        let (mut controller, _) = controller_watching_app(&FakeHdr::default());
         controller.handle_process_event(ProcessEvent::Started(app()));
         controller.handle_process_event(ProcessEvent::Stopped(app()));
         assert!(controller.current_hdr_state.load(Ordering::SeqCst));
@@ -2068,18 +2117,18 @@ mod tests {
         // Pretend that the window has passed
         let past = Instant::now().checked_sub(DISABLE_DEBOUNCE).unwrap();
         controller.last_toggle = Some(past);
-        controller.finish_debounce(Instant::now() + DISABLE_DEBOUNCE);
+        controller.run_pending_switch(Instant::now() + DISABLE_DEBOUNCE);
         assert!(!controller.current_hdr_state.load(Ordering::SeqCst));
     }
 
     #[test]
     fn restarting_within_the_debounce_window_keeps_hdr_on() {
-        let (mut controller, _) = controller_watching_app(Box::new(NullHdrControl::default()));
+        let (mut controller, _) = controller_watching_app(&FakeHdr::default());
         controller.handle_process_event(ProcessEvent::Started(app()));
         controller.handle_process_event(ProcessEvent::Stopped(app()));
         controller.handle_process_event(ProcessEvent::Started(app()));
 
-        controller.finish_debounce(Instant::now() + DISABLE_DEBOUNCE);
+        controller.run_pending_switch(Instant::now() + DISABLE_DEBOUNCE);
         assert!(controller.current_hdr_state.load(Ordering::SeqCst));
     }
 
@@ -2088,7 +2137,7 @@ mod tests {
         let temp_dir = create_test_dir();
         let _guard = AppdataGuard::new(&temp_dir);
 
-        let (mut controller, id) = controller_watching_app(Box::new(NullHdrControl::default()));
+        let (mut controller, id) = controller_watching_app(&FakeHdr::default());
         controller.handle_process_event(ProcessEvent::Started(app()));
         controller.last_toggle = None;
 
@@ -2101,10 +2150,39 @@ mod tests {
         assert!(controller.current_hdr_state.load(Ordering::SeqCst));
     }
 
+    /// The state monitor can miss changes, so the real state decides.
     #[test]
-    fn failed_switch_is_not_recorded_as_hdr_on() {
-        let (mut controller, _) = controller_watching_app(Box::new(FailingHdr));
+    fn starting_an_app_enables_hdr_despite_a_stale_state() {
+        let hdr = FakeHdr::default();
+        hdr.active.store(true, Ordering::SeqCst);
+        let (mut controller, _) = controller_watching_app(&hdr);
+        hdr.active.store(false, Ordering::SeqCst);
+
+        controller.handle_process_event(ProcessEvent::Started(app()));
+        assert!(hdr.is_hdr_active());
+    }
+
+    #[test]
+    fn failed_switch_is_retried_while_it_is_wanted() {
+        let hdr = FakeHdr::default();
+        hdr.failing.store(true, Ordering::SeqCst);
+        let (mut controller, _) = controller_watching_app(&hdr);
+
         controller.handle_process_event(ProcessEvent::Started(app()));
         assert!(!controller.current_hdr_state.load(Ordering::SeqCst));
+
+        hdr.failing.store(false, Ordering::SeqCst);
+        controller.run_pending_switch(Instant::now() + RETRY_DELAY);
+        assert!(hdr.is_hdr_active());
+
+        // Same for switching off
+        controller.last_toggle = None;
+        hdr.failing.store(true, Ordering::SeqCst);
+        controller.handle_process_event(ProcessEvent::Stopped(app()));
+        assert!(controller.current_hdr_state.load(Ordering::SeqCst));
+
+        hdr.failing.store(false, Ordering::SeqCst);
+        controller.run_pending_switch(Instant::now() + RETRY_DELAY);
+        assert!(!hdr.is_hdr_active());
     }
 }

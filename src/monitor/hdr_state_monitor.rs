@@ -404,24 +404,27 @@ unsafe extern "system" fn window_proc(
                 debug!("HDR state change detected during periodic recheck");
                 stop_periodic_rechecks(hwnd);
             } else {
-                // State still unchanged - check if we should continue rechecking
-                MONITOR_STATE_TLS.with(|cell| {
-                    if let Some(state) = cell.borrow().as_ref() {
+                // `stop_periodic_rechecks` locks the counter too, so it must be released first
+                let exhausted = MONITOR_STATE_TLS.with(|cell| {
+                    cell.borrow().as_ref().is_some_and(|state| {
                         let mut count = state.recheck_count.lock();
-                        if *count > 0 {
-                            *count -= 1;
-                            debug!("HDR state still unchanged, {} rechecks remaining", *count);
-                        } else {
-                            // Expected: most setting changes have nothing to do with HDR
-                            debug!(
-                                "HDR state unchanged after {} rechecks ({}ms total)",
-                                MAX_RECHECK_COUNT,
-                                MAX_RECHECK_COUNT * RECHECK_INTERVAL_MS
-                            );
-                            stop_periodic_rechecks(hwnd);
+                        if *count == 0 {
+                            return true;
                         }
-                    }
+                        *count -= 1;
+                        debug!("HDR state still unchanged, {} rechecks remaining", *count);
+                        false
+                    })
                 });
+                if exhausted {
+                    // Expected: most setting changes have nothing to do with HDR
+                    debug!(
+                        "HDR state unchanged after {} rechecks ({}ms total)",
+                        MAX_RECHECK_COUNT,
+                        MAX_RECHECK_COUNT * RECHECK_INTERVAL_MS
+                    );
+                    stop_periodic_rechecks(hwnd);
+                }
             }
             LRESULT(0)
         }
@@ -682,5 +685,40 @@ mod tests {
         // Verify state structure
         let cached = *state.cached_hdr_state.lock();
         assert!(!cached);
+    }
+
+    /// The last recheck used to lock its counter twice, which hung the monitor for good.
+    #[test]
+    #[cfg(windows)]
+    #[expect(unsafe_code, reason = "Calls the window procedure directly")]
+    fn monitor_survives_the_last_recheck() {
+        let (done_tx, done_rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let hdr_controller = HdrController::new().expect("Failed to create HDR controller");
+            let current_state = hdr_controller.detect_current_hdr_state();
+            MONITOR_STATE_TLS.set(Some(Arc::new(MonitorState {
+                hdr_controller: Arc::new(Mutex::new(hdr_controller)),
+                cached_hdr_state: Arc::new(Mutex::new(current_state)),
+                event_sender: mpsc::sync_channel(32).0,
+                recheck_count: Arc::new(Mutex::new(0)),
+                cached_hdr_capable_count: Arc::new(Mutex::new(0)),
+                last_display_refresh: Arc::new(Mutex::new(None)),
+            })));
+            unsafe {
+                window_proc(
+                    HWND::default(),
+                    WM_TIMER,
+                    WPARAM(TIMER_ID_HDR_RECHECK),
+                    LPARAM(0),
+                );
+            }
+            let _ = done_tx.send(());
+        });
+        assert!(
+            done_rx
+                .recv_timeout(std::time::Duration::from_secs(5))
+                .is_ok(),
+            "the window procedure did not return"
+        );
     }
 }

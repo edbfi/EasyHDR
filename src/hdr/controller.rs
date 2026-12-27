@@ -36,10 +36,10 @@ pub trait HdrControl: Send {
     /// Whether HDR is currently active on any HDR-capable display.
     fn is_hdr_active(&self) -> bool;
 
-    /// Switch HDR on every HDR-capable display.
+    /// Switch HDR on every HDR-capable display found by the last `refresh`.
     ///
-    /// Succeeds if at least one display was switched; fails if there was none to switch or
-    /// all of them rejected the change.
+    /// Enabling succeeds if at least one display was switched. Disabling fails if any display
+    /// rejected the change, because HDR is then still active.
     fn set_hdr(&mut self, enable: bool) -> Result<()>;
 }
 
@@ -58,20 +58,14 @@ impl HdrControl for HdrController {
     }
 
     fn set_hdr(&mut self, enable: bool) -> Result<()> {
-        // Adapter LUIDs and target IDs change when a driver restarts or a display is
-        // reconnected, so the ones cached at startup may no longer address anything.
-        if let Err(e) = self.enumerate_displays() {
-            tracing::warn!("Failed to refresh displays, using the last known ones: {e}");
-        }
-
         let results = self.set_hdr_global(enable)?;
-        if results.iter().any(|(_, result)| result.is_ok()) {
+        if results.is_empty() {
+            return Err(crate::error::EasyHdrError::HdrNotSupported);
+        }
+        if enable && results.iter().any(|(_, result)| result.is_ok()) {
             return Ok(());
         }
-        Err(results
-            .into_iter()
-            .find_map(|(_, result)| result.err())
-            .unwrap_or(crate::error::EasyHdrError::HdrNotSupported))
+        results.into_iter().try_for_each(|(_, result)| result)
     }
 }
 
