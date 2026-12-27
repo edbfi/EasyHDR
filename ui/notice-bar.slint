@@ -69,6 +69,7 @@ export component NoticeBar inherits Rectangle {
                 undo := ActionButton {
                     text: "Undo";
                     visible: Notice.can-undo;
+                    width: Notice.can-undo ? self.min-width : 0px;
                     enabled: Notice.can-undo;
                     clicked => { Notice.undo(); }
                 }

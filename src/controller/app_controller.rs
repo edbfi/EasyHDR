@@ -192,10 +192,8 @@ impl AppController {
     ///
     /// While an app is running, HDR stays on: switching it would disturb the app.
     pub fn finish(&mut self) {
-        if let Some(at) = self.hdr.pending_at()
-            && self.active_apps.is_empty()
-        {
-            self.hdr.run_pending(at, false);
+        if self.active_apps.is_empty() {
+            self.hdr.finish();
         }
     }
 
@@ -229,6 +227,9 @@ impl AppController {
     }
 
     /// Add an application to the configuration and monitor it.
+    ///
+    /// This and the other changes fail if they cannot be saved. They apply all the same, until
+    /// the process ends.
     pub fn add_application(&mut self, app: MonitoredApp) -> Result<()> {
         info!(
             "Adding application: {} ({})",
@@ -236,8 +237,7 @@ impl AppController {
             AppIdentifier::from(&app)
         );
         self.config.write().monitored_apps.push(app);
-        self.apply_app_changes();
-        Ok(())
+        self.apply_app_changes()
     }
 
     /// Remove an application from the configuration and stop monitoring it.
@@ -254,8 +254,7 @@ impl AppController {
             warn!("Failed to remove the cached icon of application {id}: {e}");
         }
 
-        self.apply_app_changes();
-        Ok(())
+        self.apply_app_changes()
     }
 
     /// Start or stop monitoring an application without removing it.
@@ -270,21 +269,15 @@ impl AppController {
         {
             app.set_enabled(enabled);
         }
-        self.apply_app_changes();
-        Ok(())
+        self.apply_app_changes()
     }
 
-    fn apply_app_changes(&mut self) {
-        self.save_config();
+    fn apply_app_changes(&mut self) -> Result<()> {
+        let saved = ConfigManager::save(&self.config.read())
+            .inspect_err(|e| warn!("Failed to save the configuration: {e}"));
         self.update_watch_list();
         self.send_state_update();
-    }
-
-    /// Save the configuration. If that fails, the application continues with the one in memory.
-    fn save_config(&self) {
-        if let Err(e) = ConfigManager::save(&self.config.read()) {
-            warn!("Failed to save the configuration, changes will be lost on restart: {e}");
-        }
+        saved
     }
 
     /// Make the process monitor watch the enabled applications from the config.
@@ -575,6 +568,18 @@ mod tests {
         test.stop(win32("app"));
         test.controller.finish();
         assert!(!test.is_on());
+    }
+
+    #[test]
+    fn hdr_is_disabled_on_a_returned_display_when_exiting() {
+        let mut test = Fixture::new(vec![win32_app("app")]);
+        test.start(win32("app"));
+        test.hdr.0.lock()[0].disconnected = true;
+        test.stop_after_debounce(win32("app"));
+        test.hdr.0.lock()[0].disconnected = false;
+
+        test.controller.finish();
+        assert_eq!(test.hdr.active(), [false, false]);
     }
 
     #[test]

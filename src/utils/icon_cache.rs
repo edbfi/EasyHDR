@@ -96,16 +96,6 @@ impl IconCache {
         }
     }
 
-    /// Remove all icons.
-    pub fn clear_cache(&self) -> Result<()> {
-        self.icon_files()
-            .and_then(|files| files.iter().try_for_each(fs::remove_file))
-            .map_err(|source| {
-                let path = self.cache_dir.clone();
-                IconCacheError::CacheClearFailed { path, source }.into()
-            })
-    }
-
     /// Count the icons and their size on disk.
     pub fn get_cache_stats(&self) -> Result<CacheStats> {
         self.icon_files()
@@ -301,10 +291,9 @@ mod tests {
     }
 
     #[test]
-    fn stats_and_clearing_only_consider_icons() {
+    fn stats_only_consider_icons() {
         let (dir, cache) = test_cache();
-        let other_file = dir.path().join("readme.txt");
-        fs::write(&other_file, "not an icon").unwrap();
+        fs::write(dir.path().join("readme.txt"), "not an icon").unwrap();
         let empty = CacheStats {
             count: 0,
             size_bytes: 0,
@@ -318,19 +307,12 @@ mod tests {
         assert_eq!((one_icon.count, two_icons.count), (1, 2));
         assert!(one_icon.size_bytes > 0);
         assert_eq!(two_icons.size_bytes, one_icon.size_bytes * 2);
-
-        for _ in 0..2 {
-            cache.clear_cache().unwrap();
-            assert_eq!(cache.get_cache_stats().unwrap(), empty);
-        }
-        assert!(other_file.exists());
     }
 
     #[test]
     fn a_deleted_directory_counts_as_empty() {
         let (dir, cache) = test_cache();
         dir.close().unwrap();
-        cache.clear_cache().unwrap();
         assert_eq!(cache.get_cache_stats().unwrap().count, 0);
     }
 

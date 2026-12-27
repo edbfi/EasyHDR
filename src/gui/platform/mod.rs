@@ -5,7 +5,7 @@
 
 #[cfg(windows)]
 #[cfg_attr(test, expect(dead_code, reason = "tests use the fake platform"))]
-mod title_bar;
+mod native_window;
 #[cfg(windows)]
 #[cfg_attr(test, expect(dead_code, reason = "tests use the fake platform"))]
 mod tray;
@@ -13,7 +13,11 @@ mod tray;
 #[cfg_attr(test, expect(dead_code, reason = "tests use the fake platform"))]
 mod windows;
 #[cfg(all(windows, not(test)))]
-pub use {title_bar::style_title_bar, tray::TrayIcon, windows::*};
+pub use {
+    native_window::{bring_to_front, style_title_bar},
+    tray::TrayIcon,
+    windows::*,
+};
 
 #[cfg(not(windows))]
 #[cfg_attr(test, expect(dead_code, reason = "tests use the fake platform"))]

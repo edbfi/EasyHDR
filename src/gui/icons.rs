@@ -8,7 +8,6 @@ use easyhdr::config::{ConfigManager, MonitoredApp};
 use easyhdr::error::Result;
 use easyhdr::utils::{IconCache, extract_icon_from_exe, memory_profiler};
 use slint::{ComponentHandle, Image, Rgba8Pixel, SharedPixelBuffer, Weak};
-use std::cell::LazyCell;
 use std::collections::HashMap;
 use std::path::Path;
 use std::thread;
@@ -129,38 +128,32 @@ fn show_read(window: &MainWindow, controller: &SharedController, result: Result<
     preferences.set_icon_reload(IconReload::Done);
 }
 
+/// Icons that cannot be read stay as they are, and so do those of apps added in the meantime.
 fn replace_saved(apps: &[MonitoredApp], cache_dir: &Path) -> Result<()> {
     let cache = IconCache::new(cache_dir)?;
     // Enumerating takes hundreds of milliseconds, so only do it if needed
-    let store_icons = LazyCell::new(|| match platform::installed_store_apps() {
-        Ok(apps) => apps
+    let has_store_apps = apps.iter().any(|app| matches!(app, MonitoredApp::Uwp(_)));
+    let mut store_icons: HashMap<_, _> = if has_store_apps {
+        platform::installed_store_apps()?
             .into_iter()
             .filter_map(|app| Some((app.package_family_name, app.icon?)))
-            .collect::<HashMap<_, _>>(),
-        Err(e) => {
-            warn!("Icons of Store apps are not reloaded: {e}");
-            HashMap::new()
+            .collect()
+    } else {
+        HashMap::new()
+    };
+
+    let mut replaced = 0;
+    for app in apps {
+        let icon = match app {
+            MonitoredApp::Win32(app) => extract_icon_from_exe(&app.exe_path),
+            MonitoredApp::Uwp(app) => store_icons.remove(&app.package_family_name),
+        };
+        if let Some(icon) = icon {
+            cache.save_icon(*app.id(), &icon)?;
+            replaced += 1;
         }
-    });
-
-    let icons: Vec<_> = apps
-        .iter()
-        .filter_map(|app| {
-            let icon = match app {
-                MonitoredApp::Win32(app) => extract_icon_from_exe(&app.exe_path),
-                MonitoredApp::Uwp(app) => store_icons.get(&app.package_family_name).cloned(),
-            };
-            // Better the old icon than none
-            let icon = icon.or_else(|| app.icon_data().map(<[u8]>::to_vec))?;
-            Some((*app.id(), icon))
-        })
-        .collect();
-
-    cache.clear_cache()?;
-    for (id, icon) in &icons {
-        cache.save_icon(*id, icon)?;
     }
-    info!("Reloaded {} of {} icons", icons.len(), apps.len());
+    info!("Reloaded {replaced} of {} icons", apps.len());
     Ok(())
 }
 

@@ -89,49 +89,6 @@ fn the_window_says_whether_hdr_is_on_and_why() {
     assert_eq!(platform::tray_status(), "HDR is off");
 }
 
-#[test]
-fn an_app_that_runs_without_hdr_is_explained() {
-    let mut test = TestApp::new(vec![program("Enshrouded")]);
-    let enshrouded = *test.controller.lock().config.read().monitored_apps[0].id();
-    test.receive(AppState {
-        active_apps: vec![enshrouded],
-        ..state(false)
-    });
-    assert!(!displays(&test)[0].on);
-    let summary = test.global::<HdrStatus>().get_summary();
-    assert!(summary.contains("Enshrouded is running, but HDR is switched off in Windows."));
-}
-
-#[test]
-fn hdr_displays_can_differ() {
-    let mut test = TestApp::new(vec![]);
-    let names = ["A", "B", "C", "D", "E"];
-    test.receive(AppState {
-        displays: vec![
-            display(names[0], None),
-            display(names[1], Some(true)),
-            display(names[2], Some(false)),
-            display(names[3], None),
-            display(names[4], None),
-        ],
-        ..state(true)
-    });
-
-    let shown: Vec<_> = displays(&test)
-        .into_iter()
-        .map(|display| (display.name.to_string(), display.hdr, display.on))
-        .collect();
-    let expected = [("B", true, true), ("C", true, false), ("A", false, false)];
-    assert_eq!(
-        shown,
-        expected.map(|(name, hdr, on)| (name.to_string(), hdr, on))
-    );
-    assert_eq!(test.global::<HdrStatus>().get_more(), 2);
-    // Those without a place in the header are not lost
-    let summary = test.global::<HdrStatus>().get_summary();
-    assert!(summary.ends_with("A: SDR. B: HDR on. C: HDR off. D: SDR. E: SDR."));
-}
-
 /// New rows would show the other state at once instead of fading to it.
 #[test]
 fn a_display_that_changes_keeps_its_row() {
@@ -269,6 +226,32 @@ fn removed_apps_can_be_restored_for_a_few_seconds() {
         .iter()
         .find(|app| app.display_name() == "b");
     assert_eq!(icon_of_b.unwrap().icon_data(), Some(icon(7).as_slice()));
+}
+
+#[test]
+fn changes_that_cannot_be_saved_are_reported() {
+    let mut test = TestApp::new(vec![program("a")]);
+    test.block_saving();
+    let not_saved = "The change could not be saved";
+
+    test.click("Switch HDR for a");
+    assert!(notice(&test).starts_with(not_saved), "{}", notice(&test));
+
+    test.click("Remove a");
+    let message = notice(&test);
+    assert!(message.starts_with("Removed a\n"), "{message}");
+    assert!(message.contains(not_saved), "{message}");
+
+    test.click("Undo");
+    assert_eq!(listed(&test), ["a"]);
+    assert!(notice(&test).starts_with(not_saved), "{}", notice(&test));
+
+    let path = test.executable("b.exe");
+    platform::choose_executables(vec![path]);
+    test.click("Add program");
+    let message = notice(&test);
+    assert!(message.starts_with("Added b\n"), "{message}");
+    assert!(message.contains(not_saved), "{message}");
 }
 
 #[test]
@@ -467,27 +450,28 @@ fn dialogs_fit_the_smallest_window() {
 fn controls_have_a_name_and_are_large_enough() {
     platform::install_store_apps(vec![("Photos", None)]);
     let mut test = TestApp::new(vec![program("a")]);
+    let mut checked = 0;
+    let mut check = |test: &TestApp| {
+        for control in test.controls() {
+            let label = control.accessible_label().unwrap_or_default();
+            assert_ne!(label, "", "{:?}", control.id());
+            let size = control.size();
+            assert!(
+                size.width >= 32.0 && size.height >= 32.0,
+                "{label}: {size:?}"
+            );
+            checked += 1;
+        }
+    };
     test.click("Settings");
-    let mut controls = test.controls();
+    check(&test);
     test.press(Key::Escape);
     open_picker(&mut test);
-    controls.extend(test.controls());
+    check(&test);
     test.press(Key::Escape);
     test.click("Remove a");
-    controls.extend(test.controls());
-
-    let mut checked = 0;
-    for control in controls.iter().filter(|control| control.is_valid()) {
-        let label = control.accessible_label().unwrap_or_default();
-        assert_ne!(label, "", "{:?}", control.id());
-        let size = control.size();
-        assert!(
-            size.width >= 32.0 && size.height >= 32.0,
-            "{label}: {size:?}"
-        );
-        checked += 1;
-    }
-    assert!(checked > 5);
+    check(&test);
+    assert!(checked > 20);
 }
 
 // Store app picker

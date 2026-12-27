@@ -78,14 +78,6 @@ pub enum IconCacheError {
         source: std::io::Error,
     },
 
-    /// Failed to clear entire cache directory
-    #[error("Failed to clear icon cache directory at {path}")]
-    CacheClearFailed {
-        path: PathBuf,
-        #[source]
-        source: std::io::Error,
-    },
-
     /// Failed to calculate cache statistics
     #[error("Failed to calculate cache statistics for {path}")]
     CacheStatsFailed {

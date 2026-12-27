@@ -55,6 +55,14 @@ fn reason(error: &EasyHdrError) -> String {
         .map_or_else(|| error.to_string(), ToString::to_string)
 }
 
+/// What to tell the user about a change that applies, but that is not on the disk
+fn not_saved(error: &EasyHdrError) -> String {
+    format!(
+        "The change could not be saved, and is lost when EasyHDR exits: {}",
+        reason(error)
+    )
+}
+
 /// Turn `action` into a window callback without the window keeping itself alive
 fn with_window<F: Fn(&MainWindow) + 'static>(
     window: &MainWindow,

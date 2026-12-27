@@ -191,6 +191,11 @@ export component StoreAppPickerDialog inherits DialogFrame {
         list-keys := FocusScope {
             enabled: root.loaded && StoreAppPicker.choosable-count > 0;
             focus-on-click: false;
+            // Tells screen readers which row the keys are on
+            accessible-role: AccessibleRole.list;
+            accessible-label: "Installed apps";
+            accessible-item-count: StoreAppPicker.shown.length;
+            accessible-delegate-focus: root.current-row;
 
             function go-to(row: int) {
                 root.current-row = max(0, min(StoreAppPicker.choosable-count - 1, row));
@@ -222,11 +227,12 @@ export component StoreAppPickerDialog inherits DialogFrame {
                 x: Theme.margin - Theme.space-m;
                 width: parent.width - 2 * self.x;
                 visible: root.loaded;
-                accessible-label: "Installed apps";
+                accessible-role: none;
 
                 for app[index] in StoreAppPicker.shown: StoreAppRow {
                     app: app;
                     focused: list-keys.has-focus && index == root.current-row;
+                    accessible-item-index: index;
                     toggle => {
                         root.current-row = index;
                         StoreAppPicker.toggle(app.package-family-name);
@@ -241,17 +247,19 @@ export component StoreAppPickerDialog inherits DialogFrame {
         padding-right: Theme.margin;
         spacing: Theme.space-m;
 
-        if StoreAppPicker.selected-count == 0: ActionButton {
-            kind: ButtonKind.quiet;
-            text: "Select all";
-            enabled: root.loaded && StoreAppPicker.choosable-count > 0;
-            clicked => { StoreAppPicker.select-shown(); }
-        }
+        ActionButton {
+            property <bool> clears: StoreAppPicker.selected-count > 0;
 
-        if StoreAppPicker.selected-count > 0: ActionButton {
             kind: ButtonKind.quiet;
-            text: "Clear selection";
-            clicked => { StoreAppPicker.clear-selection(); }
+            text: self.clears ? "Clear selection" : "Select all";
+            enabled: self.clears || (root.loaded && StoreAppPicker.choosable-count > 0);
+            clicked => {
+                if self.clears {
+                    StoreAppPicker.clear-selection();
+                } else {
+                    StoreAppPicker.select-shown();
+                }
+            }
         }
 
         Rectangle { horizontal-stretch: 1; }

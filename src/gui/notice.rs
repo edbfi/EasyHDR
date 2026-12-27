@@ -20,8 +20,8 @@ pub(super) fn show_error(window: &MainWindow, text: &str) {
 }
 
 /// Show a message with an "Undo" button
-pub(super) fn offer_undo(window: &MainWindow, text: &str) {
-    set(window, text, false, true);
+pub(super) fn offer_undo(window: &MainWindow, text: &str, is_error: bool) {
+    set(window, text, is_error, true);
 }
 
 pub(super) fn dismiss(window: &MainWindow) {

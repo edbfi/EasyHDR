@@ -87,6 +87,7 @@ impl Visibility {
         }
         // Hidden by its minimize button, it would come back minimized
         window.window().set_minimized(false);
+        platform::bring_to_front(&window);
         window.window().request_redraw();
     }
 

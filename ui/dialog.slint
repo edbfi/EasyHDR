@@ -12,6 +12,9 @@ export component DialogFrame inherits Rectangle {
 
     background: Theme.scrim;
 
+    // For dialogs without a control to start with. Screen readers then say the title.
+    public function take-focus() { start.focus(); }
+
     // Swallows clicks and scrolling
     TouchArea {
         scroll-event(event) => { accept }
@@ -30,6 +33,11 @@ export component DialogFrame inherits Rectangle {
 
         accessible-role: groupbox;
         accessible-label: root.title;
+
+        start := FocusScope {
+            focus-on-click: false;
+            focus-on-tab-navigation: false;
+        }
 
         VerticalLayout {
             padding-top: 18px;

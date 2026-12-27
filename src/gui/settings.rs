@@ -1,6 +1,6 @@
 //! Settings dialog, which applies every change at once
 
-use super::{SharedController, platform, read_config, reason, with_window};
+use super::{SharedController, not_saved, platform, read_config, reason, with_window};
 use crate::{IconReload, MainWindow, PreferenceValues, Preferences, UpdateState, Updates};
 use easyhdr::config::{ConfigManager, UserPreferences};
 use easyhdr::error::Result;
@@ -58,13 +58,7 @@ fn apply(window: &MainWindow, controller: &SharedController) {
 
     if let Err(e) = save(controller, &values) {
         warn!("Failed to save settings: {e}");
-        show_error(
-            window,
-            &format!(
-                "The change could not be saved, and is lost when EasyHDR exits: {}",
-                reason(&e)
-            ),
-        );
+        show_error(window, &not_saved(&e));
     }
 }
 

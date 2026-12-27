@@ -1,7 +1,6 @@
-//! Makes the native title bar part of the window: in its color, and without the name and the icon,
-//! which the window shows right below
+//! What Slint does not offer for the native window
 
-#![expect(unsafe_code, reason = "Windows FFI for the title bar")]
+#![expect(unsafe_code, reason = "Windows FFI for the native window")]
 
 use crate::MainWindow;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -14,31 +13,28 @@ use windows::Win32::UI::Controls::{
     SetWindowThemeAttribute, WTA_NONCLIENT, WTA_OPTIONS, WTNCA_NODRAWCAPTION, WTNCA_NODRAWICON,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    ICON_BIG, ICON_SMALL, SendMessageW, WM_GETICON, WM_SETICON,
+    ICON_BIG, ICON_SMALL, SendMessageW, SetForegroundWindow, WM_GETICON, WM_SETICON,
 };
 
-/// Returns whether there is a native window already.
+/// Make the native title bar part of the window: in its color, and without the name and the icon,
+/// which the window shows right below.
 ///
-/// Its title and icon stay, for the taskbar and Alt+Tab. Windows 10 cannot change the color.
+/// Returns whether there is a native window already. Its title and icon stay, for the taskbar and Alt+Tab. Windows 10 cannot change the color.
 #[expect(
     clippy::cast_possible_truncation,
     reason = "The structures are a few bytes long"
 )]
 pub fn style_title_bar(window: &MainWindow, color: Color) -> bool {
-    let handle = window.window().window_handle();
-    let Ok(RawWindowHandle::Win32(handle)) = handle.window_handle().map(|handle| handle.as_raw())
-    else {
+    let Some(window) = native_window(window) else {
         return false;
     };
-    let window = HWND(handle.hwnd.get() as *mut c_void);
 
     let hidden = WTNCA_NODRAWCAPTION | WTNCA_NODRAWICON;
     let options = WTA_OPTIONS {
         dwFlags: hidden,
         dwMask: hidden,
     };
-    // SAFETY: the window exists, because Slint gave out its handle on this thread, which owns it.
-    // The pointer and the size describe a live `WTA_OPTIONS`, which this attribute takes.
+    // SAFETY: the window exists, see `native_window`. The pointer and the size describe a live `WTA_OPTIONS`, which this attribute takes.
     let without_name = unsafe {
         SetWindowThemeAttribute(
             window,
@@ -72,6 +68,27 @@ pub fn style_title_bar(window: &MainWindow, color: Color) -> bool {
         }
     }
     true
+}
+
+/// Put the window in front of all others. Windows only allows that right after the user clicked
+/// something of `EasyHDR`, such as the tray icon.
+pub fn bring_to_front(window: &MainWindow) {
+    if let Some(window) = native_window(window) {
+        // SAFETY: the window exists, see `native_window`.
+        let is_in_front = unsafe { SetForegroundWindow(window) };
+        if !is_in_front.as_bool() {
+            debug!("Windows did not let the window come to the front");
+        }
+    }
+}
+
+/// The window that Slint created on this thread, which owns it, if it exists already
+fn native_window(window: &MainWindow) -> Option<HWND> {
+    let handle = window.window().window_handle();
+    match handle.window_handle().ok()?.as_raw() {
+        RawWindowHandle::Win32(handle) => Some(HWND(handle.hwnd.get() as *mut c_void)),
+        _ => None,
+    }
 }
 
 /// Windows 11 draws the small icon of a window in its title bar in spite of `WTNCA_NODRAWICON`.

@@ -120,6 +120,13 @@ impl HdrSwitch {
         true
     }
 
+    /// Switch HDR off now if that is still to come, because there will be no later.
+    pub fn finish(&mut self) {
+        if self.pending.take_if(|pending| !pending.enable).is_some() {
+            self.switch(false, 0);
+        }
+    }
+
     /// Bring HDR into the wanted state on every display, scheduling a retry if that fails.
     ///
     /// Reads the real state first: the state monitor may have missed a change, and display IDs

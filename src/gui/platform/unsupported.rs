@@ -23,7 +23,9 @@ pub fn show_toast(_title: &str, _message: &str) {}
 
 pub fn show_long_toast(_title: &str, _message: &str) {}
 
-pub fn open_url(_url: &str) {}
+pub fn open_url(_url: &str) -> Result<()> {
+    Err(unsupported())
+}
 
 pub fn installed_store_apps() -> Result<Vec<InstalledStoreApp>> {
     Err(unsupported())
@@ -40,6 +42,8 @@ pub fn check_for_updates(_checker: &UpdateChecker) -> Result<UpdateCheckResult> 
 pub fn style_title_bar(_window: &MainWindow, _color: Color) -> bool {
     true
 }
+
+pub fn bring_to_front(_window: &MainWindow) {}
 
 pub fn exit() {
     std::process::exit(0);

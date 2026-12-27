@@ -1,5 +1,5 @@
 use super::InstalledStoreApp;
-use easyhdr::error::Result;
+use easyhdr::error::{EasyHdrError, Result};
 use easyhdr::utils::{AutoStartManager, UpdateCheckResult, UpdateChecker};
 use easyhdr::uwp::{self, UwpPackageInfo};
 use std::path::PathBuf;
@@ -40,20 +40,14 @@ fn toast(title: &str, message: &str, duration: Duration) {
 }
 
 /// Open `url` in the default browser
-pub fn open_url(url: &str) {
-    if let Err(e) = open::that(url) {
-        warn!("Failed to open {url}: {e}");
-    }
+pub fn open_url(url: &str) -> Result<()> {
+    open::that(url).map_err(|e| EasyHdrError::ConfigError(Box::new(e)))
 }
 
 /// Store apps of the current user. Reading their icons takes a while.
-///
-/// Leaves out packages without a logo. They have no entry in the Start menu either: these are
-/// parts of Windows, codecs and language packs, two thirds of all packages.
 pub fn installed_store_apps() -> Result<Vec<InstalledStoreApp>> {
     Ok(uwp::enumerate_packages()?
         .into_iter()
-        .filter(|package| package.logo_stream.is_some())
         .map(store_app)
         .collect())
 }

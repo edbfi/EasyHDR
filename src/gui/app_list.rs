@@ -1,6 +1,8 @@
 //! List of monitored applications
 
-use super::{SharedController, icons, notice, platform, read_config, reason, with_window};
+use super::{
+    SharedController, icons, not_saved, notice, platform, read_config, reason, with_window,
+};
 use crate::{AppListItem, Apps, MainWindow, Notice};
 use easyhdr::config::{MonitoredApp, Win32App};
 use easyhdr::error::Result;
@@ -20,11 +22,13 @@ pub(super) fn connect(window: &MainWindow, controller: &SharedController) {
     }));
 
     let shared = controller.clone();
+    let window_weak = window.as_weak();
     apps.on_set_enabled(move |id, enabled| {
-        if let Some(id) = parse_id(&id)
-            && let Err(e) = shared.lock().toggle_app_enabled(id, enabled)
-        {
-            error!("Failed to switch app {id}: {e}");
+        if let (Some(window), Some(id)) = (window_weak.upgrade(), parse_id(&id)) {
+            let saved = shared.lock().toggle_app_enabled(id, enabled);
+            if let Err(e) = saved {
+                notice::show_error(&window, &not_saved(&e));
+            }
         }
     });
 
@@ -44,8 +48,10 @@ pub(super) fn connect(window: &MainWindow, controller: &SharedController) {
     window
         .global::<Notice>()
         .on_undo(with_window(window, move |window| {
-            restore(&shared, removed.take());
-            notice::dismiss(window);
+            match restore(&shared, removed.take()) {
+                Ok(()) => notice::dismiss(window),
+                Err(e) => notice::show_error(window, &not_saved(&e)),
+            }
         }));
 }
 
@@ -104,18 +110,14 @@ pub(super) fn add_apps(
             outcome.already_listed.push(name);
             continue;
         }
-        match controller.lock().add_application(app) {
-            Ok(()) => outcome.added.push(name),
-            Err(e) => {
-                warn!("Failed to add application {name}: {e}");
-                outcome.failed.push(format!("{name}: {}", reason(&e)));
-            }
-        }
+        let saved = controller.lock().add_application(app);
+        outcome.added.push(name);
+        outcome.not_saved = saved.err().map(|e| not_saved(&e));
     }
     info!("Adding applications: {outcome:?}");
 
     if let Some(summary) = outcome.summary() {
-        if outcome.failed.is_empty() {
+        if outcome.failed.is_empty() && outcome.not_saved.is_none() {
             notice::show(window, &summary);
         } else {
             notice::show_error(window, &summary);
@@ -149,18 +151,7 @@ fn remove(
         warn!("App {id} is no longer in the list");
         return;
     };
-    if let Err(e) = controller.lock().remove_application(id) {
-        error!("Failed to remove {app}: {e}");
-        notice::show_error(
-            window,
-            &format!(
-                "{} could not be removed: {}",
-                app.display_name(),
-                reason(&e)
-            ),
-        );
-        return;
-    }
+    let saved = controller.lock().remove_application(id);
 
     if !window.global::<Notice>().get_can_undo() {
         removed.clear();
@@ -170,18 +161,22 @@ fn remove(
         [app] => format!("Removed {}", app.display_name()),
         apps => format!("Removed {} apps", apps.len()),
     };
-    notice::offer_undo(window, &text);
+    match saved {
+        Ok(()) => notice::offer_undo(window, &text, false),
+        Err(e) => notice::offer_undo(window, &format!("{text}\n{}", not_saved(&e)), true),
+    }
 }
 
-fn restore(controller: &SharedController, removed: Vec<MonitoredApp>) {
+/// Fails if the last change could not be saved, because each one saves the whole list
+fn restore(controller: &SharedController, removed: Vec<MonitoredApp>) -> Result<()> {
+    let mut saved = Ok(());
     for app in removed {
         info!("Restoring {app}");
         // Removing an app also deletes its icon from the disk
         icons::save(&app);
-        if let Err(e) = controller.lock().add_application(app) {
-            error!("Failed to restore an application: {e}");
-        }
+        saved = controller.lock().add_application(app);
     }
+    saved
 }
 
 /// Rows are sorted by name, so callbacks identify them by ID rather than by their position.
@@ -209,6 +204,8 @@ struct AddOutcome {
     added: Vec<String>,
     already_listed: Vec<String>,
     failed: Vec<String>,
+    /// Why the list is not on the disk
+    not_saved: Option<String>,
 }
 
 impl AddOutcome {
@@ -232,6 +229,7 @@ impl AddOutcome {
             .into_iter()
             .chain(already_listed)
             .chain(failed)
+            .chain(self.not_saved.clone())
             .collect();
         (!lines.is_empty()).then(|| lines.join("\n"))
     }
@@ -363,6 +361,7 @@ mod tests {
                 added: strings(added),
                 already_listed: strings(already_listed),
                 failed: strings(failed),
+                not_saved: None,
             };
             outcome.summary().unwrap_or_default()
         };

@@ -1,6 +1,8 @@
 //! Version display and update checks
 
-use super::{SharedController, platform, read_config, update_config, with_window};
+use super::{
+    SharedController, platform, read_config, reason, settings, update_config, with_window,
+};
 use crate::{MainWindow, UpdateState, Updates};
 use easyhdr::config::ConfigManager;
 use easyhdr::error::Result;
@@ -36,7 +38,15 @@ pub(super) fn connect(window: &MainWindow, controller: &SharedController) {
         window.global::<Updates>().set_state(UpdateState::Checking);
         check_in_background(window, &controller, Trigger::Button, Duration::ZERO);
     }));
-    updates.on_open_download_page(|| platform::open_url(RELEASES_URL));
+    updates.on_open_download_page(with_window(window, |window| {
+        if let Err(e) = platform::open_url(RELEASES_URL) {
+            warn!("Failed to open the download page: {e}");
+            settings::show_error(
+                window,
+                &format!("{RELEASES_URL} could not be opened: {}", reason(&e)),
+            );
+        }
+    }));
 }
 
 /// Check for updates soon, unless the last check was moments ago
@@ -135,7 +145,11 @@ fn notify(controller: &SharedController, trigger: Trigger, update: &UpdateCheckR
         );
     }
     if open_download_page {
-        Timer::single_shot(BROWSER_DELAY, || platform::open_url(RELEASES_URL));
+        Timer::single_shot(BROWSER_DELAY, || {
+            if let Err(e) = platform::open_url(RELEASES_URL) {
+                warn!("Failed to open the download page: {e}");
+            }
+        });
     }
 }
 

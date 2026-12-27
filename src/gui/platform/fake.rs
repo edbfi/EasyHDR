@@ -101,8 +101,10 @@ pub fn show_long_toast(title: &str, _message: &str) {
     with(|fake| fake.toasts.push(title.to_string()));
 }
 
-pub fn open_url(url: &str) {
+#[expect(clippy::unnecessary_wraps, reason = "opening a page can fail")]
+pub fn open_url(url: &str) -> Result<()> {
     with(|fake| fake.opened_urls.push(url.to_string()));
+    Ok(())
 }
 
 pub fn installed_store_apps() -> Result<Vec<InstalledStoreApp>> {
@@ -135,6 +137,8 @@ pub fn style_title_bar(_window: &MainWindow, color: Color) -> bool {
     with(|fake| fake.title_bar = Some(color));
     true
 }
+
+pub fn bring_to_front(_window: &MainWindow) {}
 
 pub fn exit() {
     with(|fake| fake.exited = true);

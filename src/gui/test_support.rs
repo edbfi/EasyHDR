@@ -170,6 +170,15 @@ impl TestApp {
         path
     }
 
+    /// Make every attempt to save the configuration fail
+    pub fn block_saving(&self) {
+        let directory = self.dir.path().join("EasyHDR");
+        if directory.exists() {
+            std::fs::remove_dir_all(&directory).unwrap();
+        }
+        std::fs::write(directory, "").unwrap();
+    }
+
     /// The configuration as it is on the disk
     #[expect(
         clippy::unused_self,

@@ -4,8 +4,6 @@ import { ActionButton, RowText, SwitchRow } from "controls.slint";
 import { DialogFrame } from "dialog.slint";
 import { IconReload, Preferences, Updates, UpdateState } from "state.slint";
 
-
-
 // Something that can be done, with the result below its name
 component ActionRow inherits HorizontalLayout {
     in property <string> text;
@@ -54,7 +52,10 @@ export component SettingsDialog inherits DialogFrame {
     title: "Settings";
     panel-height: 530px;
 
-    init => { Preferences.opened(); }
+    init => {
+        Preferences.opened();
+        root.take-focus();
+    }
 
     Rectangle {
         vertical-stretch: 1;
