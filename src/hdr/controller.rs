@@ -22,6 +22,87 @@ use crate::error::EasyHdrError;
 #[cfg(windows)]
 use tracing::error;
 
+/// The HDR operations the application controller depends on.
+///
+/// Keeping them behind a trait lets the start/stop logic be tested without switching the
+/// HDR mode of the machine running the tests.
+pub trait HdrControl: Send {
+    /// Re-enumerate the displays and return how many of them support HDR.
+    fn refresh(&mut self) -> Result<usize>;
+
+    /// Number of HDR-capable displays found by the last enumeration.
+    fn hdr_capable_count(&self) -> usize;
+
+    /// Whether HDR is currently active on any HDR-capable display.
+    fn is_hdr_active(&self) -> bool;
+
+    /// Switch HDR on every HDR-capable display.
+    ///
+    /// Succeeds if at least one display was switched; fails if there was none to switch or
+    /// all of them rejected the change.
+    fn set_hdr(&mut self, enable: bool) -> Result<()>;
+}
+
+impl HdrControl for HdrController {
+    fn refresh(&mut self) -> Result<usize> {
+        self.enumerate_displays()?;
+        Ok(self.hdr_capable_count())
+    }
+
+    fn hdr_capable_count(&self) -> usize {
+        self.display_cache.iter().filter(|d| d.supports_hdr).count()
+    }
+
+    fn is_hdr_active(&self) -> bool {
+        self.detect_current_hdr_state()
+    }
+
+    fn set_hdr(&mut self, enable: bool) -> Result<()> {
+        // Adapter LUIDs and target IDs change when a driver restarts or a display is
+        // reconnected, so the ones cached at startup may no longer address anything.
+        if let Err(e) = self.enumerate_displays() {
+            tracing::warn!("Failed to refresh displays, using the last known ones: {e}");
+        }
+
+        let results = self.set_hdr_global(enable)?;
+        if results.iter().any(|(_, result)| result.is_ok()) {
+            return Ok(());
+        }
+        Err(results
+            .into_iter()
+            .find_map(|(_, result)| result.err())
+            .unwrap_or(crate::error::EasyHdrError::HdrNotSupported))
+    }
+}
+
+/// `HdrControl` without any displays: every switch succeeds and touches no hardware.
+///
+/// **For test use only.**
+#[doc(hidden)]
+#[derive(Debug, Default)]
+pub struct NullHdrControl {
+    active: bool,
+}
+
+impl HdrControl for NullHdrControl {
+    fn refresh(&mut self) -> Result<usize> {
+        Ok(1)
+    }
+
+    fn hdr_capable_count(&self) -> usize {
+        1
+    }
+
+    fn is_hdr_active(&self) -> bool {
+        self.active
+    }
+
+    fn set_hdr(&mut self, enable: bool) -> Result<()> {
+        self.active = enable;
+        Ok(())
+    }
+}
+
 /// Represents a display target
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct DisplayTarget {
@@ -70,20 +151,6 @@ impl HdrController {
         controller.enumerate_displays()?;
 
         Ok(controller)
-    }
-
-    /// Create a mock HDR controller for testing
-    ///
-    /// Returns a minimal `HdrController` with empty display cache.
-    /// **For test use only** - does not call Windows APIs.
-    #[doc(hidden)]
-    pub fn new_mock() -> Result<Self> {
-        Ok(Self {
-            // Mock as Windows 11 (most common target)
-            windows_version: WindowsVersion::Windows11,
-            // Empty display cache - profiling test doesn't exercise HDR operations
-            display_cache: SmallVec::new(),
-        })
     }
 
     /// Get a reference to the display cache
@@ -777,6 +844,9 @@ impl HdrController {
 mod tests {
     use super::*;
 
+    /// Held by tests that switch HDR, because they all share the machine's real displays.
+    static DISPLAYS: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
+
     #[test]
     fn test_hdr_controller_creation() {
         let controller = HdrController::new();
@@ -944,6 +1014,7 @@ mod tests {
     #[test]
     #[cfg(windows)]
     fn test_set_hdr_state() {
+        let _displays = DISPLAYS.lock();
         // This test verifies that set_hdr_state can be called without errors
         // Note: This test may modify the actual HDR state of the display
         let controller = HdrController::new().expect("Failed to create controller");
@@ -994,6 +1065,7 @@ mod tests {
     #[test]
     #[cfg(windows)]
     fn test_set_hdr_global() {
+        let _displays = DISPLAYS.lock();
         // This test verifies that set_hdr_global can be called without errors
         // Note: This test may modify the actual HDR state of all displays
         let controller = HdrController::new().expect("Failed to create controller");
@@ -1116,6 +1188,7 @@ mod tests {
 
     #[test]
     fn test_set_hdr_global_partial_success() {
+        let _displays = DISPLAYS.lock();
         // This test verifies that set_hdr_global handles partial success scenarios
         // by returning results for each display
         let controller = HdrController::new().expect("Failed to create controller");
@@ -1291,6 +1364,7 @@ mod tests {
 
     #[test]
     fn test_error_handling_continues_operation() {
+        let _displays = DISPLAYS.lock();
         // This test verifies that errors in HDR control don't crash the application
         let controller = HdrController::new().expect("Failed to create controller");
 
@@ -1381,6 +1455,7 @@ mod tests {
 
     #[test]
     fn test_hdr_control_skips_unsupported_displays() {
+        let _displays = DISPLAYS.lock();
         // This test verifies that set_hdr_global skips displays that don't support HDR
         let controller = HdrController::new().expect("Failed to create controller");
 
@@ -1415,6 +1490,7 @@ mod tests {
     #[test]
     #[cfg(windows)]
     fn test_hdr_state_toggle_timing() {
+        let _displays = DISPLAYS.lock();
         // This test verifies that HDR toggle completes within acceptable time (100-300ms target)
         let controller = HdrController::new().expect("Failed to create controller");
 

@@ -412,9 +412,9 @@ unsafe extern "system" fn window_proc(
                             *count -= 1;
                             debug!("HDR state still unchanged, {} rechecks remaining", *count);
                         } else {
-                            // Max rechecks reached - stop timer
-                            warn!(
-                                "HDR state not updated after {} rechecks ({}ms total) - possible driver issue or false WM_DISPLAYCHANGE",
+                            // Expected: most setting changes have nothing to do with HDR
+                            debug!(
+                                "HDR state unchanged after {} rechecks ({}ms total)",
                                 MAX_RECHECK_COUNT,
                                 MAX_RECHECK_COUNT * RECHECK_INTERVAL_MS
                             );

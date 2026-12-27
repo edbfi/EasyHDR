@@ -65,34 +65,31 @@ impl ConfigManager {
                     "Failed to parse configuration from {:?}, using defaults: {}",
                     config_path, e
                 );
+                // The next save overwrites the file, so keep what the user had
+                let backup_path = config_path.with_extension("json.bak");
+                match std::fs::copy(&config_path, &backup_path) {
+                    Ok(_) => warn!("Kept the unreadable configuration as {:?}", backup_path),
+                    Err(e) => error!("Failed to back up the configuration: {}", e),
+                }
                 AppConfig::default()
             }
         };
 
-        if let Err(e) = Self::restore_icons_from_cache(&mut config) {
-            warn!(
-                "Failed to restore icons from cache: {}. Continuing without cached icons.",
-                e
-            );
-        }
+        Self::restore_icons_from_cache(&mut config);
 
         Self::regenerate_missing_icons(&mut config);
 
         Ok(config)
     }
 
-    /// Restore icons from disk cache in parallel.
-    #[expect(
-        clippy::unnecessary_wraps,
-        reason = "Returns Result<()> for API consistency with other ConfigManager methods and to allow future error propagation. Current implementation uses graceful degradation where all errors are logged but don't prevent startup."
-    )]
-    fn restore_icons_from_cache(config: &mut AppConfig) -> Result<()> {
+    /// Restore icons that are not loaded from the disk cache, in parallel.
+    pub fn restore_icons_from_cache(config: &mut AppConfig) {
         use crate::config::models::MonitoredApp;
         use rayon::prelude::*;
 
         if config.monitored_apps.is_empty() {
             tracing::debug!("No monitored apps to restore icons for");
-            return Ok(());
+            return;
         }
 
         // Initialize icon cache
@@ -104,7 +101,7 @@ impl ConfigManager {
                     "Failed to initialize icon cache: {}. Icons will not be restored.",
                     e
                 );
-                return Ok(()); // Graceful degradation
+                return; // Graceful degradation
             }
         };
 
@@ -116,6 +113,7 @@ impl ConfigManager {
         let icons: Vec<(uuid::Uuid, Vec<u8>)> = config
             .monitored_apps
             .par_iter()
+            .filter(|app| app.icon_data().is_none())
             .filter_map(|app| {
                 let source_path = match app {
                     MonitoredApp::Win32(win32) => Some(win32.exe_path.as_path()),
@@ -164,8 +162,6 @@ impl ConfigManager {
         } else {
             tracing::debug!("No cached icons were restored (cache miss or errors)");
         }
-
-        Ok(())
     }
 
     /// Re-extract icons for apps that failed to load from cache.
@@ -223,7 +219,14 @@ impl ConfigManager {
         };
 
         #[cfg(windows)]
-        let uwp_packages = {
+        let uwp_icon_missing = config
+            .monitored_apps
+            .iter()
+            .any(|app| matches!(app, MonitoredApp::Uwp(uwp) if uwp.icon_data.is_none()));
+
+        // Enumerating takes hundreds of milliseconds, so only do it if needed
+        #[cfg(windows)]
+        let uwp_packages = if uwp_icon_missing {
             match uwp::enumerate_packages() {
                 Ok(packages) => Some(packages),
                 Err(e) => {
@@ -234,6 +237,8 @@ impl ConfigManager {
                     None
                 }
             }
+        } else {
+            None
         };
 
         let mut regenerated_count = 0;

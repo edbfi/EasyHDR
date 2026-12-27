@@ -416,7 +416,7 @@ fn initialize_components(
 
     info!("Sending initial state to populate GUI");
     {
-        let controller_guard = app_controller_handle.lock();
+        let mut controller_guard = app_controller_handle.lock();
         controller_guard.send_initial_state();
     }
 
