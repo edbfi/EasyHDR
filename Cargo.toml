@@ -42,6 +42,7 @@ spin_on = { path = "compat/spin_on" }
 name = "easyhdr"
 path = "src/main.rs"
 bench = false  # Disable libtest benchmark harness to allow Criterion args (--save-baseline, etc.)
+doc = false  # The library in crates/core has the same name, and its docs would be overwritten
 
 [dependencies]
 # Everything but the window: configuration, monitoring and HDR control. It builds without Slint,
