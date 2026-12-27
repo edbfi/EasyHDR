@@ -15,7 +15,7 @@ pub struct FakeDisplay {
     pub active: bool,
     /// Reject switches
     pub failing: bool,
-    /// Fail to report the state
+    /// Fail to report the state and to switch, like a display whose driver does not answer
     pub unreadable: bool,
     pub disconnected: bool,
 }
@@ -64,7 +64,7 @@ impl HdrControl for FakeHdr {
     fn set_hdr(&mut self, enable: bool) -> Result<()> {
         let mut result = Ok(());
         for display in self.0.lock().iter_mut().filter(|d| !d.disconnected) {
-            if display.failing {
+            if display.failing || display.unreadable {
                 result = Err(rejected());
             } else {
                 display.active = enable;

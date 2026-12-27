@@ -161,7 +161,12 @@ impl HdrSwitch {
             return Err(EasyHdrError::HdrNotSupported);
         }
         let wanted = if enable { capable } else { 0 };
-        if self.hdr.hdr_active_count()? == wanted {
+        // If one display cannot be read, the others still have to be switched
+        if self
+            .hdr
+            .hdr_active_count()
+            .is_ok_and(|active| active == wanted)
+        {
             debug!("HDR is already {}", on_or_off(enable));
             return Ok(());
         }
@@ -239,5 +244,17 @@ mod tests {
         assert!(!switch.run_pending(Instant::now(), true), "too early");
         assert!(switch.run_pending(Instant::now() + RETRY_DELAY, true));
         assert!(switch.is_on());
+    }
+
+    #[test]
+    fn an_unreadable_display_does_not_keep_the_others_from_switching() {
+        let hdr = FakeHdr::default();
+        hdr.0.lock()[0].unreadable = true;
+        let mut switch = HdrSwitch::new(Box::new(hdr.clone()));
+
+        switch.enable();
+        assert_eq!(hdr.active(), [false, true]);
+        switch.disable(Instant::now() + DISABLE_DEBOUNCE);
+        assert_eq!(hdr.active(), [false, false]);
     }
 }

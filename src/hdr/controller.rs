@@ -216,7 +216,7 @@ mod tests {
         #[test]
         fn unknown_display_is_an_error() {
             let _displays = DISPLAYS.lock();
-            let controller = HdrController::new().expect("displays can be enumerated");
+            let mut controller = HdrController::new().expect("displays can be enumerated");
             let unknown = DisplayId {
                 adapter_low: u32::MAX,
                 adapter_high: -1,
@@ -225,6 +225,12 @@ mod tests {
 
             assert!(controller.is_hdr_enabled(unknown).is_err());
             assert!(!controller.supports_hdr(unknown));
+            // A display that was HDR-capable a moment ago does not disappear
+            controller.displays.push(DisplayTarget {
+                id: unknown,
+                supports_hdr: true,
+            });
+            assert!(controller.supports_hdr(unknown));
             assert!(controller.switch(unknown, true).is_err());
         }
 
