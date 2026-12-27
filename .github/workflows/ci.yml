@@ -30,6 +30,7 @@ jobs:
         env: { TOKEN: "${{ github.token }}" }
         run: |
           $login = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes("x-access-token:$env:TOKEN"))
+          Write-Output "::add-mask::$login"
           git init -q .
           foreach ($wait in 5, 20, 0) {
             git -c "http.extraheader=AUTHORIZATION: basic $login" fetch -q --depth=1 "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY" $env:GITHUB_SHA
@@ -133,9 +134,9 @@ jobs:
       # Advisories run off-PR (audit job): a new RustSec advisory must not turn unrelated PRs red.
       - run: cargo deny --locked --workspace check bans licenses sources
       - run: cargo check --locked --manifest-path fuzz/Cargo.toml
-  # The executable exactly as release.yml builds it, on main only: full LTO takes minutes, even with
-  # the dependencies cached. release.yml builds and smoke-tests it again, without a cache, before it
-  # publishes.
+  # The executable exactly as release.yml builds it, but not for PRs: full LTO takes minutes, even
+  # with the dependencies cached. release.yml builds and smoke-tests it again, without a cache,
+  # before it publishes.
   release-smoke:
     if: github.event_name != 'pull_request'
     runs-on: windows-latest
