@@ -78,11 +78,11 @@ repos:
         pass_filenames: false
         files: (\.rs$|^Cargo\.(toml|lock)$|^rust-toolchain\.toml$|^ui/.*\.slint$|^assets/.*\.ico$)
 
-      # Push-stage: library tests on Windows; check-only on non-Windows hosts.
+      # Push-stage: library and GUI tests on Windows; check-only on non-Windows hosts.
       # Also manual, so CI (Windows) runs it.
       - id: cargo-test
         name: cargo test
-        entry: bash -c 'if [ "$OS" = "Windows_NT" ]; then cargo test --locked --lib; else cargo xwin check --locked --lib --target x86_64-pc-windows-msvc; fi'
+        entry: bash -c 'if [ "$OS" = "Windows_NT" ]; then cargo test --locked --lib --bins; else cargo xwin check --locked --lib --target x86_64-pc-windows-msvc; fi'
         language: system
         pass_filenames: false
         stages: [pre-push, manual]
