@@ -825,7 +825,7 @@ version = "0.20.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "edd44d82755fb9210fb10d9daf8dd7e522da0efe1d5f263cffc5db07725663ff"
 dependencies = [
- "smallvec 1.16.7",
+ "smallvec",
  "target-lexicon",
 ]
 
@@ -1401,7 +1401,6 @@ dependencies = [
  "serde_json",
  "slint",
  "slint-build",
- "smallvec 2.0.0",
  "tauri-winrt-notification",
  "tempfile",
  "thiserror 2.0.24",
@@ -1577,7 +1576,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "79c3c892f121fff406e5dd6b28c1b30096b95111c30701a899d4f2b18da6d1bd"
 dependencies = [
  "displaydoc",
- "smallvec 1.16.7",
+ "smallvec",
  "writeable",
 ]
 
@@ -1646,7 +1645,7 @@ dependencies = [
  "parlance",
  "read-fonts",
  "roxmltree",
- "smallvec 1.16.7",
+ "smallvec",
  "windows 0.62.2",
  "windows-core 0.62.2",
  "yeslogic-fontconfig-sys",
@@ -1953,7 +1952,7 @@ dependencies = [
  "glib",
  "libc",
  "pin-project-lite",
- "smallvec 1.16.7",
+ "smallvec",
 ]
 
 [[package]]
@@ -1998,7 +1997,7 @@ dependencies = [
  "gobject-sys",
  "libc",
  "memchr",
- "smallvec 1.16.7",
+ "smallvec",
 ]
 
 [[package]]
@@ -2204,7 +2203,7 @@ dependencies = [
  "bitflags 2.13.2",
  "bytemuck",
  "read-fonts",
- "smallvec 1.16.7",
+ "smallvec",
 ]
 
 [[package]]
@@ -2317,7 +2316,7 @@ dependencies = [
  "httparse",
  "itoa",
  "pin-project-lite",
- "smallvec 1.16.7",
+ "smallvec",
  "tokio",
  "want",
 ]
@@ -2772,7 +2771,7 @@ dependencies = [
  "icu_normalizer_data",
  "icu_properties",
  "icu_provider",
- "smallvec 1.16.7",
+ "smallvec",
  "zerovec",
 ]
 
@@ -2850,7 +2849,7 @@ dependencies = [
  "icu_provider",
  "icu_segmenter_data",
  "potential_utf",
- "smallvec 1.16.7",
+ "smallvec",
  "utf8_iter",
  "zerovec",
 ]
@@ -2868,7 +2867,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3b0875f23caa03898994f6ddc501886a45c7d3d62d04d2d90788d47be1b1e4de"
 dependencies = [
  "idna_adapter",
- "smallvec 1.16.7",
+ "smallvec",
  "utf8_iter",
 ]
 
@@ -3130,7 +3129,7 @@ dependencies = [
  "arrayvec",
  "euclid",
  "polycool",
- "smallvec 1.16.7",
+ "smallvec",
 ]
 
 [[package]]
@@ -4107,7 +4106,7 @@ dependencies = [
  "cfg-if",
  "libc",
  "redox_syscall 0.5.18",
- "smallvec 1.16.7",
+ "smallvec",
  "windows-link 0.2.1",
 ]
 
@@ -4119,7 +4118,7 @@ checksum = "9cfff060068cc18aa7815010fcaf80c68c7fb9e85fc7f5c0f9bf142c21d19826"
 dependencies = [
  "libc",
  "redox_syscall 0.9.4",
- "smallvec 1.16.7",
+ "smallvec",
  "windows-link 0.2.1",
 ]
 
@@ -4143,7 +4142,7 @@ dependencies = [
  "linebender_resource_handle",
  "parlance",
  "parley_engine",
- "smallvec 1.16.7",
+ "smallvec",
 ]
 
 [[package]]
@@ -5352,12 +5351,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a45c9b37f353e2af7d6d19bee9af91fb0c46dec0cdf92fa014e882ee916cb56b"
 
 [[package]]
-name = "smallvec"
-version = "2.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "67e30a71d94fb456138fe66a47afec4a944113e0ae911e6f58237c089ed39915"
-
-[[package]]
 name = "smithay-client-toolkit"
 version = "0.19.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6097,7 +6090,7 @@ dependencies = [
  "once_cell",
  "regex-automata",
  "sharded-slab",
- "smallvec 1.16.7",
+ "smallvec",
  "thread_local",
  "tracing",
  "tracing-core",
@@ -6448,7 +6441,7 @@ dependencies = [
  "downcast-rs",
  "rustix 1.1.5",
  "scoped-tls",
- "smallvec 1.16.7",
+ "smallvec",
  "wayland-sys",
 ]
 
@@ -6641,7 +6634,7 @@ dependencies = [
  "portable-atomic",
  "profiling",
  "raw-window-handle",
- "smallvec 1.16.7",
+ "smallvec",
  "static_assertions",
  "wgpu-core",
  "wgpu-hal",
@@ -6672,7 +6665,7 @@ dependencies = [
  "profiling",
  "raw-window-handle",
  "rustc-hash 1.1.0",
- "smallvec 1.16.7",
+ "smallvec",
  "thiserror 2.0.24",
  "wgpu-core-deps-apple",
  "wgpu-core-deps-windows-linux-android",
@@ -6737,7 +6730,7 @@ dependencies = [
  "raw-window-handle",
  "raw-window-metal",
  "renderdoc-sys",
- "smallvec 1.16.7",
+ "smallvec",
  "static_assertions",
  "thiserror 2.0.24",
  "wgpu-naga-bridge",

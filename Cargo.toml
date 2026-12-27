@@ -58,7 +58,6 @@ tracing-appender = "0.2"
 
 # Concurrency
 parking_lot = "0.13"
-smallvec = "2"
 rayon = "1.11"  # Parallel iterator processing for icon cache loading
 
 # Image processing (for icon cache PNG encoding/decoding)

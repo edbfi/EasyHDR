@@ -22,10 +22,31 @@ use windows::Win32::Devices::Display::{
     DisplayConfigGetDeviceInfo, DisplayConfigSetDeviceInfo, GetDisplayConfigBufferSizes,
     QDC_ONLY_ACTIVE_PATHS, QueryDisplayConfig,
 };
-use windows::Win32::Foundation::{LUID, WIN32_ERROR};
+use windows::Win32::Foundation::{ERROR_INSUFFICIENT_BUFFER, LUID, WIN32_ERROR};
 
 /// List the displays that are part of the desktop.
 pub fn active_displays() -> Result<Vec<DisplayId>> {
+    let (result, paths) = loop {
+        let (result, paths) = query_active_paths()?;
+        // Displays were connected between the two calls
+        if result != ERROR_INSUFFICIENT_BUFFER {
+            break (result, paths);
+        }
+    };
+    check("QueryDisplayConfig", result)?;
+
+    Ok(paths
+        .iter()
+        .map(|path| DisplayId {
+            adapter_low: path.targetInfo.adapterId.LowPart,
+            adapter_high: path.targetInfo.adapterId.HighPart,
+            target: path.targetInfo.id,
+        })
+        .collect())
+}
+
+/// Ask for the number of active paths and then for the paths themselves.
+fn query_active_paths() -> Result<(WIN32_ERROR, Vec<DISPLAYCONFIG_PATH_INFO>)> {
     let mut path_count = 0;
     let mut mode_count = 0;
     // SAFETY: both pointers refer to live local variables.
@@ -51,19 +72,9 @@ pub fn active_displays() -> Result<Vec<DisplayId>> {
             None,
         )
     };
-    check("QueryDisplayConfig", result)?;
-
-    // A display can disappear between the two calls
+    // A display can also disappear between the two calls
     paths.truncate(path_count as usize);
-
-    Ok(paths
-        .iter()
-        .map(|path| DisplayId {
-            adapter_low: path.targetInfo.adapterId.LowPart,
-            adapter_high: path.targetInfo.adapterId.HighPart,
-            target: path.targetInfo.id,
-        })
-        .collect())
+    Ok((result, paths))
 }
 
 /// Read whether a display supports HDR and whether it is on.
