@@ -15,9 +15,7 @@ component UpdateIndicator inherits HorizontalLayout {
         : Updates.state == UpdateState.ready ? "Restart to update"
         : !root.has-moon && Updates.updated-to != "" ? "Updated to " + Updates.updated-to
         : "";
-    property <string> detail: Updates.has-failed ? Updates.problem
-        : Updates.state == UpdateState.available ? "Version " + Updates.latest-version + " is available"
-        : Updates.state == UpdateState.ready ? "Version " + Updates.latest-version + " is ready"
+    property <string> detail: Updates.awaits-user != "" ? Updates.awaits-user
         : root.action != "" ? "See what is new"
         : "";
 

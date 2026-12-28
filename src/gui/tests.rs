@@ -17,6 +17,8 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 const SECOND: Duration = Duration::from_secs(1);
+/// The tabs of the settings
+const TABS: [&str; 3] = ["General", "Notifications", "Updates"];
 
 fn listed(test: &TestApp) -> Vec<String> {
     let list = test.global::<Apps>().get_list();
@@ -340,8 +342,10 @@ fn every_setting_applies_and_is_saved_at_once() {
         "Start hidden in the tray",
         "Minimize to the tray",
         "Keep running in the tray when I close the window",
+        "Notifications",
         "Notify me when HDR switches on or off",
         "Notify me about updates",
+        "Updates",
         "Install updates automatically",
     ] {
         test.click(label);
@@ -394,10 +398,80 @@ fn starting_with_windows_is_taken_back_if_it_cannot_be_saved() {
 }
 
 #[test]
+fn an_error_shows_on_every_tab() {
+    let mut test = TestApp::new(vec![]);
+    test.click("Settings");
+    platform::refuse_auto_start(Some("Access is denied"));
+    test.click("Start when I sign in to Windows");
+    platform::refuse_auto_start(None);
+    let error = test.global::<Preferences>().get_error();
+    assert_ne!(error, "");
+    for tab in TABS {
+        test.click(tab);
+        assert!(test.shows(&error), "{tab}");
+    }
+}
+
+#[test]
+fn the_tabs_can_be_operated_with_the_keyboard() {
+    let mut test = TestApp::new(vec![]);
+    let setting = "Notify me when HDR switches on or off";
+    test.click("Settings");
+    assert!(test.is_selected("General"));
+
+    test.press(Key::Tab);
+    for (key, tab) in [
+        (Key::LeftArrow, "General"),
+        (Key::RightArrow, "Notifications"),
+        (Key::RightArrow, "Updates"),
+        (Key::RightArrow, "Updates"),
+        (Key::Home, "General"),
+        (Key::End, "Updates"),
+        (Key::LeftArrow, "Notifications"),
+    ] {
+        test.press(key);
+        let selected: Vec<_> = TABS.into_iter().filter(|t| test.is_selected(t)).collect();
+        assert_eq!(selected, [tab]);
+    }
+
+    // The tabs are a single stop on the way to the page
+    assert!(test.is_checked(setting));
+    test.press(Key::Tab);
+    test.press(Key::Space);
+    assert!(!test.is_checked(setting));
+    // The arrow keys belong to the tabs only while those have the focus
+    test.press(Key::RightArrow);
+    assert!(test.is_selected("Notifications"));
+}
+
+/// The control that has the focus goes away with its page.
+#[test]
+fn the_keyboard_keeps_working_after_a_click_on_a_tab() {
+    let mut test = TestApp::new(vec![]);
+    test.click("Settings");
+    test.press(Key::Tab);
+    test.press(Key::Tab);
+    test.click("Notifications");
+    test.press(Key::RightArrow);
+    assert!(test.is_selected("Updates"));
+    test.press(Key::Escape);
+    assert!(test.find("Close").is_none());
+}
+
+#[test]
+fn the_settings_open_on_the_first_tab() {
+    let mut test = TestApp::new(vec![]);
+    test.click("Settings");
+    test.click("Updates");
+    test.click("Close");
+    test.click("Settings");
+    assert!(test.is_selected("General"));
+}
+
+#[test]
 fn reloading_icons_shows_that_it_is_running() {
     let mut test = TestApp::new(vec![]);
     test.click("Settings");
-    test.scroll_down();
     test.click("Reload icons");
     assert!(!test.is_enabled("Reload icons"));
     assert!(test.shows("Reading the icons of your apps…"));
@@ -471,7 +545,24 @@ fn dialogs_fit_the_smallest_window() {
         assert!(is_inside(&test, label), "{label}");
     }
     test.click("Settings");
-    assert!(is_inside(&test, "Close"));
+    let close = test.control("Close").absolute_position();
+    // Every page is there without scrolling
+    for (tab, last) in [
+        ("General", "Reload icons"),
+        ("Notifications", "Notify me about updates"),
+        ("Updates", "Install updates automatically"),
+    ] {
+        test.click(tab);
+        if tab == "General" {
+            test.click(last);
+        }
+        for label in TABS.into_iter().chain([last, "Close"]) {
+            assert!(is_inside(&test, label), "{label} on {tab}");
+        }
+        let control = test.control(last);
+        assert!(control.absolute_position().y + control.size().height <= close.y);
+        assert_eq!(test.control("Close").absolute_position(), close, "{tab}");
+    }
     test.press(Key::Escape);
     open_picker(&mut test);
     for label in ["Search", "Photos", "Select all", "Cancel", "Add"] {
@@ -497,7 +588,10 @@ fn controls_have_a_name_and_are_large_enough() {
         }
     };
     test.click("Settings");
-    check(&test);
+    for tab in TABS {
+        test.click(tab);
+        check(&test);
+    }
     test.press(Key::Escape);
     open_picker(&mut test);
     check(&test);
@@ -765,6 +859,7 @@ fn the_brand_bar_leads_through_an_update() {
 fn the_settings_lead_through_an_update() {
     let mut test = TestApp::new(vec![]);
     test.click("Settings");
+    test.click("Updates");
     test.click("Check for updates");
     assert_eq!(test.commands(), [Command::Check]);
     test.update(UpdateStatus::Checking);
@@ -784,6 +879,34 @@ fn the_settings_lead_through_an_update() {
     test.update(failed(UpdateError::Corrupt(String::new())));
     test.click("Try again");
     assert_eq!(test.commands(), [Command::Download, Command::Download]);
+}
+
+#[test]
+fn an_update_that_waits_for_the_user_shows_on_the_other_tabs() {
+    let mut test = TestApp::new(vec![]);
+    test.click("Settings");
+    let note = |test: &TestApp| -> String {
+        let description = test.control("Updates").accessible_description();
+        description.unwrap_or_default().into()
+    };
+    let stopped = "The download stopped. Is this PC online?";
+    for (status, expected) in [
+        (UpdateStatus::Checking, ""),
+        (downloading(64), ""),
+        (ready(), "Version 9.8.7 is ready"),
+        (installing(), ""),
+        (failed(offline()), stopped),
+        (UpdateStatus::UpToDate, ""),
+        (
+            UpdateStatus::Available { version: version() },
+            "Version 9.8.7 is available",
+        ),
+    ] {
+        test.update(status);
+        assert_eq!(note(&test), expected);
+        // The dot
+        assert_eq!(test.shows(expected), !expected.is_empty(), "{expected}");
+    }
 }
 
 #[test]
@@ -859,10 +982,12 @@ fn the_answer_to_an_update_check_is_gone_the_next_time() {
         ),
     ] {
         test.click("Settings");
+        test.click("Updates");
         test.update(answer);
         assert!(test.shows(text));
         test.press(Key::Escape);
         test.click("Settings");
+        test.click("Updates");
         assert!(!test.shows(text));
         test.press(Key::Escape);
     }

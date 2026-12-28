@@ -301,3 +301,32 @@ export component SwitchRow {
         }
     }
 }
+
+// Something that can be done, with the result below its name
+export component ActionRow inherits HorizontalLayout {
+    in property <string> text;
+    in property <string> hint;
+    in property <string> action;
+    in property <bool> enabled: true;
+    callback clicked;
+
+    min-height: 40px;
+    padding-left: Theme.space-m;
+    padding-right: Theme.space-m;
+    spacing: Theme.space-l;
+
+    RowText {
+        text: root.text;
+        hint: root.hint;
+    }
+
+    VerticalLayout {
+        alignment: center;
+
+        ActionButton {
+            text: root.action;
+            enabled: root.enabled;
+            clicked => { root.clicked(); }
+        }
+    }
+}
