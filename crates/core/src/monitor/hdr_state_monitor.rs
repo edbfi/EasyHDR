@@ -91,7 +91,7 @@ impl HdrStateMonitor {
         thread::spawn(move || {
             #[cfg(windows)]
             match window::run(self) {
-                Ok(()) => warn!("HDR state monitor stopped"),
+                Ok(()) => tracing::error!("HDR state monitor stopped"),
                 Err(e) => tracing::error!("HDR state monitor failed: {e}"),
             }
             #[cfg(not(windows))]

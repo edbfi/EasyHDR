@@ -23,6 +23,7 @@ use std::thread;
 use time::macros::format_description;
 use tracing::{error, warn};
 use tracing_subscriber::EnvFilter;
+use tracing_subscriber::filter::ParseError;
 use tracing_subscriber::fmt::time::LocalTime;
 
 /// Dependencies only log errors. Their warnings are meant for developers, such as the one about
@@ -36,14 +37,7 @@ const DEFAULT_FILTER: &str = "error,easyhdr=info";
 ///
 /// Only one process may use `log_dir` at a time.
 pub fn init_logging(log_dir: &Path) {
-    let requested = EnvFilter::try_from_default_env();
-    // It is also an error if the variable is not set
-    let mistake = requested
-        .as_ref()
-        .err()
-        .filter(|_| env::var_os(EnvFilter::DEFAULT_ENV).is_some())
-        .map(ToString::to_string);
-
+    let (filter, mistake) = filter();
     // The offset tells the time zone, and which of two equal times came first when the clocks
     // are set back
     let time = LocalTime::new(format_description!(
@@ -51,18 +45,33 @@ pub fn init_logging(log_dir: &Path) {
          [offset_hour sign:mandatory]:[offset_minute]"
     ));
     let result = tracing_subscriber::fmt()
-        .with_env_filter(requested.unwrap_or_else(|_| EnvFilter::new(DEFAULT_FILTER)))
+        .with_env_filter(filter)
         .with_timer(time)
         .with_ansi(false)
         .with_writer(Mutex::new(RotatingFile::new(log_dir)))
+        // Reporting a failed write can panic, and the panic hook would wait for the writer forever
+        .log_internal_errors(false)
         .try_init();
-    if let Err(e) = result {
-        eprintln!("Failed to set up logging: {e}");
+    if result.is_err() {
+        // Something else has set up logging already
+        return;
     }
 
     log_panics();
     if let Some(e) = mistake {
         warn!("Using the default log levels, because RUST_LOG is invalid: {e}");
+    }
+}
+
+/// What to log, and what is wrong with `RUST_LOG` if that cannot be used.
+fn filter() -> (EnvFilter, Option<ParseError>) {
+    let default = || EnvFilter::new(DEFAULT_FILTER);
+    match env::var(EnvFilter::DEFAULT_ENV) {
+        Ok(levels) if !levels.is_empty() => match EnvFilter::try_new(levels) {
+            Ok(filter) => (filter, None),
+            Err(e) => (default(), Some(e)),
+        },
+        _ => (default(), None),
     }
 }
 
@@ -73,10 +82,10 @@ fn log_panics() {
         let thread = thread::current();
         let name = thread.name().unwrap_or("unnamed");
         let message = panic.payload_as_str().unwrap_or("unknown reason");
-        // There always is one at the moment
-        if let Some(location) = panic.location() {
-            error!("Panic in thread '{name}' at {location}: {message}");
-        }
+        let place = panic
+            .location()
+            .map_or_else(|| "an unknown place".to_string(), ToString::to_string);
+        error!("Panic in thread '{name}' at {place}: {message}");
         default_hook(panic);
     }));
 }

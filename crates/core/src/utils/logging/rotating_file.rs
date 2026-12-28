@@ -57,19 +57,20 @@ impl RotatingFile {
 
     /// Turn `app.log` into the newest of the old logs, and start a new one.
     ///
-    /// What matters most is that the log goes on and stays small, so an old log that cannot be
-    /// moved gets lost.
+    /// The old logs only move once the full one is out of the way. If that fails, the next write
+    /// tries it again, and must not push out one of them each time.
     fn rotate(&self) -> io::Result<OpenLog> {
-        for age in (1..MAX_OLD_LOGS).rev() {
+        let current = self.current_path();
+        let full = self.old_path(0);
+        if fs::rename(&current, &full).is_err() {
+            // A program that shows the log can prevent that, but not this
+            fs::copy(&current, &full)?;
+            File::create(&current)?;
+        }
+        for age in (0..MAX_OLD_LOGS).rev() {
             // Also fails for logs that do not exist yet
             let _ = fs::rename(self.old_path(age), self.old_path(age + 1));
         }
-        let path = self.current_path();
-        if fs::rename(&path, self.old_path(1)).is_err() {
-            // A program that shows the log can prevent that, but not this
-            let _ = fs::copy(&path, self.old_path(1));
-        }
-        File::create(path)?;
         self.open()
     }
 
@@ -80,6 +81,7 @@ impl RotatingFile {
         };
         let length = lines.len() as u64;
         if log.bytes > 0 && log.bytes + length > self.max_bytes {
+            drop(log);
             log = self.rotate()?;
         }
         log.file.write_all(lines)?;
@@ -113,6 +115,11 @@ mod tests {
         }
     }
 
+    /// In one piece, as the subscriber does
+    fn write_line(log: &mut RotatingFile, number: u8) -> io::Result<()> {
+        log.write_all(format!("line {number:03}\n").as_bytes())
+    }
+
     fn read(directory: &Path, name: &str) -> String {
         fs::read_to_string(directory.join(name)).unwrap()
     }
@@ -122,7 +129,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut log = small_log(dir.path());
         for number in 1..=25 {
-            writeln!(log, "line {number:03}").unwrap();
+            write_line(&mut log, number).unwrap();
         }
 
         assert_eq!(read(dir.path(), "app.log"), "line 025\n");
@@ -135,7 +142,7 @@ mod tests {
     fn a_restart_continues_the_log() {
         let dir = tempfile::tempdir().unwrap();
         for number in 1..=3 {
-            writeln!(small_log(dir.path()), "line {number:03}").unwrap();
+            write_line(&mut small_log(dir.path()), number).unwrap();
         }
 
         assert_eq!(read(dir.path(), "app.log.1"), "line 001\nline 002\n");
@@ -148,11 +155,28 @@ mod tests {
         let blocked = dir.path().join("EasyHDR");
         fs::write(&blocked, "").unwrap();
         let mut log = small_log(&blocked);
-        assert!(writeln!(log, "lost").is_err());
+        assert!(write_line(&mut log, 1).is_err());
 
         fs::remove_file(&blocked).unwrap();
-        writeln!(log, "kept").unwrap();
-        assert_eq!(read(&blocked, "app.log"), "kept\n");
+        write_line(&mut log, 2).unwrap();
+        assert_eq!(read(&blocked, "app.log"), "line 002\n");
+    }
+
+    #[test]
+    fn failed_rotations_do_not_push_out_the_old_logs() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut log = small_log(dir.path());
+        for number in 1..=4 {
+            write_line(&mut log, number).unwrap();
+        }
+        // In the way of the full log
+        fs::create_dir(dir.path().join("app.log.0")).unwrap();
+        for number in 5..=15 {
+            assert!(write_line(&mut log, number).is_err());
+        }
+
+        assert_eq!(read(dir.path(), "app.log.1"), "line 001\nline 002\n");
+        assert_eq!(read(dir.path(), "app.log"), "line 003\nline 004\n");
     }
 
     /// As some editors and `Get-Content -Wait` do
@@ -164,14 +188,14 @@ mod tests {
 
         let dir = tempfile::tempdir().unwrap();
         let mut log = small_log(dir.path());
-        writeln!(log, "line 001").unwrap();
-        writeln!(log, "line 002").unwrap();
+        write_line(&mut log, 1).unwrap();
+        write_line(&mut log, 2).unwrap();
         let _reader = OpenOptions::new()
             .read(true)
             .share_mode(FILE_SHARE_READ_WRITE)
             .open(dir.path().join("app.log"))
             .unwrap();
-        writeln!(log, "line 003").unwrap();
+        write_line(&mut log, 3).unwrap();
 
         assert_eq!(read(dir.path(), "app.log.1"), "line 001\nline 002\n");
         assert_eq!(read(dir.path(), "app.log"), "line 003\n");

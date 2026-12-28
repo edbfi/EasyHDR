@@ -61,7 +61,7 @@ EasyHDR logs what it does, and why it switched HDR or did not, to `%APPDATA%\Eas
 For a more detailed log, exit EasyHDR from its tray icon and start it from PowerShell:
 
 ```powershell
-$env:RUST_LOG = "easyhdr=debug"
+$env:RUST_LOG = "error,easyhdr=debug"
 & "C:\path\to\easyhdr.exe"
 ```
 

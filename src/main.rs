@@ -181,7 +181,10 @@ fn log_displays(controller: &HdrController) {
             match controller.is_hdr_enabled(target.id) {
                 Ok(true) => "HDR is on".to_string(),
                 Ok(false) => "HDR is off".to_string(),
-                Err(e) => format!("supports HDR, but does not tell whether it is on: {e}"),
+                Err(e) => {
+                    warn!("Failed to read the HDR state of {}: {e}", target.name);
+                    "supports HDR".to_string()
+                }
             }
         } else {
             "does not support HDR".to_string()

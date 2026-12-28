@@ -1,7 +1,7 @@
 //! Time from launch to window, to watch the target of 200 ms.
 
 use std::time::{Duration, Instant};
-use tracing::{debug, info};
+use tracing::debug;
 
 const TARGET: Duration = Duration::from_millis(200);
 
@@ -72,6 +72,6 @@ impl StartupProfiler {
     /// Log the time since the start.
     pub fn log_total(&self) {
         let total = self.app_start.elapsed();
-        info!("Startup took {total:.0?}, the target is {TARGET:?}");
+        debug!("Startup took {total:.2?}, the target is {TARGET:?}");
     }
 }

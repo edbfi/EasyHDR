@@ -108,7 +108,7 @@ impl WatchList {
 
 fn log_watched(apps: &[AppIdentifier]) {
     if apps.is_empty() {
-        info!("No app is monitored, so nothing switches HDR");
+        info!("No apps are monitored");
     } else {
         let names: Vec<_> = apps.iter().map(ToString::to_string).collect();
         info!("Monitoring {}", names.join(", "));

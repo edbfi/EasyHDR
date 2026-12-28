@@ -22,6 +22,8 @@ pub(super) struct HdrSwitch {
     pending: Option<PendingSwitch>,
     /// Number of displays `EasyHDR` switched to HDR and has not switched back yet
     enabled_displays: usize,
+    /// Whether the last enumeration failed, to log only the first one of several failures
+    refresh_failing: bool,
 }
 
 /// A switch that is due later: after the debounce window or as a retry
@@ -42,6 +44,7 @@ impl HdrSwitch {
             is_on,
             pending: None,
             enabled_displays: 0,
+            refresh_failing: false,
         }
     }
 
@@ -71,6 +74,9 @@ impl HdrSwitch {
 
     /// Switch HDR on now.
     pub fn enable(&mut self) {
+        if self.pending.as_ref().is_some_and(|pending| !pending.enable) {
+            info!("HDR no longer has to be switched off");
+        }
         self.switch(true, SWITCH_RETRIES);
     }
 
@@ -128,6 +134,7 @@ impl HdrSwitch {
         if let Some(connected) = pending.wait_for_more_than {
             self.refresh_displays();
             if self.hdr.hdr_capable_count() <= connected {
+                info!("HDR stays on for the disconnected display(s), because EasyHDR exits");
                 return;
             }
         }
@@ -184,7 +191,10 @@ impl HdrSwitch {
             unreadable: 0,
         };
         if self.hdr.hdr_activity() == reached {
-            info!("HDR is already {}", on_or_off(enable));
+            info!(
+                "HDR is already {} for every connected display",
+                on_or_off(enable)
+            );
             return Ok(());
         }
 
@@ -220,7 +230,11 @@ impl HdrSwitch {
 
     /// Re-enumerate the displays, keeping the last known ones if that fails.
     pub fn refresh_displays(&mut self) {
-        if let Err(e) = self.hdr.refresh() {
+        let result = self.hdr.refresh();
+        let failed_before = std::mem::replace(&mut self.refresh_failing, result.is_err());
+        if let Err(e) = result
+            && !failed_before
+        {
             warn!("Failed to refresh displays, using the last known ones: {e}");
         }
     }
