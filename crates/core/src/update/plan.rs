@@ -151,7 +151,9 @@ impl Plan {
         let status = offer.status();
         match offer {
             Offer::Announced { since, .. } => {
-                info!("Its executable is not there yet");
+                if is_news || by_user {
+                    info!("Its executable is not there yet");
+                }
                 self.schedule.check_for_package(*since, now);
             }
             _ => self.schedule.check_as_usual(now),
