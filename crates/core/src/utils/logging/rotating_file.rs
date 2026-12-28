@@ -20,6 +20,8 @@ pub(super) struct RotatingFile {
     directory: PathBuf,
     max_bytes: u64,
     current: Option<OpenLog>,
+    /// Whether to leave the files alone
+    is_paused: bool,
 }
 
 struct OpenLog {
@@ -34,7 +36,14 @@ impl RotatingFile {
             directory: directory.to_path_buf(),
             max_bytes: MAX_BYTES,
             current: None,
+            is_paused: false,
         }
+    }
+
+    /// Ignore what is written, and keep no file open meanwhile.
+    pub fn set_paused(&mut self, is_paused: bool) {
+        self.is_paused = is_paused;
+        self.current = None;
     }
 
     fn current_path(&self) -> PathBuf {
@@ -84,6 +93,9 @@ impl RotatingFile {
     }
 
     fn append(&mut self, lines: &[u8]) -> io::Result<()> {
+        if self.is_paused {
+            return Ok(());
+        }
         let mut log = match self.current.take() {
             Some(log) => log,
             None => self.open()?,
@@ -131,6 +143,25 @@ mod tests {
 
     fn read(directory: &Path, name: &str) -> String {
         fs::read_to_string(directory.join(name)).unwrap()
+    }
+
+    #[test]
+    fn a_paused_log_belongs_to_another_process() {
+        let dir = tempfile::tempdir().unwrap();
+        let [mut log, mut other] = [small_log(dir.path()), small_log(dir.path())];
+        write_line(&mut log, 1).unwrap();
+        log.set_paused(true);
+        write_line(&mut log, 2).unwrap();
+        for number in 3..=4 {
+            write_line(&mut other, number).unwrap();
+        }
+        drop(other);
+
+        // Not to the file that was open before, which is an old one now
+        log.set_paused(false);
+        write_line(&mut log, 6).unwrap();
+        assert_eq!(read(dir.path(), "app.log.1"), "line 001\nline 003\n");
+        assert_eq!(read(dir.path(), "app.log"), "line 004\nline 006\n");
     }
 
     #[test]

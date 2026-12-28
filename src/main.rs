@@ -27,12 +27,14 @@ use easyhdr::{
     icons::IconStore,
     library::AppLibrary,
     monitor::{HdrStateMonitor, ProcessMonitor},
+    update::{self, Installation, Launch, ReleaseFeed, Start, Updater, UpdaterHandle},
     utils::{
         self, autostart, memory_profiler,
         startup_profiler::{StartupPhase, StartupProfiler},
     },
 };
-use gui::GuiController;
+use gui::{Ending, GuiController};
+use semver::Version;
 use std::sync::{Arc, mpsc};
 use tracing::{debug, error, info, warn};
 
@@ -44,10 +46,25 @@ const MIN_WINDOWS_BUILD: u32 = 19044;
 
 /// Initializes `EasyHDR` and runs the application event loop.
 fn main() -> Result<()> {
+    // Before anything that a running instance would notice, such as a new log file
+    update::answer_probe(env!("CARGO_PKG_VERSION"));
+
     let mut profiler = StartupProfiler::start();
 
+    let installation = Installation::of_this_process().unwrap_or_else(|e| {
+        show_error_and_exit(&format!(
+            "Failed to find the program file of EasyHDR:\n\n{e}"
+        ))
+    });
+    let launch = Launch::of_this_process(installation);
+
     // Before anything else that a second instance could interfere with, such as the log
-    let _single_instance_guard = utils::SingleInstanceGuard::new().unwrap_or_else(|e| {
+    let _single_instance_guard = if launch.is_handed_over() {
+        utils::SingleInstanceGuard::join()
+    } else {
+        utils::SingleInstanceGuard::new()
+    }
+    .unwrap_or_else(|e| {
         show_error_and_exit(&match e {
             EasyHdrError::AlreadyRunning => format!(
                 "{e}.\n\n\
@@ -68,11 +85,25 @@ fn main() -> Result<()> {
     );
 
     // Without a console, nobody sees what `main` returns
-    run(&dirs, profiler).inspect_err(|e| error!("EasyHDR ends because of an error: {e:#}"))
+    run(&dirs, &launch, profiler).inspect_err(|e| error!("EasyHDR ends because of an error: {e:#}"))
 }
 
-/// Runs the application until the user exits.
-fn run(dirs: &AppDirs, mut profiler: StartupProfiler) -> Result<()> {
+/// Runs the application until the user exits or another version takes over.
+fn run(dirs: &AppDirs, launch: &Launch, mut profiler: StartupProfiler) -> Result<()> {
+    let version = Version::parse(env!("CARGO_PKG_VERSION")).expect("Cargo versions are semver");
+    let start = launch.begin(&version);
+    if start == Start::GivenUp {
+        return Ok(());
+    }
+    // The old version waits for this one, and comes back if it ends. A dialog would be in the way.
+    let is_supervised = launch.is_handed_over() && start == Start::Updated;
+    let show_error_and_exit = |message: &str| {
+        if is_supervised {
+            std::process::exit(1);
+        }
+        show_error_and_exit(message)
+    };
+
     if let Err(e) = verify_windows_version() {
         error!("Windows version check failed: {e:#}");
         show_error_and_exit(&format!(
@@ -102,7 +133,13 @@ fn run(dirs: &AppDirs, mut profiler: StartupProfiler) -> Result<()> {
         warn!("Failed to update the auto-start entry: {e}");
     }
 
-    let components = initialize_components(config, icons, &mut profiler);
+    let updates = PendingUpdates {
+        feed: ReleaseFeed::of_easyhdr(&version),
+        installation: launch.installation().clone(),
+        version,
+        start,
+    };
+    let components = initialize_components(config, icons, updates, &mut profiler);
     let (process_monitor, library, gui_controller) = components.unwrap_or_else(|e| {
         error!("Failed to initialize components: {e:#}");
         let message = e
@@ -118,12 +155,16 @@ fn run(dirs: &AppDirs, mut profiler: StartupProfiler) -> Result<()> {
 
     // scripts/smoke-windows.ps1 waits for this message
     info!("Starting GUI event loop");
-    gui_controller
-        .run()
+    let ending = gui_controller
+        .run(launch.shows_window())
         .context("GUI event loop terminated with error")?;
 
     memory_profiler::log_usage(library.icons.usage());
     info!("EasyHDR shutting down");
+    if let Ending::Restart { shows_window } = ending {
+        // Has to be the last thing, because the log and the settings belong to the new version now
+        update::hand_over(launch.installation(), shows_window);
+    }
     Ok(())
 }
 
@@ -143,11 +184,20 @@ fn verify_windows_version() -> Result<()> {
     Ok(())
 }
 
+/// What the updater needs to know about this start
+struct PendingUpdates {
+    version: Version,
+    feed: ReleaseFeed,
+    installation: Installation,
+    start: Start,
+}
+
 /// Creates and connects all components, and starts the background threads other than the process
 /// monitor.
 fn initialize_components(
     config: ConfigStore,
     icons: IconStore,
+    updates: PendingUpdates,
     profiler: &mut StartupProfiler,
 ) -> Result<(ProcessMonitor, Arc<AppLibrary>, GuiController)> {
     let displays = HdrController::new().context("Failed to create HDR controller")?;
@@ -166,13 +216,27 @@ fn initialize_components(
 
     let library = Arc::new(AppLibrary::new(config, icons, process_monitor.watch_list()));
     let controller = ControllerHandle::new(event_sender);
-    let (gui_controller, send_state) = GuiController::new(Arc::clone(&library), controller)
-        .context("Failed to create GUI controller")?;
+    let (command_sender, commands) = mpsc::channel();
+    let (gui_controller, sinks) = GuiController::new(
+        Arc::clone(&library),
+        controller,
+        UpdaterHandle::new(command_sender),
+    )
+    .context("Failed to create GUI controller")?;
     profiler.record_phase(StartupPhase::GuiControllerInit);
 
-    AppController::new(Box::new(hdr), send_state).spawn(events);
+    AppController::new(Box::new(hdr), sinks.state).spawn(events);
     profiler.record_phase(StartupPhase::AppControllerInit);
     hdr_state_monitor.start();
+    Updater::new(
+        updates.version,
+        Arc::clone(&library),
+        updates.feed,
+        updates.installation,
+        updates.start,
+        sinks.update_status,
+    )
+    .spawn(commands);
 
     Ok((process_monitor, library, gui_controller))
 }

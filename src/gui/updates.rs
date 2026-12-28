@@ -1,229 +1,298 @@
-//! Version display and update checks
+//! Shows how far an update is, and passes on what the user wants to do about it
 
-use super::{SharedLibrary, platform, settings, with_window};
+use super::exit::Exit;
+use super::{SharedLibrary, notice, platform, settings, with_window};
 use crate::{MainWindow, UpdateState, Updates};
-use easyhdr::error::Result;
-use easyhdr::utils::{UpdateCheckResult, UpdateChecker};
-use semver::Version;
-use slint::{ComponentHandle, Timer};
-use std::thread;
+use easyhdr::update::{Command, UpdateError, UpdateStatus, UpdaterHandle};
+use slint::ComponentHandle;
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::sync::mpsc;
 use std::time::Duration;
-use tracing::{info, warn};
+use tracing::warn;
 
 const RELEASES_URL: &str = "https://github.com/edbfi/EasyHDR/releases";
-/// Between automatic checks, for users who restart the app often
-const MIN_CHECK_INTERVAL_SECS: u64 = 60;
-/// Lets the window finish loading before the automatic check
-const STARTUP_CHECK_DELAY: Duration = Duration::from_secs(2);
-/// Gives the user a moment to see the notification before the browser covers it
-const BROWSER_DELAY: Duration = Duration::from_secs(1);
+const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Trigger {
-    /// Says nothing unless there is an update
-    Startup,
-    Button,
-}
-
-pub(super) fn connect(window: &MainWindow, library: &SharedLibrary) {
-    let updates = window.global::<Updates>();
-    updates.set_version(env!("CARGO_PKG_VERSION").into());
-    updates.set_build_id(env!("GIT_COMMIT_SHA").into());
-
-    let library = library.clone();
-    updates.on_check(with_window(window, move |window| {
-        settings::show_error(window, "");
-        window.global::<Updates>().set_state(UpdateState::Checking);
-        check_in_background(window, &library, Trigger::Button, Duration::ZERO);
-    }));
-    updates.on_open_download_page(with_window(window, |window| {
-        settings::show_error(window, "");
-        if let Err(e) = platform::open_url(RELEASES_URL) {
-            warn!("Failed to open the download page: {e}");
-            settings::show_error(
-                window,
-                &format!("{RELEASES_URL} could not be opened: {}", e.reason()),
-            );
-        }
-    }));
-}
-
-/// Check for updates soon, unless the last check was moments ago
-pub(super) fn check_after_startup(window: &MainWindow, library: &SharedLibrary) {
-    let last_check = library.read(|config| config.preferences.last_update_check_time);
-    if checker().should_check(last_check) {
-        check_in_background(window, library, Trigger::Startup, STARTUP_CHECK_DELAY);
-    } else {
-        info!("Skipping the automatic update check, the last one was moments ago");
-    }
-}
-
-fn checker() -> UpdateChecker {
-    let version = Version::parse(env!("CARGO_PKG_VERSION")).expect("Cargo versions are semver");
-    UpdateChecker::new("edbfi", "EasyHDR", version, MIN_CHECK_INTERVAL_SECS)
-}
-
-fn check_in_background(
+/// Create the channel for the statuses of the updater. The sending half also wakes up the event
+/// loop, and never blocks.
+pub(super) fn channel(
     window: &MainWindow,
-    library: &SharedLibrary,
-    trigger: Trigger,
-    delay: Duration,
+) -> (
+    impl Fn(UpdateStatus) + Send + 'static + use<>,
+    mpsc::Receiver<UpdateStatus>,
 ) {
+    let (sender, receiver) = mpsc::channel();
     let window = window.as_weak();
-    let library = library.clone();
-    thread::spawn(move || {
-        thread::sleep(delay);
-        let result = platform::check_for_updates(&checker());
-        // `Weak::upgrade` returns `None` off the GUI thread
-        let reported =
-            window.upgrade_in_event_loop(move |window| report(&window, &library, trigger, result));
-        if let Err(e) = reported {
-            warn!("Failed to report the update check: {e}");
+    let send = move |status| {
+        if sender.send(status).is_err() {
+            // The window is gone, and the process is about to end
+            return;
         }
-    });
+        let announced =
+            window.upgrade_in_event_loop(|window| window.invoke_update_statuses_arrived());
+        if let Err(e) = announced {
+            // It is shown together with the next one
+            warn!("Failed to announce the status of an update to the GUI: {e}");
+        }
+    };
+    (send, receiver)
 }
 
-fn report(
+pub(super) fn connect(
     window: &MainWindow,
     library: &SharedLibrary,
-    trigger: Trigger,
-    result: Result<UpdateCheckResult>,
+    updater: &UpdaterHandle,
+    exit: &Rc<Exit>,
+    statuses: mpsc::Receiver<UpdateStatus>,
 ) {
-    let result = result
-        .inspect_err(|e| warn!("Update check failed: {e}"))
-        .ok();
-    record_check(library, result.as_ref());
+    let shown = window.global::<Updates>();
+    shown.set_version(VERSION.into());
+    shown.set_build_id(env!("GIT_COMMIT_SHA").into());
 
-    let updates = window.global::<Updates>();
-    let update = result.as_ref().filter(|result| result.update_available);
-    if let Some(update) = update {
-        updates.set_latest_version(update.latest_version.to_string().into());
-        updates.set_state(UpdateState::Available);
-        notify(library, trigger, update);
-    } else if trigger == Trigger::Button {
-        updates.set_state(if result.is_some() {
-            UpdateState::UpToDate
-        } else {
-            UpdateState::Failed
-        });
-    }
-}
+    let tell = |command| {
+        let updater = updater.clone();
+        with_window(window, move |window| {
+            settings::show_error(window, "");
+            updater.send(command);
+        })
+    };
+    shown.on_check(tell(Command::Check));
+    shown.on_download(tell(Command::Download));
+    let install = tell(Command::Install);
+    shown.on_install(with_window(window, move |window| {
+        // At once, because the updater may still be busy with a check
+        window
+            .global::<Updates>()
+            .set_state(UpdateState::Installing);
+        install();
+    }));
+    shown.on_open_download_page(with_window(window, |window| open(window, RELEASES_URL)));
+    shown.on_open_release_notes(with_window(window, |window| {
+        window.global::<Updates>().set_updated_to("".into());
+        open(window, &format!("{RELEASES_URL}/tag/{VERSION}"));
+    }));
 
-/// Remember the check across restarts, failed or not, so that rate limiting works
-fn record_check(library: &SharedLibrary, result: Option<&UpdateCheckResult>) {
-    let saved = library.update_preferences(|preferences| {
-        preferences.last_update_check_time = UpdateChecker::current_timestamp();
-        if let Some(result) = result {
-            preferences.cached_latest_version = result.latest_version.to_string();
+    let view = UpdateView {
+        library: library.clone(),
+        exit: exit.clone(),
+        announced: RefCell::default(),
+    };
+    window.on_update_statuses_arrived(with_window(window, move |window| {
+        for status in statuses.try_iter() {
+            view.show(window, status);
         }
-    });
-    if let Err(e) = saved {
-        warn!("Failed to save update check metadata: {e}");
+    }));
+}
+
+fn open(window: &MainWindow, url: &str) {
+    settings::show_error(window, "");
+    if let Err(e) = platform::open_url(url) {
+        warn!("Failed to open {url}: {e}");
+        // Either of them is in front
+        let problem = format!("{url} could not be opened: {}", e.reason());
+        settings::show_error(window, &problem);
+        notice::show_error(window, &problem);
     }
 }
 
-fn notify(library: &SharedLibrary, trigger: Trigger, update: &UpdateCheckResult) {
-    let (show_notifications, open_download_page) = library.read(|config| {
-        (
-            config.preferences.show_update_notifications,
-            config.preferences.auto_open_release_page,
-        )
-    });
-    if !show_notifications {
-        info!("Update notification suppressed (user preference)");
-        return;
-    }
-    // After a click on the button, the window shows the update
-    if trigger == Trigger::Startup {
-        platform::show_long_toast(
-            &format!("EasyHDR {} is available", update.latest_version),
-            &format!(
-                "You have version {}. The download page is linked in the EasyHDR settings.",
-                update.current_version
-            ),
-        );
-    }
-    if open_download_page {
-        Timer::single_shot(BROWSER_DELAY, || {
-            if let Err(e) = platform::open_url(RELEASES_URL) {
-                warn!("Failed to open the download page: {e}");
+struct UpdateView {
+    library: SharedLibrary,
+    exit: Rc<Exit>,
+    /// The version of the last notification: one is enough for each
+    announced: RefCell<String>,
+}
+
+impl UpdateView {
+    fn show(&self, window: &MainWindow, status: UpdateStatus) {
+        let updates = window.global::<Updates>();
+        // Only a check by the user shows that, and the window then has the answer
+        let is_answer = updates.get_state() == UpdateState::Checking;
+        let set = |state, version: &str| {
+            if updates.get_latest_version() != version && state != UpdateState::Downloading {
+                updates.set_percent(0);
             }
-        });
+            updates.set_latest_version(version.into());
+            updates.set_state(state);
+        };
+
+        // Whatever else comes after "installing" means that nothing was replaced
+        if !matches!(
+            status,
+            UpdateStatus::Installing { .. } | UpdateStatus::Installed
+        ) && self.exit.installation_ended()
+        {
+            return;
+        }
+
+        match status {
+            UpdateStatus::Idle => set(UpdateState::Idle, ""),
+            UpdateStatus::Checking => set(UpdateState::Checking, ""),
+            UpdateStatus::UpToDate => set(UpdateState::UpToDate, ""),
+            UpdateStatus::Announced { version } => {
+                set(UpdateState::Announced, &version.to_string());
+            }
+            UpdateStatus::Available { version } => {
+                let version = version.to_string();
+                set(UpdateState::Available, &version);
+                if !is_answer {
+                    self.announce(&version, "You can download it in the window of EasyHDR.");
+                }
+            }
+            UpdateStatus::Downloading {
+                version,
+                received,
+                total,
+            } => {
+                let progress = Progress::new(received, total);
+                updates.set_percent(progress.percent);
+                updates.set_received_mb(progress.received_mb);
+                updates.set_total_mb(progress.total_mb);
+                set(UpdateState::Downloading, &version.to_string());
+            }
+            UpdateStatus::Ready { version } => set(UpdateState::Ready, &version.to_string()),
+            UpdateStatus::Installing { version } => {
+                set(UpdateState::Installing, &version.to_string());
+                self.exit.installation_began(window);
+            }
+            UpdateStatus::Installed => self.exit.installed(),
+            UpdateStatus::Updated => {
+                updates.set_updated_to(VERSION.into());
+                if !window.window().is_visible() {
+                    self.notify(
+                        "EasyHDR was updated",
+                        &format!("You have version {VERSION} now."),
+                    );
+                }
+            }
+            UpdateStatus::Failed { version, error } => {
+                let version = version.unwrap_or_default();
+                updates.set_problem(describe(&error, &version).into());
+                updates.set_needs_download_page(needs_download_page(&error));
+                set(UpdateState::Failed, &version);
+                if is_answer {
+                    return;
+                }
+                match error {
+                    UpdateError::NotWritable(_) => self.announce(
+                        &version,
+                        "EasyHDR cannot write to its folder, so please download it yourself.",
+                    ),
+                    UpdateError::DoesNotStart(_) if !window.window().is_visible() => self.notify(
+                        &format!("EasyHDR {version} does not start on this PC"),
+                        &format!("You still have version {VERSION}."),
+                    ),
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    fn announce(&self, version: &str, text: &str) {
+        if self.announced.replace(version.to_string()) != version {
+            self.notify(&format!("EasyHDR {version} is available"), text);
+        }
+    }
+
+    fn notify(&self, title: &str, text: &str) {
+        let is_wanted = self
+            .library
+            .read(|config| config.preferences.show_update_notifications);
+        if is_wanted {
+            platform::show_long_toast(title, text);
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct Progress {
+    percent: i32,
+    received_mb: i32,
+    total_mb: i32,
+}
+
+impl Progress {
+    fn new(received: u64, total: u64) -> Self {
+        let int = |number: u64| i32::try_from(number).unwrap_or(i32::MAX);
+        let mb = |bytes: u64| int((bytes + 500_000) / 1_000_000);
+        Self {
+            // Rounded down, so that 100 % means that nothing is missing
+            percent: int(received.saturating_mul(100) / total.max(1)).min(100),
+            received_mb: mb(received),
+            total_mb: mb(total),
+        }
+    }
+}
+
+/// What went wrong, in words for the user. `version` is empty if the check for updates failed.
+fn describe(error: &UpdateError, version: &str) -> String {
+    match error {
+        UpdateError::Connection(_) if version.is_empty() => {
+            "GitHub could not be reached. Is this PC online?".to_string()
+        }
+        UpdateError::Connection(_) => "The download stopped. Is this PC online?".to_string(),
+        UpdateError::RateLimited { wait } => format!(
+            "GitHub takes no more requests from here for now. Try again in {}.",
+            in_words(*wait)
+        ),
+        UpdateError::Response(_) => {
+            "GitHub gave an unexpected answer. Try again later.".to_string()
+        }
+        UpdateError::Corrupt(_) => "The download was damaged, so it was not installed.".to_string(),
+        UpdateError::NotWritable(_) => format!(
+            "EasyHDR cannot write to its folder. Download version {version} yourself, or move \
+             EasyHDR to another folder."
+        ),
+        UpdateError::Storage(e) => format!("The download could not be saved: {e}"),
+        UpdateError::DoesNotStart(_) => format!(
+            "Version {version} does not start on this PC. You still have version {VERSION}."
+        ),
+        UpdateError::Replace(e) => format!("The program could not be replaced: {e}"),
+    }
+}
+
+/// Whether trying again would fail for the same reason
+fn needs_download_page(error: &UpdateError) -> bool {
+    matches!(error, UpdateError::NotWritable(_) | UpdateError::Replace(_))
+}
+
+fn in_words(wait: Duration) -> String {
+    match wait.as_secs().div_ceil(60) {
+        0 | 1 => "a minute".to_string(),
+        minutes @ 2..=90 => format!("{minutes} minutes"),
+        minutes => format!("{} hours", minutes.div_ceil(60)),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::gui::test_support::{TestApp, elapse};
-    use easyhdr::error::EasyHdrError;
-
-    fn found(latest: &str) -> UpdateCheckResult {
-        let current_version = Version::new(0, 1, 0);
-        let latest_version = Version::parse(latest).unwrap();
-        UpdateCheckResult {
-            update_available: latest_version > current_version,
-            current_version,
-            latest_version,
-        }
-    }
-
-    fn failed() -> Result<UpdateCheckResult> {
-        Err(EasyHdrError::UpdateCheck("offline".into()))
-    }
 
     #[test]
-    fn the_automatic_check_is_silent_unless_there_is_an_update() {
-        let test = TestApp::new(vec![]);
-        for result in [Ok(found("0.1.0")), failed()] {
-            report(&test.window, &test.library, Trigger::Startup, result);
-            assert_eq!(test.global::<Updates>().get_state(), UpdateState::Idle);
-        }
-        assert_eq!(platform::toasts(), [""; 0]);
-
-        report(
-            &test.window,
-            &test.library,
-            Trigger::Startup,
-            Ok(found("0.2.0")),
+    fn progress_is_only_complete_at_the_end() {
+        let progress = |received, total| Progress::new(received, total);
+        assert_eq!(progress(0, 26_002_944).percent, 0);
+        assert_eq!(progress(26_002_943, 26_002_944).percent, 99);
+        assert_eq!(
+            progress(26_002_944, 26_002_944),
+            Progress {
+                percent: 100,
+                received_mb: 26,
+                total_mb: 26
+            }
         );
-        assert_eq!(test.global::<Updates>().get_state(), UpdateState::Available);
-        assert_eq!(platform::toasts(), ["EasyHDR 0.2.0 is available"]);
+        assert_eq!(progress(0, 0).percent, 0);
     }
 
     #[test]
-    fn a_check_by_button_answers_in_the_window() {
-        let test = TestApp::new(vec![]);
-        for (result, state) in [
-            (Ok(found("0.1.0")), UpdateState::UpToDate),
-            (failed(), UpdateState::Failed),
-            (Ok(found("0.2.0")), UpdateState::Available),
+    fn waiting_times_are_rounded_up() {
+        for (seconds, words) in [
+            (1, "a minute"),
+            (61, "2 minutes"),
+            (3600, "60 minutes"),
+            (6000, "2 hours"),
         ] {
-            report(&test.window, &test.library, Trigger::Button, result);
-            assert_eq!(test.global::<Updates>().get_state(), state);
-        }
-        assert_eq!(platform::toasts(), [""; 0]);
-    }
-
-    #[test]
-    fn the_download_page_opens_by_itself_only_if_wanted() {
-        let test = TestApp::new(vec![]);
-        for (notifications, open_page, opened) in
-            [(true, false, 0), (false, true, 0), (true, true, 1)]
-        {
-            let saved = test.library.update_preferences(|preferences| {
-                preferences.show_update_notifications = notifications;
-                preferences.auto_open_release_page = open_page;
-            });
-            saved.unwrap();
-            report(
-                &test.window,
-                &test.library,
-                Trigger::Startup,
-                Ok(found("0.2.0")),
-            );
-            elapse(BROWSER_DELAY);
-            assert_eq!(platform::opened_urls().len(), opened);
+            assert_eq!(in_words(Duration::from_secs(seconds)), words);
         }
     }
 }

@@ -1,14 +1,14 @@
-//! Showing the window, hiding it in the tray and exiting
+//! Showing the window and hiding it in the tray
 
+use super::quiet::Quiet;
 use super::window_state::Geometry;
 use super::{SharedLibrary, app_list, icons, platform};
 use crate::MainWindow;
-use easyhdr::controller::ControllerHandle;
 use slint::{CloseRequestResponse, ComponentHandle, PlatformError, Timer, TimerMode, Weak};
 use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
-use tracing::{debug, error, info, warn};
+use tracing::{debug, error, warn};
 
 const WATCH_INTERVAL: Duration = Duration::from_millis(50);
 
@@ -19,8 +19,8 @@ const WATCH_INTERVAL: Duration = Duration::from_millis(50);
 pub(super) struct Visibility {
     window: Weak<MainWindow>,
     library: SharedLibrary,
-    controller: ControllerHandle,
     geometry: Geometry,
+    quiet: Rc<Quiet>,
     watch: Timer,
     was_minimized: Cell<bool>,
     /// Whether the native window has the title bar of `EasyHDR`
@@ -31,14 +31,14 @@ impl Visibility {
     pub(super) fn connect(
         window: &MainWindow,
         library: &SharedLibrary,
-        controller: ControllerHandle,
         geometry: &Geometry,
+        quiet: &Rc<Quiet>,
     ) -> Rc<Self> {
         let visibility = Rc::new(Self {
             window: window.as_weak(),
             library: library.clone(),
-            controller,
             geometry: geometry.clone(),
+            quiet: quiet.clone(),
             watch: Timer::default(),
             was_minimized: Cell::new(false),
             has_title_bar: Cell::new(false),
@@ -46,8 +46,6 @@ impl Visibility {
 
         let this = visibility.clone();
         window.on_open(move || this.open());
-        let this = visibility.clone();
-        window.on_exit(move || this.exit());
         let this = visibility.clone();
         window.on_title_bar_color_changed(move || this.with_window(Self::style_title_bar));
         let this = visibility.clone();
@@ -64,6 +62,7 @@ impl Visibility {
             return Ok(());
         };
         window.show()?;
+        self.quiet.set_window_hidden(false);
         self.style_title_bar(&window);
 
         let this = Rc::downgrade(self);
@@ -77,11 +76,13 @@ impl Visibility {
     }
 
     /// Bring the window back from the tray, or to the front
-    fn open(self: &Rc<Self>) {
+    pub(super) fn open(self: &Rc<Self>) {
         let Some(window) = self.window.upgrade() else {
             return;
         };
         debug!("Opening the window");
+        // Before anything that takes time, so that no update gets in between
+        self.quiet.set_window_hidden(false);
         if !window.window().is_visible() {
             icons::load(&self.library);
             app_list::refresh(&window, &self.library);
@@ -129,29 +130,21 @@ impl Visibility {
         if stays_in_tray {
             self.hide(window);
         } else {
-            self.exit();
+            window.invoke_exit();
         }
     }
 
     /// Hide the window and free its icons, while monitoring continues in the background
-    fn hide(&self, window: &MainWindow) {
+    pub(super) fn hide(&self, window: &MainWindow) {
         debug!("Hiding the window in the tray");
+        // Nobody would see it
+        window.invoke_close_exit_question();
         if let Err(e) = window.hide() {
             warn!("Failed to hide window: {e}");
         }
         self.watch.stop();
+        self.quiet.set_window_hidden(true);
         icons::release(&self.library);
-    }
-
-    /// Save the window position, finish switching HDR off and end the process
-    ///
-    /// The monitor threads loop forever without a shutdown signal, so quitting the event loop
-    /// would not end the process promptly. All other changes are saved as they happen.
-    fn exit(&self) {
-        info!("Exiting");
-        self.geometry.save(&self.library);
-        self.controller.finish();
-        platform::exit();
     }
 
     fn with_window(&self, action: impl FnOnce(&Self, &MainWindow)) {

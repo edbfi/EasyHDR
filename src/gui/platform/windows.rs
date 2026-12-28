@@ -1,6 +1,6 @@
 use super::InstalledStoreApp;
 use easyhdr::error::{EasyHdrError, Result};
-use easyhdr::utils::{UpdateCheckResult, UpdateChecker, autostart};
+use easyhdr::utils::autostart;
 use easyhdr::uwp::{self, UwpPackageInfo};
 use std::path::PathBuf;
 use tauri_winrt_notification::{Duration, Toast};
@@ -69,9 +69,11 @@ pub fn set_auto_start(enabled: bool) -> Result<()> {
     }
 }
 
-/// Ask GitHub for the latest release
-pub fn check_for_updates(checker: &UpdateChecker) -> Result<UpdateCheckResult> {
-    checker.check_for_updates()
+/// Let `main` go on
+pub fn quit_event_loop() {
+    if let Err(e) = slint::quit_event_loop() {
+        warn!("Failed to end the event loop: {e}");
+    }
 }
 
 /// End the process

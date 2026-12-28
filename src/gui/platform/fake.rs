@@ -4,7 +4,6 @@ use super::InstalledStoreApp;
 use crate::MainWindow;
 use easyhdr::error::{EasyHdrError, Result};
 use easyhdr::icons::Icon;
-use easyhdr::utils::{UpdateCheckResult, UpdateChecker};
 use slint::Color;
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -24,6 +23,7 @@ struct Fake {
     tray_status: String,
     title_bar: Option<Color>,
     exited: bool,
+    has_quit_event_loop: bool,
 }
 
 thread_local! {
@@ -32,6 +32,11 @@ thread_local! {
 
 fn with<T>(access: impl FnOnce(&mut Fake) -> T) -> T {
     FAKE.with_borrow_mut(access)
+}
+
+/// Forget everything
+pub fn reset() {
+    with(|fake| *fake = Fake::default());
 }
 
 /// Let the user choose `paths` in the file dialog
@@ -71,6 +76,10 @@ pub fn title_bar() -> Option<Color> {
 
 pub fn has_exited() -> bool {
     with(|fake| fake.exited)
+}
+
+pub fn has_quit_event_loop() -> bool {
+    with(|fake| fake.has_quit_event_loop)
 }
 
 pub struct TrayIcon;
@@ -129,8 +138,8 @@ pub fn set_auto_start(enabled: bool) -> Result<()> {
     Ok(())
 }
 
-pub fn check_for_updates(_checker: &UpdateChecker) -> Result<UpdateCheckResult> {
-    Err(EasyHdrError::UpdateCheck("offline".into()))
+pub fn quit_event_loop() {
+    with(|fake| fake.has_quit_event_loop = true);
 }
 
 /// Like a window that exists from the start

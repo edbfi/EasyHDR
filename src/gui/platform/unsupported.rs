@@ -1,7 +1,6 @@
 use super::InstalledStoreApp;
 use crate::MainWindow;
 use easyhdr::error::{EasyHdrError, Result};
-use easyhdr::utils::{UpdateCheckResult, UpdateChecker};
 use slint::Color;
 use std::path::PathBuf;
 
@@ -35,8 +34,9 @@ pub fn set_auto_start(_enabled: bool) -> Result<()> {
     Err(unsupported())
 }
 
-pub fn check_for_updates(_checker: &UpdateChecker) -> Result<UpdateCheckResult> {
-    Err(unsupported())
+pub fn quit_event_loop() {
+    // Only fails if there is none
+    let _ = slint::quit_event_loop();
 }
 
 pub fn style_title_bar(_window: &MainWindow, _color: Color) -> bool {

@@ -21,6 +21,7 @@ pub mod hdr;
 pub mod icons;
 pub mod library;
 pub mod monitor;
+pub mod update;
 pub mod utils;
 
 #[cfg(windows)]

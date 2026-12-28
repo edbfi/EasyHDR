@@ -5,10 +5,12 @@
 
 mod app_list;
 mod displays;
+mod exit;
 mod gui_controller;
 mod icons;
 mod notice;
 mod platform;
+mod quiet;
 mod settings;
 mod state_sync;
 mod status;
@@ -21,7 +23,7 @@ mod updates;
 mod visibility;
 mod window_state;
 
-pub use gui_controller::GuiController;
+pub use gui_controller::{Ending, GuiController};
 
 use crate::MainWindow;
 use easyhdr::error::EasyHdrError;

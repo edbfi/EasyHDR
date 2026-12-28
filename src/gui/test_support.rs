@@ -1,9 +1,10 @@
 //! The complete window on a testing backend, with the tests in the place of the controller
 
 use super::platform::TrayIcon;
+use super::quiet::Quiet;
 use super::visibility::Visibility;
 use super::window_state::Geometry;
-use super::{SharedLibrary, gui_controller, state_sync};
+use super::{SharedLibrary, gui_controller, state_sync, updates};
 use crate::MainWindow;
 use easyhdr::app_dirs::AppDirs;
 use easyhdr::config::{AppConfig, ConfigFile, ConfigStore, MonitoredApp, UwpApp, Win32App};
@@ -12,6 +13,7 @@ use easyhdr::hdr::DisplayState;
 use easyhdr::icons::{Icon, IconStore};
 use easyhdr::library::AppLibrary;
 use easyhdr::monitor::WatchList;
+use easyhdr::update::{Command, UpdateStatus, UpdaterHandle};
 use i_slint_backend_testing::{AccessibleRole, ElementHandle, ElementRoot};
 use slint::platform::{Key, PointerEventButton, WindowEvent};
 use slint::{ComponentHandle, Global, LogicalPosition, LogicalSize, SharedString};
@@ -109,6 +111,8 @@ pub struct TestApp {
     pub library: SharedLibrary,
     visibility: Rc<Visibility>,
     states: mpsc::Sender<AppState>,
+    statuses: mpsc::Sender<UpdateStatus>,
+    commands: mpsc::Receiver<Command>,
     dir: TempDir,
 }
 
@@ -126,16 +130,24 @@ impl TestApp {
 
         let window = MainWindow::new().unwrap();
         let geometry = Geometry::restore(&window, &library);
-        let visibility = gui_controller::connect(&window, &library, controller, &geometry);
+        let (command_sender, commands) = mpsc::channel();
+        let updater = UpdaterHandle::new(command_sender);
+        let quiet = Rc::new(Quiet::new(updater.clone()));
+        let (visibility, exit) =
+            gui_controller::connect(&window, &library, controller, &updater, &geometry, &quiet);
         let tray_icon = TrayIcon::new(&window).unwrap();
         let (states, state_receiver) = mpsc::channel();
-        state_sync::connect(&window, &library, tray_icon, state_receiver);
+        state_sync::connect(&window, &library, tray_icon, &quiet, state_receiver);
+        let (statuses, status_receiver) = mpsc::channel();
+        updates::connect(&window, &library, &updater, &exit, status_receiver);
 
         let mut test = Self {
             window,
             library,
             visibility,
             states,
+            statuses,
+            commands,
             dir,
         };
         test.visibility.show().unwrap();
@@ -192,11 +204,26 @@ impl TestApp {
         self.settle();
     }
 
+    /// Do what the updater does when it has something to say
+    pub fn update(&mut self, status: UpdateStatus) {
+        self.statuses.send(status).unwrap();
+        self.settle();
+    }
+
+    /// What the updater was told since the last time, except whether it is quiet
+    pub fn commands(&self) -> Vec<Command> {
+        self.commands
+            .try_iter()
+            .filter(|command| !matches!(command, Command::SetQuiet(_)))
+            .collect()
+    }
+
     /// Let everything happen that follows from the last action
     pub fn settle(&mut self) {
         elapse(Duration::from_millis(1));
         // Without an event loop, nothing else announces the states
         self.window.invoke_states_arrived();
+        self.window.invoke_update_statuses_arrived();
         elapse(Duration::from_millis(1));
     }
 

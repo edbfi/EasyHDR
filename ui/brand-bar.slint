@@ -1,14 +1,92 @@
 import { Theme } from "theme.slint";
+import { ActionButton, ButtonKind } from "controls.slint";
+import { Moon } from "moon.slint";
+import { Updates, UpdateState } from "state.slint";
+
+// How far an update is, and the next step if it takes a click. Empty most of the time.
+component UpdateIndicator inherits HorizontalLayout {
+    property <bool> has-moon: Updates.has-failed
+        || Updates.state == UpdateState.available
+        || Updates.state == UpdateState.downloading
+        || Updates.state == UpdateState.ready
+        || Updates.state == UpdateState.installing;
+    property <string> action: Updates.has-failed ? (Updates.needs-download-page ? "Open download page" : "Retry update")
+        : Updates.state == UpdateState.available ? "Download update"
+        : Updates.state == UpdateState.ready ? "Restart to update"
+        : !root.has-moon && Updates.updated-to != "" ? "Updated to " + Updates.updated-to
+        : "";
+    property <string> detail: Updates.has-failed ? Updates.problem
+        : Updates.state == UpdateState.available ? "Version " + Updates.latest-version + " is available"
+        : Updates.state == UpdateState.ready ? "Version " + Updates.latest-version + " is ready"
+        : root.action != "" ? "See what is new"
+        : "";
+
+    horizontal-stretch: 0;
+    alignment: end;
+    // The quiet button has a margin of its own
+    padding-right: root.action == "" ? 16px : 16px - Theme.space-l;
+    spacing: root.action == "" ? Theme.space-s : 0px;
+
+    if root.has-moon: VerticalLayout {
+        alignment: center;
+
+        Moon {
+            phase: Updates.state == UpdateState.available ? 0
+                : Updates.has-failed || Updates.state == UpdateState.downloading ? Updates.percent / 100
+                : 1;
+            failed: Updates.has-failed;
+        }
+    }
+
+    if Updates.state == UpdateState.downloading: Text {
+        // Room for "100%", so that the moon stays where it is
+        width: 38px;
+        text: Updates.percent + "%";
+        color: Theme.text-quiet;
+        font-size: Theme.text-body;
+        horizontal-alignment: right;
+        vertical-alignment: center;
+        accessible-role: progress-indicator;
+        accessible-label: "Downloading version " + Updates.latest-version;
+        accessible-value: Updates.percent + "%";
+        accessible-value-minimum: 0;
+        accessible-value-maximum: 100;
+    }
+
+    if Updates.state == UpdateState.installing: Text {
+        text: "Installing…";
+        color: Theme.text-quiet;
+        font-size: Theme.text-body;
+        vertical-alignment: center;
+    }
+
+    if root.action != "": ActionButton {
+        text: root.action;
+        kind: ButtonKind.quiet;
+        tooltip: root.detail;
+        accessible-description: root.detail;
+        clicked => {
+            if Updates.has-failed && Updates.needs-download-page {
+                Updates.open-download-page();
+            } else if Updates.has-failed || Updates.state == UpdateState.available {
+                Updates.download();
+            } else if Updates.state == UpdateState.ready {
+                Updates.install();
+            } else {
+                Updates.open-release-notes();
+            }
+        }
+    }
+}
 
 // Logo and name of the app. The native title bar above has the same color but neither of them, so
 // that the two look like one.
 export component BrandBar inherits HorizontalLayout {
-    height: 26px;
+    // Always high enough for a button, so that nothing moves when one appears
+    height: Theme.target;
     vertical-stretch: 0;
-    alignment: start;
     spacing: Theme.space-m;
     padding-left: 16px;
-    padding-bottom: 6px;
 
     VerticalLayout {
         alignment: center;
@@ -27,5 +105,8 @@ export component BrandBar inherits HorizontalLayout {
         font-size: Theme.text-caption;
         font-weight: 600;
         vertical-alignment: center;
+        horizontal-stretch: 1;
     }
+
+    UpdateIndicator { }
 }

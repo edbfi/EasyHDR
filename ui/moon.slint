@@ -1,0 +1,62 @@
+import { Theme } from "theme.slint";
+
+// The moon of the logo, which waxes with the download. The measures are those of a square with a
+// side of 20, and the axis is tilted by 24 degrees.
+export component Moon inherits Rectangle {
+    // From new, 0, to full, 1
+    in property <float> phase;
+    in property <bool> failed;
+
+    property <float> top-x: -3.254;
+    property <float> top-y: -7.308;
+
+    width: 18px;
+    height: self.width;
+    accessible-role: none;
+
+    Path {
+        viewbox-x: -10;
+        viewbox-y: -10;
+        viewbox-width: 20;
+        viewbox-height: 20;
+        fill: Theme.screen;
+
+        MoveTo { x: 0; y: -8; }
+        ArcTo { x: 0; y: 8; radius-x: 8; radius-y: 8; sweep: true; }
+        ArcTo { x: 0; y: -8; radius-x: 8; radius-y: 8; sweep: true; }
+    }
+
+    // The light comes from the right. The edge of the shadow is half an ellipse.
+    if root.phase > 0: Path {
+        viewbox-x: -10;
+        viewbox-y: -10;
+        viewbox-width: 20;
+        viewbox-height: 20;
+        fill: root.failed ? Theme.error : Theme.moon;
+
+        MoveTo { x: root.top-x; y: root.top-y; }
+        ArcTo { x: -root.top-x; y: -root.top-y; radius-x: 8; radius-y: 8; sweep: true; }
+        ArcTo {
+            x: root.top-x;
+            y: root.top-y;
+            radius-x: max(0.01, abs(1 - 2 * root.phase) * 8);
+            radius-y: 8;
+            x-rotation: -24;
+            sweep: root.phase >= 0.5;
+        }
+    }
+
+    Path {
+        viewbox-x: -10;
+        viewbox-y: -10;
+        viewbox-width: 20;
+        viewbox-height: 20;
+        // Visible even if nothing was downloaded
+        stroke: root.failed ? Theme.error : Theme.frame;
+        stroke-width: 1px;
+
+        MoveTo { x: 0; y: -8.6; }
+        ArcTo { x: 0; y: 8.6; radius-x: 8.6; radius-y: 8.6; sweep: true; }
+        ArcTo { x: 0; y: -8.6; radius-x: 8.6; radius-y: 8.6; sweep: true; }
+    }
+}

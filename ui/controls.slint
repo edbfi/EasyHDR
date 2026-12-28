@@ -229,6 +229,7 @@ export component Toggle {
 export component RowText inherits VerticalLayout {
     in property <string> text;
     in property <string> hint;
+    in property <bool> hint-is-live: true;
     in property <bool> enabled: true;
 
     padding-top: 6px;
@@ -248,7 +249,7 @@ export component RowText inherits VerticalLayout {
         color: root.enabled ? Theme.text-quiet : Theme.text-disabled;
         font-size: Theme.text-small;
         wrap: word-wrap;
-        accessible-live-region: polite;
+        accessible-live-region: root.hint-is-live ? polite : off;
     }
 }
 

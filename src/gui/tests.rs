@@ -1,16 +1,19 @@
 //! What happens when the user operates the window
 
 use super::platform;
+use super::quiet::Quiet;
 use super::test_support::{TestApp, display, elapse, icon, program, state, store_app};
 use super::{state_sync, store_app_picker};
-use crate::{
-    Apps, Display, HdrStatus, MainWindow, Notice, Preferences, StoreAppPicker, UpdateState, Updates,
-};
+use crate::{Apps, Display, HdrStatus, MainWindow, Notice, Preferences, StoreAppPicker, Updates};
 use easyhdr::config::AppConfig;
 use easyhdr::controller::AppState;
+use easyhdr::update::{Command, UpdateError, UpdateStatus, UpdaterHandle};
+use semver::Version;
 use slint::platform::duration_until_next_timer_update;
 use slint::platform::{Key, WindowEvent};
 use slint::{ComponentHandle, LogicalPosition, Model, Timer, TimerMode};
+use std::rc::Rc;
+use std::sync::mpsc;
 use std::time::Duration;
 
 const SECOND: Duration = Duration::from_secs(1);
@@ -338,8 +341,8 @@ fn every_setting_applies_and_is_saved_at_once() {
         "Minimize to the tray",
         "Keep running in the tray when I close the window",
         "Notify me when HDR switches on or off",
-        "Open the download page as well",
-        "Notify me when an update is available",
+        "Notify me about updates",
+        "Install updates automatically",
     ] {
         test.click(label);
     }
@@ -351,10 +354,9 @@ fn every_setting_applies_and_is_saved_at_once() {
     assert!(saved.minimize_to_tray_on_close);
     assert!(!saved.show_tray_notifications);
     assert!(!saved.show_update_notifications);
-    assert!(saved.auto_open_release_page);
+    assert!(!saved.automatic_updates);
     assert_eq!(platform::auto_start(), Some(true));
-    // Without notifications, there is nothing to open a page for
-    assert!(!test.is_enabled("Open the download page as well"));
+    assert_eq!(test.commands().last(), Some(&Command::PreferencesChanged));
 }
 
 #[test]
@@ -538,7 +540,14 @@ fn background_threads_reach_the_window_through_its_event_loop() {
         assert_eq!(picker.get_error(), "Access is denied");
 
         let (send, states) = state_sync::channel(&test.window);
-        state_sync::connect(&test.window, &test.library, platform::TrayIcon, states);
+        let quiet = Rc::new(Quiet::new(UpdaterHandle::new(mpsc::channel().0)));
+        state_sync::connect(
+            &test.window,
+            &test.library,
+            platform::TrayIcon,
+            &quiet,
+            states,
+        );
         let sending = std::thread::spawn(move || {
             for hdr_on in [false, false, true] {
                 send(state(hdr_on));
@@ -654,48 +663,337 @@ fn a_failed_search_for_apps_can_be_repeated() {
 
 // Updates, tray and exit
 
+fn version() -> Version {
+    Version::new(9, 8, 7)
+}
+
+fn downloading(percent: u64) -> UpdateStatus {
+    UpdateStatus::Downloading {
+        version: version(),
+        received: percent * 260_000,
+        total: 26_000_000,
+    }
+}
+
+fn ready() -> UpdateStatus {
+    UpdateStatus::Ready { version: version() }
+}
+
+fn installing() -> UpdateStatus {
+    UpdateStatus::Installing { version: version() }
+}
+
+fn failed(error: UpdateError) -> UpdateStatus {
+    UpdateStatus::Failed {
+        version: Some(version().to_string()),
+        error,
+    }
+}
+
+fn offline() -> UpdateError {
+    UpdateError::Connection("offline".into())
+}
+
+/// Let closing the window keep the app in the tray, and close it
+fn hide(test: &mut TestApp) {
+    let saved = test
+        .library
+        .update_preferences(|preferences| preferences.minimize_to_tray_on_close = true);
+    saved.unwrap();
+    close(test);
+    assert!(!is_open(test));
+}
+
+fn close(test: &mut TestApp) {
+    let window = test.window.clone_strong();
+    window.window().dispatch_event(WindowEvent::CloseRequested);
+    test.settle();
+}
+
+fn exit_from_tray(test: &mut TestApp) {
+    test.window.invoke_exit();
+    test.settle();
+}
+
+fn is_open(test: &TestApp) -> bool {
+    test.window.window().is_visible()
+}
+
 #[test]
-fn checking_for_updates_shows_progress_and_the_result() {
+fn the_brand_bar_leads_through_an_update() {
     let mut test = TestApp::new(vec![]);
-    let hint = |test: &TestApp| {
-        test.control("Settings")
-            .accessible_description()
-            .unwrap_or_default()
+    let texts = ["Download update", "Restart to update", "Retry update"];
+    let offered = |test: &TestApp| -> Vec<_> {
+        texts
+            .into_iter()
+            .filter(|text| test.find(text).is_some())
+            .collect()
     };
-    assert_eq!(hint(&test), "");
+    assert_eq!(offered(&test), [""; 0]);
+
+    test.update(UpdateStatus::Available { version: version() });
+    assert_eq!(offered(&test), ["Download update"]);
+    test.click("Download update");
+    test.update(downloading(64));
+    assert!(test.shows("Downloading version 9.8.7"));
+    assert_eq!(test.global::<Updates>().get_percent(), 64);
+    assert_eq!(offered(&test), [""; 0]);
+
+    test.update(failed(offline()));
+    assert_eq!(offered(&test), ["Retry update"]);
+    // The moon stays where the download stopped
+    assert_eq!(test.global::<Updates>().get_percent(), 64);
+    test.click("Retry update");
+    test.update(ready());
+    assert_eq!(offered(&test), ["Restart to update"]);
+    test.click("Restart to update");
+    // Even if the updater is busy
+    let state = test.global::<Updates>().get_state();
+    assert_eq!(state, crate::UpdateState::Installing);
+    assert_eq!(
+        test.commands(),
+        [Command::Download, Command::Download, Command::Install]
+    );
+    test.update(installing());
+    assert_eq!(offered(&test), [""; 0]);
+    test.update(UpdateStatus::Installed);
+    assert!(platform::has_quit_event_loop());
+    assert!(!platform::has_exited());
+}
+
+#[test]
+fn the_settings_lead_through_an_update() {
+    let mut test = TestApp::new(vec![]);
     test.click("Settings");
     test.click("Check for updates");
+    assert_eq!(test.commands(), [Command::Check]);
+    test.update(UpdateStatus::Checking);
     assert!(test.shows("Checking for updates…"));
     assert!(!test.is_enabled("Check for updates"));
+    test.update(UpdateStatus::Announced { version: version() });
+    assert!(test.shows("Version 9.8.7 is out. Its download is not there yet."));
 
-    let updates = test.global::<Updates>();
-    updates.set_latest_version("9.9.9".into());
-    updates.set_state(UpdateState::Available);
-    elapse(SECOND);
-    assert!(test.shows("Version 9.9.9 is available"));
-    test.click("Open download page");
-    assert_eq!(platform::opened_urls().len(), 1);
+    test.update(UpdateStatus::Available { version: version() });
+    assert!(test.shows("Version 9.8.7 is available"));
+    test.click("Download");
+    test.update(downloading(64));
+    assert!(test.shows("Downloading version 9.8.7, 17 of 26 MB"));
+    test.update(ready());
+    assert!(test.shows("Version 9.8.7 is ready"));
+    assert!(!test.shows("Downloading version 9.8.7, 26 of 26 MB"));
+    test.update(failed(UpdateError::Corrupt(String::new())));
+    test.click("Try again");
+    assert_eq!(test.commands(), [Command::Download, Command::Download]);
+}
 
-    test.press(Key::Escape);
-    assert_eq!(hint(&test), "Version 9.9.9 is available");
+#[test]
+fn an_update_that_cannot_be_installed_leads_to_the_download_page() {
+    let mut test = TestApp::new(vec![]);
+    let denied = || std::io::Error::from(std::io::ErrorKind::PermissionDenied);
+    for error in [
+        UpdateError::NotWritable(denied()),
+        UpdateError::Replace(denied()),
+    ] {
+        test.update(failed(error));
+        test.click("Open download page");
+    }
+    assert_eq!(platform::opened_urls().len(), 2);
+    assert_eq!(test.commands(), []);
+}
+
+#[test]
+fn after_an_update_the_release_notes_are_offered_once() {
+    let mut test = TestApp::new(vec![]);
+    test.update(UpdateStatus::Updated);
+    // The window shows it
+    assert_eq!(platform::toasts(), [""; 0]);
+    let label = concat!("Updated to ", env!("CARGO_PKG_VERSION"));
+    test.click(label);
+    let page = concat!("/releases/tag/", env!("CARGO_PKG_VERSION"));
+    assert!(platform::opened_urls()[0].ends_with(page));
+    assert!(test.find(label).is_none());
+}
+
+#[test]
+fn notifications_only_tell_what_the_window_does_not() {
+    let mut test = TestApp::new(vec![]);
+    let available = || UpdateStatus::Available { version: version() };
+    test.update(UpdateStatus::Checking);
+    test.update(available());
+    assert_eq!(platform::toasts(), [""; 0]);
+
+    // Found without being asked, but only news once
+    test.update(available());
+    test.update(available());
+    assert_eq!(platform::toasts(), ["EasyHDR 9.8.7 is available"]);
+
+    hide(&mut test);
+    test.update(downloading(10));
+    test.update(failed(offline()));
+    test.update(ready());
+    assert_eq!(platform::toasts().len(), 1);
+    test.update(UpdateStatus::Updated);
+    test.update(failed(UpdateError::DoesNotStart(String::new())));
+    assert_eq!(platform::toasts().len(), 3);
+
+    let saved = test
+        .library
+        .update_preferences(|preferences| preferences.show_update_notifications = false);
+    saved.unwrap();
+    test.update(UpdateStatus::Updated);
+    assert_eq!(platform::toasts().len(), 3);
 }
 
 #[test]
 fn the_answer_to_an_update_check_is_gone_the_next_time() {
     let mut test = TestApp::new(vec![]);
+    let no_connection = || UpdateStatus::Failed {
+        version: None,
+        error: offline(),
+    };
     for (answer, text) in [
-        (UpdateState::UpToDate, "This is the latest version"),
-        (UpdateState::Failed, "The check failed. Is this PC online?"),
+        (UpdateStatus::UpToDate, "This is the latest version"),
+        (
+            no_connection(),
+            "GitHub could not be reached. Is this PC online?",
+        ),
     ] {
         test.click("Settings");
-        test.global::<Updates>().set_state(answer);
-        test.settle();
+        test.update(answer);
         assert!(test.shows(text));
         test.press(Key::Escape);
         test.click("Settings");
         assert!(!test.shows(text));
         test.press(Key::Escape);
     }
+
+    // A failed update is still to be dealt with
+    test.update(failed(offline()));
+    test.click("Settings");
+    assert!(test.shows("The download stopped. Is this PC online?"));
+}
+
+#[test]
+fn exiting_during_a_download_asks_first() {
+    let mut test = TestApp::new(vec![]);
+    test.update(downloading(64));
+    for exit in [close, exit_from_tray] {
+        // Staying is the default, also by keyboard
+        for key in [Key::Escape, Key::Return] {
+            exit(&mut test);
+            assert!(test.shows("Exit during the update?"));
+            assert!(test.shows(
+                "Version 9.8.7 is 64% downloaded. If you exit now, the download continues next time."
+            ));
+            test.press(key);
+            assert!(test.find("Exit anyway").is_none());
+            assert!(is_open(&test));
+        }
+    }
+    assert!(!platform::has_exited());
+
+    close(&mut test);
+    test.click("Exit anyway");
+    assert!(platform::has_exited());
+}
+
+#[test]
+fn the_question_opens_the_window_only_for_as_long_as_it_takes() {
+    let mut test = TestApp::new(vec![]);
+    test.update(downloading(64));
+    hide(&mut test);
+    test.window.invoke_exit();
+    test.settle();
+    assert!(is_open(&test));
+    test.click("Keep downloading");
+    assert!(!is_open(&test));
+
+    // Closing the window to the tray is an answer too
+    test.window.invoke_exit();
+    test.settle();
+    close(&mut test);
+    assert!(!is_open(&test));
+    test.window.invoke_open();
+    test.settle();
+    assert!(test.find("Exit anyway").is_none());
+    assert!(!platform::has_exited());
+}
+
+#[test]
+fn the_question_replaces_other_dialogs_and_follows_the_download() {
+    let mut test = TestApp::new(vec![]);
+    test.update(downloading(64));
+    test.click("Settings");
+    test.window.invoke_exit();
+    test.settle();
+    assert!(test.find("Close").is_none());
+
+    test.update(ready());
+    assert!(test.shows("Version 9.8.7 is downloaded now. You can also install it next time."));
+    test.click("Keep running");
+    test.window.invoke_exit();
+    // With the download done, there is nothing to ask
+    assert!(platform::has_exited());
+}
+
+#[test]
+fn a_failed_download_changes_the_question() {
+    let mut test = TestApp::new(vec![]);
+    test.update(downloading(64));
+    close(&mut test);
+    test.update(failed(offline()));
+    assert!(test.shows("The download has stopped. EasyHDR can try again next time."));
+    test.click("Exit");
+    assert!(platform::has_exited());
+}
+
+#[test]
+fn exiting_during_the_installation_waits_for_it_and_does_not_restart() {
+    for result in [
+        UpdateStatus::Installed,
+        failed(offline()),
+        ready(),
+        UpdateStatus::Checking,
+    ] {
+        let mut test = TestApp::new(vec![]);
+        test.update(installing());
+        close(&mut test);
+        assert!(test.shows("Finishing the update"));
+        assert!(test.find("Exit anyway").is_none());
+        test.press(Key::Escape);
+        assert!(test.shows("Finishing the update"));
+        assert!(!platform::has_exited());
+
+        test.update(result);
+        assert!(platform::has_exited());
+        assert!(!platform::has_quit_event_loop());
+        platform::reset();
+    }
+}
+
+#[test]
+fn an_installation_that_begins_under_the_question_ends_with_an_exit() {
+    let mut test = TestApp::new(vec![]);
+    test.update(downloading(99));
+    close(&mut test);
+    test.update(installing());
+    assert!(test.shows("Finishing the update"));
+    test.update(UpdateStatus::Installed);
+    assert!(platform::has_exited());
+    assert!(!platform::has_quit_event_loop());
+}
+
+#[test]
+fn a_hidden_window_only_opens_if_the_installation_takes_long() {
+    let mut test = TestApp::new(vec![]);
+    hide(&mut test);
+    test.update(installing());
+    test.window.invoke_exit();
+    test.settle();
+    assert!(!is_open(&test));
+    elapse(SECOND);
+    assert!(is_open(&test));
+    assert!(test.shows("Finishing the update"));
 }
 
 #[test]
