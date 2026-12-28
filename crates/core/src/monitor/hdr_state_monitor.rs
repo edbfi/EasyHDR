@@ -15,10 +15,11 @@ mod window;
 
 use crate::event::AppEvent;
 use crate::hdr::{DisplayId, DisplayState, HdrControl};
+use crate::utils::FailureLog;
 use std::sync::mpsc;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
-use tracing::{debug, info, warn};
+use tracing::debug;
 
 /// Number of rechecks after an announcement, 500 ms apart
 const MAX_RECHECKS: u32 = 10;
@@ -53,8 +54,7 @@ pub struct HdrStateMonitor {
     /// All displays as the user last saw them
     display_states: Vec<DisplayState>,
     last_refresh: Option<Instant>,
-    /// Whether the last enumeration failed, to log only the first one of several failures
-    refresh_failing: bool,
+    refresh_log: FailureLog,
     rechecks_left: u32,
 }
 
@@ -84,7 +84,7 @@ impl HdrStateMonitor {
             hdr,
             event_sender,
             last_refresh: None,
-            refresh_failing: false,
+            refresh_log: FailureLog::default(),
             rechecks_left: 0,
         }
     }
@@ -149,15 +149,13 @@ impl HdrStateMonitor {
             return None;
         }
         let result = self.hdr.refresh();
-        let failed_before = std::mem::replace(&mut self.refresh_failing, result.is_err());
-        if let Err(e) = result {
-            if !failed_before {
-                warn!("Failed to enumerate displays: {e}");
-            }
+        self.refresh_log.record(
+            &result,
+            "Failed to enumerate displays",
+            "The displays can be enumerated again",
+        );
+        if result.is_err() {
             return None;
-        }
-        if failed_before {
-            info!("The displays can be enumerated again");
         }
         self.last_refresh = Some(now);
 

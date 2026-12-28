@@ -2,6 +2,7 @@
 
 use crate::error::{EasyHdrError, Result};
 use crate::hdr::{DisplayState, HdrActivity, HdrControl};
+use crate::utils::FailureLog;
 use std::time::{Duration, Instant};
 use tracing::{debug, error, info, warn};
 
@@ -22,8 +23,7 @@ pub(super) struct HdrSwitch {
     pending: Option<PendingSwitch>,
     /// Number of displays `EasyHDR` switched to HDR and has not switched back yet
     enabled_displays: usize,
-    /// Whether the last enumeration failed, to log only the first one of several failures
-    refresh_failing: bool,
+    refresh_log: FailureLog,
 }
 
 /// A switch that is due later: after the debounce window or as a retry
@@ -44,7 +44,7 @@ impl HdrSwitch {
             is_on,
             pending: None,
             enabled_displays: 0,
-            refresh_failing: false,
+            refresh_log: FailureLog::default(),
         }
     }
 
@@ -233,15 +233,11 @@ impl HdrSwitch {
 
     /// Re-enumerate the displays, keeping the last known ones if that fails.
     pub fn refresh_displays(&mut self) {
-        let result = self.hdr.refresh();
-        let failed_before = std::mem::replace(&mut self.refresh_failing, result.is_err());
-        match result {
-            Err(e) if !failed_before => {
-                warn!("Failed to refresh displays, using the last known ones: {e}");
-            }
-            Ok(()) if failed_before => info!("The displays can be refreshed again"),
-            _ => {}
-        }
+        self.refresh_log.record(
+            &self.hdr.refresh(),
+            "Failed to refresh displays, using the last known ones",
+            "The displays can be refreshed again",
+        );
     }
 }
 

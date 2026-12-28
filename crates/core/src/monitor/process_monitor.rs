@@ -10,11 +10,12 @@ use super::process_records::Process;
 use super::{AppIdentifier, WatchList, WatchedApps};
 use crate::error::Result;
 use crate::event::AppEvent;
+use crate::utils::FailureLog;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, mpsc};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
-use tracing::{debug, info, warn};
+use tracing::debug;
 
 /// Events emitted by the process monitor
 ///
@@ -43,8 +44,7 @@ pub struct ProcessMonitor {
     event_sender: mpsc::Sender<AppEvent>,
     source: Box<dyn ProcessSource>,
     tracker: AppTracker,
-    /// Whether the last scan failed, to log only the first one of several failures
-    failing: bool,
+    scan_log: FailureLog,
     poll_cycle_count: Arc<AtomicU64>,
 }
 
@@ -60,7 +60,7 @@ impl ProcessMonitor {
             event_sender,
             source,
             tracker: AppTracker::default(),
-            failing: false,
+            scan_log: FailureLog::default(),
             poll_cycle_count: Arc::default(),
         }
     }
@@ -85,7 +85,12 @@ impl ProcessMonitor {
                     self.forget_processes(&watched);
                     None
                 } else {
-                    self.poll_and_log_failure(&watched);
+                    let result = self.poll_for(&watched);
+                    self.scan_log.record(
+                        &result,
+                        "Failed to list the running processes",
+                        "The running processes can be listed again",
+                    );
                     Some(self.source.interval())
                 };
                 self.watch_list.wait_for_change(watched.generation, timeout);
@@ -117,16 +122,6 @@ impl ProcessMonitor {
         }
         self.poll_cycle_count.fetch_add(1, Ordering::Relaxed);
         Ok(())
-    }
-
-    fn poll_and_log_failure(&mut self, watched: &WatchedApps) {
-        let result = self.poll_for(watched);
-        let failed_before = std::mem::replace(&mut self.failing, result.is_err());
-        match result {
-            Err(e) if !failed_before => warn!("Failed to list the running processes: {e}"),
-            Ok(()) if failed_before => info!("The running processes can be listed again"),
-            _ => {}
-        }
     }
 
     /// Drop what is known about the processes, because it gets outdated while no app is watched.
