@@ -3,6 +3,7 @@
 
 use crate::{ActivePath, Broadcast, ColorInfo, ColorInfo2, DisplayId, Listing, PathCount};
 use crate::{ProcessListKind, TargetName};
+use std::marker::PhantomData;
 use std::path::Path;
 use windows_result::{HRESULT, WIN32_ERROR};
 
@@ -97,12 +98,12 @@ impl VersionInfo {
     }
 }
 
-/// Keeps nobody away
-pub struct NamedMutex(());
+/// Keeps nobody away. Bound to its thread, as on Windows.
+pub struct NamedMutex(PhantomData<*const ()>);
 
 impl NamedMutex {
     /// Always the first one
     pub fn create(_name: &str) -> Result<(Self, bool)> {
-        Ok((Self(()), true))
+        Ok((Self(PhantomData), true))
     }
 }

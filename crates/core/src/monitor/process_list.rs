@@ -124,7 +124,6 @@ impl ProcessList {
 }
 
 #[cfg(test)]
-#[expect(clippy::unwrap_used)]
 mod tests {
     use super::*;
 
@@ -161,6 +160,7 @@ mod tests {
     /// Where Windows has no basic list, this checks the fallback instead.
     #[test]
     #[cfg(windows)]
+    #[expect(clippy::unwrap_used)]
     fn own_process_is_listed() {
         let own_path = std::env::current_exe().unwrap();
         let own_name = own_path.file_stem().unwrap().to_str().unwrap();
@@ -187,6 +187,7 @@ mod tests {
     /// Other processes have other instance numbers, so they can tell reused PIDs apart.
     #[test]
     #[cfg(windows)]
+    #[expect(clippy::unwrap_used)]
     fn instances_differ_between_processes() {
         for kind in [ListKind::Basic, ListKind::Full] {
             let mut list = list(kind);
