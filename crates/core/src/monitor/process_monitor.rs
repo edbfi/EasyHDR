@@ -370,9 +370,10 @@ mod tests {
             monitor.tracker = AppTracker::default();
             monitor.poll().unwrap();
         }
-        // Tests running in parallel open a few handles of their own
+        // A leak is one handle for each process and poll, so thousands of them. Tests running in
+        // parallel open some hundreds of their own, above all those with a web server.
         let leaked = handle_count().saturating_sub(before);
-        assert!(leaked < 200, "{leaked} handles leaked in 20 polls");
+        assert!(leaked < 1000, "{leaked} handles leaked in 20 polls");
     }
 
     /// Covers the real process list, unlike the tests above.
