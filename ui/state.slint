@@ -93,17 +93,22 @@ export struct PreferenceValues {
     automatic-updates: bool,
 }
 
-export enum IconReload { idle, running, done, failed }
-
 export global Preferences {
     in-out property <PreferenceValues> values;
     in-out property <string> error;
-    in-out property <IconReload> icon-reload;
 
     callback opened();
     // Puts the values into effect and saves them
     callback apply();
-    callback reload-icons();
+}
+
+export enum IconReload { idle, running, done, failed }
+
+// The saved icons of the apps, which the settings can replace by new ones
+export global Icons {
+    in-out property <IconReload> state;
+
+    callback reload();
 }
 
 export enum UpdateState {

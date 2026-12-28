@@ -1,6 +1,6 @@
 import { ActionRow, SwitchRow } from "controls.slint";
 import { Theme } from "theme.slint";
-import { IconReload, Preferences } from "state.slint";
+import { IconReload, Icons, Preferences } from "state.slint";
 
 // How the app starts, and what becomes of its window
 export component GeneralPage inherits VerticalLayout {
@@ -34,12 +34,12 @@ export component GeneralPage inherits VerticalLayout {
 
     ActionRow {
         text: "Wrong or missing app icons?";
-        hint: Preferences.icon-reload == IconReload.running ? "Reading the icons of your apps…"
-            : Preferences.icon-reload == IconReload.done ? "Icons reloaded"
-            : Preferences.icon-reload == IconReload.failed ? "The icons could not be read"
+        hint: Icons.state == IconReload.running ? "Reading the icons of your apps…"
+            : Icons.state == IconReload.done ? "Icons reloaded"
+            : Icons.state == IconReload.failed ? "The icons could not be read"
             : "";
         action: "Reload icons";
-        enabled: Preferences.icon-reload != IconReload.running;
-        clicked => { Preferences.reload-icons(); }
+        enabled: Icons.state != IconReload.running;
+        clicked => { Icons.reload(); }
     }
 }

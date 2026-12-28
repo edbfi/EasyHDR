@@ -27,7 +27,7 @@ pub(super) fn connect(window: &MainWindow, updater: &UpdaterHandle) {
     let tell = |command| {
         let updater = updater.clone();
         with_window(window, move |window| {
-            settings::show_error(window, "");
+            settings::clear_error(window);
             updater.send(command);
         })
     };
@@ -48,8 +48,21 @@ pub(super) fn connect(window: &MainWindow, updater: &UpdaterHandle) {
     }));
 }
 
+/// Stop showing the answer to a check by the user. A failed update is still to be dealt with.
+pub(super) fn forget_answer(window: &MainWindow) {
+    let updates = window.global::<Updates>();
+    let has_answer = match updates.get_state() {
+        UpdateState::UpToDate => true,
+        UpdateState::Failed => !updates.get_has_failed(),
+        _ => false,
+    };
+    if has_answer {
+        updates.set_state(UpdateState::Idle);
+    }
+}
+
 fn open(window: &MainWindow, url: &str) {
-    settings::show_error(window, "");
+    settings::clear_error(window);
     if let Err(e) = platform::open_url(url) {
         warn!("Failed to open {url}: {e}");
         // Either of them is in front

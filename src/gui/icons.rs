@@ -1,7 +1,7 @@
 //! Application icons: conversion for Slint, memory use while hidden, and reloading
 
 use super::{SharedLibrary, app_list, platform, settings, with_window};
-use crate::{IconReload, MainWindow, Preferences};
+use crate::{IconReload, Icons, MainWindow};
 use easyhdr::config::MonitoredApp;
 use easyhdr::error::Result;
 use easyhdr::icons::Icon;
@@ -15,15 +15,15 @@ use tracing::{debug, warn};
 pub(super) fn connect(window: &MainWindow, library: &SharedLibrary) {
     let library = library.clone();
     window
-        .global::<Preferences>()
-        .on_reload_icons(with_window(window, move |window| {
+        .global::<Icons>()
+        .on_reload(with_window(window, move |window| {
             read_again(window, &library);
         }));
 }
 
 /// Convert an icon, giving an empty image if there is none
 pub(super) fn to_image(icon: Option<&Icon>) -> Image {
-    icon.map_or_else(Image::default, |icon| {
+    icon.map_or_default(|icon| {
         let pixels = icon.as_rgba();
         Image::from_rgba8(SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(
             pixels,
@@ -54,10 +54,8 @@ pub(super) fn load(library: &SharedLibrary) {
 
 /// Replace the saved icons with new ones from the applications, in the background
 fn read_again(window: &MainWindow, library: &SharedLibrary) {
-    settings::show_error(window, "");
-    window
-        .global::<Preferences>()
-        .set_icon_reload(IconReload::Running);
+    settings::clear_error(window);
+    window.global::<Icons>().set_state(IconReload::Running);
 
     let window = window.as_weak();
     let library = library.clone();
@@ -92,7 +90,15 @@ fn show_read(window: &MainWindow, library: &SharedLibrary, result: Result<()>) {
             IconReload::Failed
         }
     };
-    window.global::<Preferences>().set_icon_reload(state);
+    window.global::<Icons>().set_state(state);
+}
+
+/// Stop saying that the icons are new. A failure stays, and so does a reload that is running.
+pub(super) fn forget_result(window: &MainWindow) {
+    let icons = window.global::<Icons>();
+    if icons.get_state() == IconReload::Done {
+        icons.set_state(IconReload::Idle);
+    }
 }
 
 /// Icons that cannot be read stay as they are, and so do those of apps added in the meantime.
@@ -142,8 +148,7 @@ mod tests {
 
         show_read(&test.window, &test.library, renew(&test.library));
 
-        let preferences = test.window.global::<Preferences>();
-        assert_eq!(preferences.get_icon_reload(), IconReload::Done);
+        assert_eq!(test.global::<Icons>().get_state(), IconReload::Done);
         assert_eq!(test.library.icons.get(app.id()), Some(icon(2)));
     }
 }
