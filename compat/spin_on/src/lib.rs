@@ -1,4 +1,6 @@
 //! Synchronous polling for Slint's compiler and Skia renderer.
+
+#![forbid(unsafe_code)]
 #![no_std]
 
 use core::task::{Context, Waker};

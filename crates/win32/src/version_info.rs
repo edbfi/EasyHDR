@@ -27,7 +27,9 @@ impl VersionInfo {
         // SAFETY: `path` is null-terminated, and `info` has room for `size` bytes. Windows writes
         // no more, even if the file has more to say by now.
         unsafe { GetFileVersionInfoW(&path, None, size, info.as_mut_ptr().cast()) }.ok()?;
-        Some(Self(info))
+        // The block starts with its own length, which Windows trusts later
+        let length = info[0] & 0xFFFF;
+        (length <= size).then_some(Self(info))
     }
 
     /// Pairs of language and code page that there should be text for
@@ -54,10 +56,9 @@ impl VersionInfo {
         let Self(info) = self;
         let mut value = std::ptr::null_mut();
         let mut length = 0;
-        // SAFETY: Windows wrote `info` itself. If the file was replaced meanwhile, the end is missing,
-        // but the length at the start is the one of what is there. Whatever else a malformed file
-        // says is for Windows to check. Nothing else borrows `info` while Windows may write to it,
-        // and `key` becomes null-terminated.
+        // SAFETY: Windows wrote `info` itself, and it is at least as long as it says at its start,
+        // see `read`. Whatever else a malformed file says is for Windows to check. Nothing else
+        // borrows `info` while Windows may write to it, and `key` becomes null-terminated.
         let found = unsafe {
             VerQueryValueW(
                 info.as_mut_ptr().cast_const().cast(),

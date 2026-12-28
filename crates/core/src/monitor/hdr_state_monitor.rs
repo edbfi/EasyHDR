@@ -90,14 +90,7 @@ impl HdrStateMonitor {
             let result = win32::receive_broadcasts(
                 "EasyHDR_HdrStateMonitor",
                 "EasyHDR HDR State Monitor",
-                move |broadcast| {
-                    let trigger = match broadcast {
-                        Broadcast::DisplayChange => Trigger::DisplayChange,
-                        Broadcast::SettingChange => Trigger::SettingChange,
-                    };
-                    // Without the monitor, nobody is interested any more
-                    let _ = trigger_sender.send(trigger);
-                },
+                pass_on(trigger_sender),
             );
             match result {
                 Ok(()) => error!("HDR state monitor stopped"),
@@ -215,6 +208,18 @@ impl HdrStateMonitor {
     }
 }
 
+/// Tell the monitor what Windows has announced.
+fn pass_on(triggers: mpsc::Sender<Trigger>) -> impl Fn(Broadcast) {
+    move |broadcast| {
+        let trigger = match broadcast {
+            Broadcast::DisplayChange => Trigger::DisplayChange,
+            Broadcast::SettingChange => Trigger::SettingChange,
+        };
+        // Without the monitor, nobody is interested any more
+        let _ = triggers.send(trigger);
+    }
+}
+
 fn is_on(states: &[DisplayState]) -> Option<bool> {
     HdrActivity::of(states).is_on()
 }
@@ -242,6 +247,17 @@ mod tests {
 
     fn displays(hdr_capable_count: usize) -> HdrStateEvent {
         HdrStateEvent::DisplayConfigurationChanged { hdr_capable_count }
+    }
+
+    /// Only a change of the displays makes the monitor enumerate them again.
+    #[test]
+    fn announcements_keep_their_meaning() {
+        let (sender, triggers) = mpsc::channel();
+        let pass_on = pass_on(sender);
+        pass_on(Broadcast::DisplayChange);
+        pass_on(Broadcast::SettingChange);
+        let expected = [Trigger::DisplayChange, Trigger::SettingChange];
+        assert_eq!(triggers.try_iter().collect::<Vec<_>>(), expected);
     }
 
     #[test]
