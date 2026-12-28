@@ -146,7 +146,8 @@ fn decode_as(format: ImageFormat, image: &[u8]) -> ImageResult<DynamicImage> {
 /// Every bitmap has a mask, and one with 32 bits per pixel also an alpha channel. Windows only uses
 /// the mask if the alpha channel is empty, but the decoder would apply both.
 ///
-/// Leaves bitmaps alone that have more than the usual header in front of their pixels.
+/// Leaves bitmaps alone that have more than the usual header in front of their pixels, and refuses
+/// those that are larger than an icon can be. Only a PNG may have up to [`MAX_SIZE`] pixels.
 fn with_one_transparency(image: &[u8]) -> Option<Vec<u8>> {
     const HEADER_BYTES: usize = 40;
     const UNCOMPRESSED: u32 = 0;
