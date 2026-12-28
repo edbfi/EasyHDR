@@ -10,8 +10,7 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 use uuid::Uuid;
-use windows::Win32::Foundation::FILETIME;
-use windows::Win32::System::Threading::{GetCurrentProcess, GetProcessTimes};
+use windows::System::Diagnostics::ProcessDiagnosticInfo;
 
 /// Above the goal, to leave room for measurement variance and other load on the machine
 const MAX_CPU_PERCENT: f64 = 2.0;
@@ -34,11 +33,12 @@ fn test_process_monitor_cpu_usage() {
         })]);
     let polls = monitor.poll_cycle_count();
 
-    let cpu_start = process_cpu_time();
+    let cpu_start = process_cpu_time().expect("a process can query its own times");
     let wall_start = Instant::now();
     monitor.start();
     thread::sleep(DURATION);
-    let cpu_time = process_cpu_time().saturating_sub(cpu_start);
+    let cpu_end = process_cpu_time().expect("a process can query its own times");
+    let cpu_time = cpu_end.saturating_sub(cpu_start);
     let cpu_percent = 100.0 * cpu_time.as_secs_f64() / wall_start.elapsed().as_secs_f64();
     let polls = polls.load(std::sync::atomic::Ordering::Relaxed);
 
@@ -52,23 +52,11 @@ fn test_process_monitor_cpu_usage() {
 }
 
 /// User and kernel time used by this process so far.
-#[expect(unsafe_code, reason = "Windows FFI for GetProcessTimes")]
-fn process_cpu_time() -> Duration {
-    let [mut creation, mut exit, mut kernel, mut user] = [FILETIME::default(); 4];
-    // SAFETY: the pseudo handle is always valid, and the pointers refer to live local variables.
-    unsafe {
-        GetProcessTimes(
-            GetCurrentProcess(),
-            &raw mut creation,
-            &raw mut exit,
-            &raw mut kernel,
-            &raw mut user,
-        )
-    }
-    .expect("a process can query its own times");
-
-    // In units of 100 ns
-    let ticks =
-        |time: FILETIME| (u64::from(time.dwHighDateTime) << 32) | u64::from(time.dwLowDateTime);
-    Duration::from_nanos((ticks(kernel) + ticks(user)) * 100)
+fn process_cpu_time() -> windows::core::Result<Duration> {
+    let report = ProcessDiagnosticInfo::GetForCurrentProcess()?
+        .CpuUsage()?
+        .GetReport()?;
+    let [kernel, user] = [report.KernelTime()?, report.UserTime()?]
+        .map(|time| Duration::try_from(time).expect("a process does not run for a negative time"));
+    Ok(kernel + user)
 }

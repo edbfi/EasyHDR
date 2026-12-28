@@ -76,6 +76,9 @@ criterion = "0.8"
 # Allocation profiling (Rust port of DHAT, works on Windows)
 dhat = "0.3"
 
+[target.'cfg(windows)'.dev-dependencies]
+windows = { workspace = true, features = ["System_Diagnostics"] }  # CPU time of the tests
+
 [[bench]]
 name = "config"
 harness = false
