@@ -2,8 +2,9 @@
 # Release automation. On a published release:
 #   verify   (unprivileged) the tag's commit must be on main, before any build;
 #   build    (unprivileged, Windows) builds and smoke-tests the release .exe;
-#   publish  (privileged: VT_API_KEY, contents: write; shell only, no actions) takes the
-#            .exe in, submits it to VirusTotal and attaches it and the report links.
+#   publish  (privileged: RELEASE_SIGNING_KEY, VT_API_KEY, contents: write; shell only, no
+#            actions) takes the .exe in, signs it, submits it to VirusTotal and attaches it,
+#            its signature and the report links. Only release tags can use its environment.
 # A failed publish is retried with "Re-run failed jobs": it reuses the built artifact,
 # replaces the asset and the report block, and resubmits the same file.
 name: Release
@@ -86,6 +87,7 @@ jobs:
   publish:
     needs: build
     runs-on: ubuntu-latest
+    environment: release
     timeout-minutes: 30
     permissions: { contents: write, actions: read }
     env:
@@ -116,10 +118,24 @@ jobs:
           [[ "$(head -c 2 "$exe")" == MZ ]] || { echo "::error::easyhdr.exe is not a PE executable"; exit 1; }
           actual="$(sha256sum "$exe" | cut -d' ' -f1)"
           [[ "$actual" == "$EXPECTED_SHA256" ]] || { echo "::error::sha256 $actual, build reported $EXPECTED_SHA256"; exit 1; }
-          # The VirusTotal script comes from the released commit, which verify found on main.
-          gh api -H 'Accept: application/vnd.github.raw' \
-            "repos/$GH_REPO/contents/scripts/release-virustotal.sh?ref=$GITHUB_SHA" > "$RUNNER_TEMP/release-virustotal.sh"
+          # The key and the VirusTotal script come from the released commit, which verify found on main.
+          for file in keys/release-mldsa87.pub.pem scripts/release-virustotal.sh; do
+            gh api -H 'Accept: application/vnd.github.raw' \
+              "repos/$GH_REPO/contents/$file?ref=$GITHUB_SHA" > "$RUNNER_TEMP/$(basename "$file")"
+          done
           echo "EXE=$exe" >> "$GITHUB_ENV"
+      - name: Sign the executable with the release key
+        env:
+          RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          # The signed context names the repository, tag and file, because other repositories share this key.
+          context="context-string:$GH_REPO/$TAG/$(basename "$EXE")"
+          openssl pkeyutl -sign -rawin -pkeyopt "$context" -inkey <(printf '%s\n' "$RELEASE_SIGNING_KEY") \
+            -in "$EXE" -out "$EXE.mldsa87.sig"
+          unset RELEASE_SIGNING_KEY
+          openssl pkeyutl -verify -rawin -pkeyopt "$context" -pubin -inkey "$RUNNER_TEMP/release-mldsa87.pub.pem" \
+            -in "$EXE" -sigfile "$EXE.mldsa87.sig"
       - name: Submit to VirusTotal
         env:
           VT_API_KEY: ${{ secrets.VT_API_KEY }}
@@ -130,7 +146,7 @@ jobs:
       - name: Attach the executable and the report links
         run: |
           set -euo pipefail
-          gh release upload "$TAG" "$EXE" --clobber
+          gh release upload "$TAG" "$EXE" "$EXE.mldsa87.sig" --clobber
           gh release view "$TAG" --json body > "$RUNNER_TEMP/release.json"
           bash "$RUNNER_TEMP/release-virustotal.sh" notes "$RUNNER_TEMP/release.json" "$RUNNER_TEMP/virustotal.md" "$RUNNER_TEMP/notes.md"
           gh release edit "$TAG" --notes-file "$RUNNER_TEMP/notes.md"

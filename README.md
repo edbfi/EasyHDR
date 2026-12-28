@@ -51,6 +51,13 @@ The application uses Windows Display Configuration APIs to control HDR state, wi
 5. Click "Add program" and select one or more `.exe` files, or "Add Store app" for Microsoft Store and Xbox apps
 6. Minimize EasyHDR to the tray, where it keeps running
 
+To check a download first, get `easyhdr.exe.mldsa87.sig` from the same release (0.3.0 and later) and the
+[release public key](keys/release-mldsa87.pub.pem). With OpenSSL 3.5 or newer, replace `X.Y.Z` and run:
+
+```sh
+openssl pkeyutl -verify -rawin -pubin -inkey release-mldsa87.pub.pem -pkeyopt context-string:edbfi/EasyHDR/X.Y.Z/easyhdr.exe -in easyhdr.exe -sigfile easyhdr.exe.mldsa87.sig
+```
+
 Configuration is stored at `%APPDATA%\EasyHDR\config.json` and saved automatically.
 If EasyHDR cannot read all of it, it keeps a copy as `config.json.bak` in the same folder before saving again.
 
