@@ -290,6 +290,8 @@ export component SwitchRow {
         RowText {
             text: root.text;
             hint: root.hint;
+            // It explains the setting, and never changes
+            hint-is-live: false;
             enabled: root.enabled;
         }
 
@@ -306,6 +308,7 @@ export component SwitchRow {
 export component ActionRow inherits HorizontalLayout {
     in property <string> text;
     in property <string> hint;
+    in property <bool> hint-is-live: true;
     in property <string> action;
     in property <bool> enabled: true;
     callback clicked;
@@ -318,6 +321,7 @@ export component ActionRow inherits HorizontalLayout {
     RowText {
         text: root.text;
         hint: root.hint;
+        hint-is-live: root.hint-is-live;
     }
 
     VerticalLayout {

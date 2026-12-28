@@ -546,7 +546,7 @@ fn dialogs_fit_the_smallest_window() {
     }
     test.click("Settings");
     let close = test.control("Close").absolute_position();
-    // Every page is there without scrolling
+    // Every control is within reach without scrolling
     for (tab, last) in [
         ("General", "Reload icons"),
         ("Notifications", "Notify me about updates"),
@@ -904,8 +904,14 @@ fn an_update_that_waits_for_the_user_shows_on_the_other_tabs() {
     ] {
         test.update(status);
         assert_eq!(note(&test), expected);
-        // The dot
-        assert_eq!(test.shows(expected), !expected.is_empty(), "{expected}");
+        for text in [
+            "Version 9.8.7 is ready",
+            stopped,
+            "Version 9.8.7 is available",
+        ] {
+            // The dot, which says it too
+            assert_eq!(test.shows(text), text == expected, "{text}");
+        }
     }
 }
 
@@ -995,6 +1001,8 @@ fn the_answer_to_an_update_check_is_gone_the_next_time() {
     // A failed update is still to be dealt with
     test.update(failed(offline()));
     test.click("Settings");
+    test.click("Updates");
+    assert!(test.find("Try again").is_some());
     assert!(test.shows("The download stopped. Is this PC online?"));
 }
 

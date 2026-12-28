@@ -3,11 +3,12 @@ import { FocusRing } from "controls.slint";
 
 component Tab {
     in property <string> text;
+    in property <int> index;
     in property <bool> is-current;
     in property <bool> has-focus;
     in property <string> note;
     in property <bool> note-is-problem;
-    callback chosen;
+    callback chosen(by-keyboard: bool);
 
     property <length> margin: Theme.space-l;
 
@@ -17,12 +18,21 @@ component Tab {
     accessible-role: tab;
     accessible-label: root.text;
     accessible-description: root.note;
+    accessible-item-index: root.index;
     accessible-item-selectable: true;
     accessible-item-selected: root.is-current;
-    accessible-action-default => { root.chosen(); }
+    accessible-action-default => { root.chosen(true); }
 
     touch := TouchArea {
-        clicked => { root.chosen(); }
+        clicked => { root.chosen(false); }
+    }
+
+    // For screen readers, which may ask for the focus on any tab. That opens it, like the arrow keys.
+    FocusScope {
+        x: 0;
+        width: 0;
+        focus-on-tab-navigation: false;
+        focus-gained => { root.chosen(true); }
     }
 
     label := Text {
@@ -43,8 +53,7 @@ component Tab {
         background: root.note-is-problem ? Theme.error : Theme.accent;
         accessible-role: AccessibleRole.text;
         accessible-label: root.note;
-        // An open page tells its news itself
-        accessible-live-region: root.is-current ? off : polite;
+        accessible-live-region: polite;
     }
 
     Rectangle {
@@ -73,11 +82,11 @@ export component TabBar {
     // Like in Windows, the focus only shows if the keyboard is in use
     property <bool> by-keyboard;
 
-    // The control that had the focus may leave together with its page
-    function choose(index: int) {
-        root.by-keyboard = false;
-        keys.focus();
+    function choose(index: int, by-keyboard: bool) {
+        root.by-keyboard = by-keyboard;
         root.current = index;
+        // The control that had the focus may leave together with its page
+        keys.focus();
     }
 
     height: 36px;
@@ -102,16 +111,15 @@ export component TabBar {
 
         for title[index] in root.titles: Tab {
             text: title;
+            index: index;
             is-current: index == root.current;
             has-focus: self.is-current && keys.has-focus && root.by-keyboard;
             note: index == root.noted ? root.note : "";
             note-is-problem: root.note-is-problem;
-            chosen => { root.choose(index); }
+            chosen(by-keyboard) => { root.choose(index, by-keyboard); }
         }
     }
 
-    // After the tabs, because a screen reader may ask for the focus on one of them. Slint then looks
-    // for the next element that takes it.
     keys := FocusScope {
         x: 0;
         width: 0; // Clicks are for the tabs

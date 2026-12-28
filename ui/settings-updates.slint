@@ -18,6 +18,8 @@ component UpdateRow inherits VerticalLayout {
             : Updates.state == UpdateState.installing ? "Installing version " + Updates.latest-version + "…"
             : Updates.state == UpdateState.failed ? Updates.problem
             : "";
+        // The dot on the tab announces what awaits the user, on every page
+        hint-is-live: Updates.awaits-user == "";
         action: Updates.state == UpdateState.available ? "Download"
             : Updates.state == UpdateState.ready || Updates.state == UpdateState.installing ? "Restart to update"
             : !Updates.has-failed ? "Check for updates"
