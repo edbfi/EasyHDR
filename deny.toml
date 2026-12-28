@@ -20,7 +20,7 @@ ignore = [
 
     # zvariant, zvariant_derive and zbus_names - unmaintained (merged into zbus 6, no
     # vulnerability). Reachable only on Linux: zbus 5 <- accesskit_unix / atspi <-
-    # i-slint-backend-winit, and ksni; `cargo tree -i zvariant --target x86_64-pc-windows-msvc`
+    # i-slint-backend-winit; `cargo tree -i zvariant --target x86_64-pc-windows-msvc`
     # prints nothing. Drop these once slint's accessibility stack moves to zbus 6
     # (z-galaxy/zbus#2043).
     "RUSTSEC-2026-0370", # zvariant
@@ -29,7 +29,7 @@ ignore = [
 
     # zbus - a D-Bus peer can cut a program off from the bus with an unknown header field.
     # Not in the Windows build: `cargo tree -i zbus --target x86_64-pc-windows-msvc` prints
-    # nothing. On other systems accesskit_unix, ksni and i-slint-backend-winit still require
+    # nothing. On other systems accesskit_unix and i-slint-backend-winit still require
     # zbus 5. Drop this once they accept zbus 6.9.0, the first fixed version.
     "RUSTSEC-2026-0724", # zbus
 ] # end of advisories.ignore
@@ -54,12 +54,6 @@ allow = [
     "NCSA",
     "OpenSSL",
     "Unicode-3.0",
-    # Public-domain dedication (OSI approved, FSF Free/Libre) - strictly more
-    # permissive than MIT/BSD above and compatible with AGPL-3.0. Reached via
-    # ksni (Linux StatusNotifierItem tray backend behind Slint 1.17's new
-    # SystemTrayIcon element); `cargo tree -i ksni --target x86_64-pc-windows-msvc`
-    # reports "nothing to print", so it is not in the shipped Windows build.
-    "Unlicense",
     "Zlib",
     # Slint custom licenses
     "LicenseRef-Slint-Royalty-free-2.0",

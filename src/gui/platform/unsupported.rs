@@ -45,6 +45,8 @@ pub fn set_auto_start(_enabled: bool) -> io::Result<()> {
     Err(unsupported())
 }
 
+pub fn trim_working_set() {}
+
 pub fn quit_event_loop() {
     // Only fails if there is none
     let _ = slint::quit_event_loop();

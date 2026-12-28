@@ -71,7 +71,8 @@ fn nothing_wakes_the_gui_while_the_window_is_hidden() {
     test.click("Close");
     let window = test.window.clone_strong();
     window.window().dispatch_event(WindowEvent::CloseRequested);
-    elapse(SECOND);
+    // Until the working set is trimmed
+    elapse(10 * SECOND);
     assert_eq!(duration_until_next_timer_update(), None);
 
     // States still arrive, and need no timer either
@@ -83,4 +84,38 @@ fn nothing_wakes_the_gui_while_the_window_is_hidden() {
 
     window.invoke_open();
     assert!(duration_until_next_timer_update().is_some());
+}
+
+#[test]
+fn the_working_set_is_trimmed_once_the_window_has_been_out_of_sight_for_a_while() {
+    let mut test = TestApp::new(vec![]);
+    let minimize = |test: &TestApp, minimized| {
+        test.window.window().set_minimized(minimized);
+        elapse(SECOND);
+    };
+
+    // To the tray, and back at once
+    minimize(&test, true);
+    assert!(!test.window.window().is_visible());
+    test.window.invoke_open();
+    elapse(10 * SECOND);
+    assert_eq!(platform::working_set_trims(), 0);
+
+    minimize(&test, true);
+    elapse(10 * SECOND);
+    assert_eq!(platform::working_set_trims(), 1);
+    test.window.invoke_open();
+
+    // To the taskbar
+    test.click("Settings");
+    test.click("Minimize to the tray");
+    test.click("Close");
+    minimize(&test, true);
+    assert!(test.window.window().is_visible());
+    minimize(&test, false);
+    elapse(10 * SECOND);
+    assert_eq!(platform::working_set_trims(), 1);
+    minimize(&test, true);
+    elapse(10 * SECOND);
+    assert_eq!(platform::working_set_trims(), 2);
 }

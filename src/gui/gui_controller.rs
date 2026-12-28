@@ -93,7 +93,7 @@ impl GuiController {
         if shows_window {
             self.visibility.show()?;
         } else {
-            debug!("Starting minimized to tray");
+            self.visibility.stay_hidden();
         }
 
         let updater = self.updater.clone();

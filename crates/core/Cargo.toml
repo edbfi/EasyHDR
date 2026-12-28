@@ -38,7 +38,6 @@ time = { version = "0.3", features = ["macros"] }  # Format of the timestamps
 
 # Concurrency
 parking_lot.workspace = true
-rayon = "1.11"  # Parallel iterator processing for icon cache loading
 
 image.workspace = true
 object = { version = "0.41", default-features = false, features = ["pe", "read_core", "std"] }  # Finds the icons in executables

@@ -30,8 +30,7 @@ use tracing_subscriber::fmt::time::LocalTime;
 /// The files of this process, once it logs
 static LOG: Mutex<Option<RotatingFile>> = Mutex::new(None);
 
-/// Dependencies only log errors. Their warnings are meant for developers, such as the one about
-/// graphics performance that `wgpu` logs at every start.
+/// Dependencies only log errors. Their warnings are meant for developers.
 const DEFAULT_FILTER: &str = "error,easyhdr=info";
 
 /// Log to `app.log` in `log_dir` from now on, including panics.

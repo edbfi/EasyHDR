@@ -15,6 +15,7 @@ use windows::Win32::System::Diagnostics::Debug::{
 };
 use windows::Win32::System::Threading::{
     GetCurrentProcess, GetProcessHandleCount, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+    SetProcessWorkingSetSize,
 };
 use windows::core::PWSTR;
 
@@ -81,6 +82,13 @@ pub fn package_family_name(pid: u32) -> Result<Option<String>> {
 
     let name = name.split(|&unit| unit == 0).next().unwrap_or_default();
     Ok(Some(String::from_utf16(name)?))
+}
+
+/// Take all memory of this process out of its working set. It comes back page by page when it is used
+/// again, and until then, Windows can give it to other programs.
+pub fn trim_working_set() -> Result<()> {
+    // SAFETY: the pseudo handle is always valid. These two sizes ask for this, and change no limits.
+    unsafe { SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX) }
 }
 
 /// Number of handles that this process has open. Only for tests that look for leaks.
