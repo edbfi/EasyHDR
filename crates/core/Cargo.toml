@@ -95,9 +95,5 @@ harness = false
 name = "process_monitor_bench"
 harness = false
 
-[[bench]]
-name = "uwp_detection"
-harness = false
-
 [lints]
 workspace = true

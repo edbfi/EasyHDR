@@ -4,7 +4,8 @@
 //! several times a second.
 
 use super::app_tracker::AppTracker;
-use super::process_list::{self, ProcessList};
+use super::package_identity::package_family_name;
+use super::process_list::ProcessList;
 use super::process_records::Process;
 use super::{AppIdentifier, WatchList, WatchedApps};
 use crate::error::Result;
@@ -102,12 +103,9 @@ impl ProcessMonitor {
 
     fn poll_for(&mut self, watched: &WatchedApps) -> Result<()> {
         let processes = self.source.scan()?;
-        let events = self.tracker.update(
-            watched,
-            &processes,
-            Instant::now(),
-            process_list::package_family_name,
-        );
+        let events = self
+            .tracker
+            .update(watched, &processes, Instant::now(), package_family_name);
         for event in events {
             debug!("Reporting {event:?}");
             if let Err(e) = self.event_sender.send(AppEvent::Process {

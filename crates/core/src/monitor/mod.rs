@@ -3,6 +3,7 @@
 mod app_tracker;
 pub mod hdr_state_monitor;
 mod package_cache;
+mod package_identity;
 #[cfg_attr(not(windows), path = "process_list_unsupported.rs")]
 mod process_list;
 pub mod process_monitor;
