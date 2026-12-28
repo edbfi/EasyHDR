@@ -9,7 +9,6 @@ use std::sync::Arc;
 use tracing::{debug, warn};
 use tray_icon::menu::{Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem};
 use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSMICON};
 
 /// The two halves of the logo in one size: the sun while HDR is on, and the moon while it is off
 struct Artwork {
@@ -148,7 +147,7 @@ fn fit(mut tooltip: String) -> String {
 }
 
 fn load_icon(hdr_enabled: bool) -> Result<Icon, PlatformError> {
-    let artwork = artwork_for(small_icon_size());
+    let artwork = artwork_for(win32::small_icon_width());
     let png = if hdr_enabled { artwork.on } else { artwork.off };
     let image = image::load_from_memory_with_format(png, ImageFormat::Png)
         .map_err(tray_error("decode tray icon"))?
@@ -164,13 +163,6 @@ fn artwork_for(size: i32) -> &'static Artwork {
         .iter()
         .find(|artwork| artwork.size >= size)
         .unwrap_or(largest)
-}
-
-/// Width of the icons in the notification area, in pixels
-#[expect(unsafe_code, reason = "Windows FFI for reading the icon size")]
-fn small_icon_size() -> i32 {
-    // SAFETY: the call takes no pointers and has no preconditions.
-    unsafe { GetSystemMetrics(SM_CXSMICON) }
 }
 
 fn tray_error<E: Display>(action: &str) -> impl FnOnce(E) -> PlatformError {

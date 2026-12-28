@@ -18,6 +18,7 @@ cfg_select! {
         mod named_mutex;
         mod process;
         mod version_info;
+        mod window;
 
         pub use broadcasts::receive_broadcasts;
         pub use display_config::{
@@ -27,6 +28,7 @@ cfg_select! {
         pub use named_mutex::NamedMutex;
         pub use process::{Process, list_processes, own_handle_count, without_error_dialogs};
         pub use version_info::VersionInfo;
+        pub use window::{Window, small_icon_width};
         pub use windows::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_INSUFFICIENT_BUFFER};
         pub use windows::core::{Error, Result};
     }

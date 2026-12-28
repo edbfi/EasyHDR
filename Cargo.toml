@@ -67,17 +67,13 @@ tracing.workspace = true
 uuid.workspace = true
 
 [target.'cfg(windows)'.dependencies]
+easyhdr-win32 = { path = "crates/win32" }  # All `unsafe` code
 windows = { workspace = true, features = [
     "Data_Xml_Dom",                   # Content of notifications
     "UI_Notifications",
-    "Win32_Foundation",
-    "Win32_Graphics_Dwm",             # Color of the title bar
-    "Win32_UI_Controls",              # Title bar without icon and text
-    "Win32_UI_WindowsAndMessaging",
 ] }
 # Slint's feature gives out the native window, through the types of raw-window-handle
 slint = { version = "1.19.1", features = ["raw-window-handle-06"] }
-raw-window-handle = "0.6"
 tray-icon = "0.29"
 rfd = "0.18"  # File dialogs
 winreg.workspace = true  # Name and icon for notifications
