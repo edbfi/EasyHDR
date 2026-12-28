@@ -69,37 +69,37 @@ fn launch_calculator() {
 
 #[test]
 fn test_uwp_app_detection_calculator_started() {
-    let events = start_monitor(&[calculator_app(true)]);
+    let reports = start_monitor(&[calculator_app(true)]);
     launch_calculator();
-    assert!(wait_for(&events, &ProcessEvent::Started(calculator())));
+    assert!(wait_for(&reports, &ProcessEvent::Started(calculator())));
 }
 
 #[test]
 #[ignore = "Closes every open Calculator"]
 fn test_uwp_app_detection_calculator_stopped() {
-    let events = start_monitor(&[calculator_app(true)]);
+    let reports = start_monitor(&[calculator_app(true)]);
     launch_calculator();
-    assert!(wait_for(&events, &ProcessEvent::Started(calculator())));
+    assert!(wait_for(&reports, &ProcessEvent::Started(calculator())));
 
     Command::new("taskkill")
         .args(["/F", "/IM", "CalculatorApp.exe"])
         .status()
         .expect("taskkill can be started");
-    assert!(wait_for(&events, &ProcessEvent::Stopped(calculator())));
+    assert!(wait_for(&reports, &ProcessEvent::Stopped(calculator())));
 }
 
 #[test]
 fn test_mixed_win32_and_uwp_detection() {
-    let events = start_monitor(&[win32_app("notepad"), calculator_app(true)]);
+    let reports = start_monitor(&[win32_app("notepad"), calculator_app(true)]);
     launch_calculator();
-    assert!(wait_for(&events, &ProcessEvent::Started(calculator())));
+    assert!(wait_for(&reports, &ProcessEvent::Started(calculator())));
 
-    let events = start_monitor(&[win32_app("notepad"), calculator_app(true)]);
+    let reports = start_monitor(&[win32_app("notepad"), calculator_app(true)]);
     let mut notepad = Command::new("notepad.exe")
         .spawn()
         .expect("Notepad can be started");
     let detected = wait_for(
-        &events,
+        &reports,
         &ProcessEvent::Started(AppIdentifier::Win32("notepad".to_string())),
     );
     let _ = notepad.kill();
@@ -109,9 +109,9 @@ fn test_mixed_win32_and_uwp_detection() {
 
 #[test]
 fn test_disabled_uwp_app_not_monitored() {
-    let events = start_monitor(&[calculator_app(false)]);
+    let reports = start_monitor(&[calculator_app(false)]);
     launch_calculator();
     std::thread::sleep(Duration::from_secs(3));
-    let reported = events.try_recv();
-    assert!(reported.is_err(), "unexpected event: {reported:?}");
+    let reported = reports.try_recv();
+    assert!(reported.is_err(), "unexpected report: {reported:?}");
 }

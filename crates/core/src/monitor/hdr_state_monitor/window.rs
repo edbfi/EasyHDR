@@ -22,7 +22,7 @@ thread_local! {
 
 /// Create the window and pass the announcements on to `triggers` until it is destroyed.
 ///
-/// Needs a thread of its own, which can only do this once.
+/// Needs a thread of its own. Works only once in a process, because the window class stays.
 pub(super) fn run(triggers: mpsc::Sender<Trigger>) -> Result<()> {
     create_window(triggers)?;
     handle_messages();
