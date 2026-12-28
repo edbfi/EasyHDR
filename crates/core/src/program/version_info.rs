@@ -8,6 +8,9 @@ pub(super) fn file_description(_path: &Path) -> Option<String> {
 }
 
 /// `FileDescription` of an executable, in English if there is a choice
+///
+/// The property `System.FileDescription` of the Windows Runtime would need no `unsafe`, but it
+/// prefers another language, and cannot be read for hidden files.
 #[cfg(windows)]
 #[expect(unsafe_code, reason = "Windows FFI for version info extraction")]
 pub(super) fn file_description(path: &Path) -> Option<String> {
@@ -30,34 +33,30 @@ pub(super) fn file_description(path: &Path) -> Option<String> {
     unsafe { GetFileVersionInfoW(&path, None, size, info.as_mut_ptr().cast()) }.ok()?;
 
     // Pairs of language and code page
-    let listed = query(&info, "\\VarFileInfo\\Translation", Length::Bytes).unwrap_or_default();
-    let (listed, _) = listed.as_chunks::<2>();
+    let listed = query(&info, "\\VarFileInfo\\Translation", size_of::<u8>()).unwrap_or_default();
+    let (listed, _) = listed.as_chunks();
+    let listed = listed
+        .iter()
+        .map(|&[a, b, c, d]| [u16::from_le_bytes([a, b]), u16::from_le_bytes([c, d])]);
 
     PREFERRED_LANGUAGES
-        .iter()
+        .into_iter()
         .chain(listed)
         .find_map(|[language, code_page]| {
             let key = format!("\\StringFileInfo\\{language:04X}{code_page:04X}\\FileDescription");
-            let text = query(&info, &key, Length::Utf16Units)?;
-            let text = text.split(|&unit| unit == 0).next()?;
-            String::from_utf16(text)
+            let (text, _) = query(&info, &key, size_of::<u16>())?.as_chunks::<2>();
+            let text = text.split(|unit| *unit == [0, 0]).next()?;
+            String::from_utf16le(text.as_flattened())
                 .ok()
                 .filter(|text| !text.is_empty())
         })
 }
 
-/// What Windows counts in the length of a value: bytes for binary values, but not for strings
-#[cfg(windows)]
-#[derive(Clone, Copy)]
-enum Length {
-    Bytes,
-    Utf16Units,
-}
-
-/// Look up a value made of 16-bit units.
+/// Look up a value. Windows gives the length of text in UTF-16 units, but of other values in bytes,
+/// so it is multiplied by `unit_size`.
 #[cfg(windows)]
 #[expect(unsafe_code, reason = "Windows FFI for version info extraction")]
-fn query(info: &[u8], key: &str, counted_in: Length) -> Option<Vec<u16>> {
+fn query<'a>(info: &'a [u8], key: &str, unit_size: usize) -> Option<&'a [u8]> {
     use windows::Win32::Storage::FileSystem::VerQueryValueW;
     use windows::core::HSTRING;
 
@@ -76,15 +75,8 @@ fn query(info: &[u8], key: &str, counted_in: Length) -> Option<Vec<u16>> {
         return None;
     }
 
-    // `value` points into `info`. A malformed file can make it misaligned or too long, so it only
-    // serves as an offset.
+    // `value` points into `info`. A malformed file can make it too long, so it only serves as an
+    // offset.
     let start = value.addr().checked_sub(info.as_ptr().addr())?;
-    let byte_length = match counted_in {
-        Length::Bytes => length as usize,
-        Length::Utf16Units => length as usize * 2,
-    };
-    let (units, _) = info
-        .get(start..start.checked_add(byte_length)?)?
-        .as_chunks::<2>();
-    Some(units.iter().copied().map(u16::from_ne_bytes).collect())
+    info.get(start..start.checked_add(length as usize * unit_size)?)
 }

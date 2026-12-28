@@ -54,7 +54,6 @@ windows = { workspace = true, features = [
     "Win32_UI_WindowsAndMessaging",
     "Win32_Storage_FileSystem",
     "Win32_System_Diagnostics_Debug",  # Error mode
-    "Win32_System_ProcessStatus",
     "Win32_System_Threading",
     "Win32_System_WindowsProgramming",  # SYSTEM_PROCESS_INFORMATION
     # UWP application support
@@ -64,6 +63,7 @@ windows = { workspace = true, features = [
     "ApplicationModel_Core",          # Core app model (AppListEntry)
     "Storage",                        # Package storage access
     "Storage_Streams",                # RandomAccessStreamReference, DataReader
+    "System_Diagnostics",             # Memory usage, and CPU time of the tests
     "Foundation",                     # Size type for GetLogo
 ] }
 bytemuck = { version = "1.25", features = ["derive"] }  # Plain data that Windows reads and writes
@@ -75,9 +75,6 @@ proptest = "1.10"
 criterion = "0.8"
 # Allocation profiling (Rust port of DHAT, works on Windows)
 dhat = "0.3"
-
-[target.'cfg(windows)'.dev-dependencies]
-windows = { workspace = true, features = ["System_Diagnostics"] }  # CPU time of the tests
 
 [[bench]]
 name = "config"

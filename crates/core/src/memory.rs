@@ -1,16 +1,20 @@
 //! Memory usage of the process and its icons, to watch the target of 50 MB.
 
 use crate::icons::IconUsage;
-use tracing::debug;
+use tracing::{Level, debug, enabled};
 
 const TARGET_MB: f64 = 50.0;
 
 /// Log the memory usage next to the target.
 pub fn log_usage(icons: IconUsage) {
-    let total = megabytes(process_memory());
+    // Asking Windows takes a few milliseconds
+    if !enabled!(Level::DEBUG) {
+        return;
+    }
+    let total = megabytes(working_set());
     debug!(
         "Memory usage: {total:.2} MB total, {:.2} MB for {} icons, the target is {TARGET_MB} MB",
-        megabytes(icons.bytes),
+        megabytes(icons.bytes as u64),
         icons.count
     );
 }
@@ -19,45 +23,31 @@ pub fn log_usage(icons: IconUsage) {
     clippy::cast_precision_loss,
     reason = "exact values aren't needed for display"
 )]
-fn megabytes(bytes: usize) -> f64 {
+fn megabytes(bytes: u64) -> f64 {
     bytes as f64 / 1024.0 / 1024.0
 }
 
-/// Working set of this process in bytes
-#[cfg(windows)]
-#[expect(unsafe_code, reason = "Windows FFI for GetProcessMemoryInfo")]
-fn process_memory() -> usize {
-    use windows::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
-    use windows::Win32::System::Threading::GetCurrentProcess;
+/// Working set of this process in bytes, or 0 if it is unknown
+fn working_set() -> u64 {
+    cfg_select! {
+        windows => {
+            use windows::System::Diagnostics::ProcessDiagnosticInfo;
 
-    #[expect(
-        clippy::cast_possible_truncation,
-        reason = "the structure is 72 bytes long"
-    )]
-    const SIZE: u32 = size_of::<PROCESS_MEMORY_COUNTERS>() as u32;
-
-    let mut counters = PROCESS_MEMORY_COUNTERS::default();
-    // SAFETY: `counters` is `SIZE` bytes long, and the handle of the own process is always valid.
-    match unsafe { GetProcessMemoryInfo(GetCurrentProcess(), &raw mut counters, SIZE) } {
-        Ok(()) => counters.WorkingSetSize,
-        Err(e) => {
-            debug!("Failed to get process memory info: {e}");
-            0
+            ProcessDiagnosticInfo::GetForCurrentProcess()
+                .and_then(|process| process.MemoryUsage()?.GetReport()?.WorkingSetSizeInBytes())
+                .inspect_err(|e| debug!("Failed to read the memory usage: {e}"))
+                .unwrap_or_default()
         }
+        _ => { 0 }
     }
-}
-
-#[cfg(not(windows))]
-fn process_memory() -> usize {
-    0
 }
 
 #[cfg(all(test, windows))]
 mod tests {
-    use super::process_memory;
+    use super::working_set;
 
     #[test]
     fn the_process_uses_memory() {
-        assert!(process_memory() > 0);
+        assert!(working_set() > 0);
     }
 }
