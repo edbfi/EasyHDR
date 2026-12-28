@@ -70,7 +70,7 @@ impl GuiController {
         let update_view = UpdateView::new(&library, &exit, &notifier, &quiet);
         let sinks = inbox::connect(&window, move |window, report| match report {
             Report::State(state) => state_sync.apply(window, state),
-            Report::UpdateStatus(status) => update_view.show(window, status),
+            Report::UpdateStatus(status) => update_view.show(window, &status),
         });
 
         debug!("GUI controller created");
