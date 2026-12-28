@@ -1053,6 +1053,8 @@ fn a_click_on_a_notification_does_the_same_as_in_the_window() {
         notifications::clicked(&test.window, button);
         test.settle();
     };
+    // So that every step is announced
+    prefer(&test, |preferences| preferences.automatic_updates = false);
     hide(&mut test);
     test.update(UpdateStatus::Available { version: version() });
     assert_eq!(platform::standing_notifications(), [Subject::Update]);
@@ -1063,6 +1065,7 @@ fn a_click_on_a_notification_does_the_same_as_in_the_window() {
     test.update(downloading(10));
     assert_eq!(platform::standing_notifications(), []);
     test.update(ready());
+    assert_eq!(platform::standing_notifications(), [Subject::Update]);
     click(&mut test, Some(Button::Restart));
     test.update(installing());
     assert_eq!(platform::standing_notifications(), []);
