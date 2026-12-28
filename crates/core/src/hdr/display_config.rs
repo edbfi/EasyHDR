@@ -12,7 +12,7 @@ use super::version::WindowsVersion;
 use crate::error::{EasyHdrError, Result};
 use bytemuck::{Pod, Zeroable};
 use std::mem::offset_of;
-use tracing::{debug, warn};
+use tracing::{debug, trace};
 use windows::Win32::Devices::Display::{
     DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO, DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME,
     DISPLAYCONFIG_DEVICE_INFO_HEADER, DISPLAYCONFIG_DEVICE_INFO_SET_ADVANCED_COLOR_STATE,
@@ -147,7 +147,7 @@ pub fn hdr_status(version: WindowsVersion, id: DisplayId) -> Result<HdrStatus> {
     if version == WindowsVersion::Windows11_24H2 {
         match read_color_info_2(id) {
             Ok(status) => return Ok(status),
-            Err(e) => warn!("Falling back to the legacy color information of {id}: {e}"),
+            Err(e) => debug!("Falling back to the legacy color information of {id}: {e}"),
         }
     }
     read_color_info(id)
@@ -155,7 +155,7 @@ pub fn hdr_status(version: WindowsVersion, id: DisplayId) -> Result<HdrStatus> {
 
 fn read_color_info_2(id: DisplayId) -> Result<HdrStatus> {
     let info: ColorInfo2 = get(id)?;
-    debug!("{id}: flags={:#010x}, {info:?}", info.flags);
+    trace!("{id}: flags={:#010x}, {info:?}", info.flags);
     Ok(HdrStatus::from_color_info_2(
         info.flags,
         info.active_color_mode,
@@ -164,7 +164,7 @@ fn read_color_info_2(id: DisplayId) -> Result<HdrStatus> {
 
 fn read_color_info(id: DisplayId) -> Result<HdrStatus> {
     let info: ColorInfo = get(id)?;
-    debug!("{id}: flags={:#010x}, {info:?}", info.flags);
+    trace!("{id}: flags={:#010x}, {info:?}", info.flags);
     Ok(HdrStatus::from_color_info(info.flags))
 }
 

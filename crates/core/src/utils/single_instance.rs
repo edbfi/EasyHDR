@@ -15,18 +15,23 @@ impl SingleInstanceGuard {
     #[expect(unsafe_code, reason = "Windows FFI for mutex creation")]
     pub fn new() -> Result<Self> {
         use crate::error::EasyHdrError;
-        use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, WIN32_ERROR};
+        use windows::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_ALREADY_EXISTS, WIN32_ERROR};
         use windows::Win32::System::Threading::CreateMutexW;
         use windows::core::{Owned, w};
 
         // SAFETY: the name is null-terminated, and nothing else closes the new handle.
         let mutex = unsafe {
-            Owned::new(CreateMutexW(
-                None,
-                true,
-                w!("Global\\EasyHDR_SingleInstance_Mutex"),
-            )?)
-        };
+            CreateMutexW(None, true, w!("Global\\EasyHDR_SingleInstance_Mutex"))
+                .map(|mutex| Owned::new(mutex))
+        }
+        .map_err(|e| {
+            // The mutex belongs to an administrator or another user
+            if e.code() == ERROR_ACCESS_DENIED.to_hresult() {
+                EasyHdrError::AlreadyRunning
+            } else {
+                e.into()
+            }
+        })?;
         // For an existing mutex, `CreateMutexW` succeeds and sets this error.
         if WIN32_ERROR::from_thread() == ERROR_ALREADY_EXISTS {
             return Err(EasyHdrError::AlreadyRunning);

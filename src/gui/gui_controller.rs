@@ -11,7 +11,7 @@ use easyhdr::controller::{AppState, ControllerHandle};
 use easyhdr::error::{EasyHdrError, Result};
 use slint::PlatformError;
 use std::rc::Rc;
-use tracing::{error, info};
+use tracing::debug;
 
 /// The Slint window and the tray icon, connected to the rest of the application
 pub struct GuiController {
@@ -41,7 +41,7 @@ impl GuiController {
         state_sync::connect(&window, &library, tray_icon, states);
         updates::check_after_startup(&window, &library);
 
-        info!("GUI controller created");
+        debug!("GUI controller created");
         let gui = Self {
             _window: window,
             library,
@@ -58,18 +58,13 @@ impl GuiController {
             .library
             .read(|config| config.preferences.start_minimized_to_tray);
         if starts_hidden {
-            info!("Starting minimized to tray");
+            debug!("Starting minimized to tray");
         } else {
-            self.visibility
-                .show()
-                .inspect_err(|e| error!("Failed to show main window: {e}"))
-                .map_err(platform_error)?;
+            self.visibility.show().map_err(platform_error)?;
         }
 
         // Unlike `run()`, this keeps going while the window is hidden in the tray
-        slint::run_event_loop_until_quit()
-            .inspect_err(|e| error!("Failed to run GUI event loop: {e}"))
-            .map_err(platform_error)?;
+        slint::run_event_loop_until_quit().map_err(platform_error)?;
 
         // `Visibility` does this too when the user exits; this covers every other way out of the loop
         self.geometry.save(&self.library);

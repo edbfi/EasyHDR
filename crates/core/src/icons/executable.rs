@@ -16,7 +16,7 @@ pub(super) fn extract_icon(path: &Path) -> Option<Icon> {
     cfg_select! {
         windows => {
             shell::icon_of(path)
-                .inspect_err(|e| tracing::warn!("Failed to read the icon of {path:?}: {e}"))
+                .inspect_err(|e| tracing::debug!("Failed to read the icon of {path:?}: {e}"))
                 .ok()
         }
         _ => { None }

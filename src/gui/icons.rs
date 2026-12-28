@@ -10,7 +10,7 @@ use easyhdr::utils::memory_profiler;
 use slint::{ComponentHandle, Image, Rgba8Pixel, SharedPixelBuffer, Weak};
 use std::collections::HashMap;
 use std::thread;
-use tracing::{info, warn};
+use tracing::{debug, warn};
 
 pub(super) fn connect(window: &MainWindow, library: &SharedLibrary) {
     let library = library.clone();
@@ -41,14 +41,14 @@ pub(super) fn from_image(image: &Image) -> Option<Icon> {
 /// Free the icons while the window is hidden
 pub(super) fn release(library: &SharedLibrary) {
     library.icons.release();
-    info!("Released application icons");
+    debug!("Released application icons");
     memory_profiler::log_usage(library.icons.usage());
 }
 
 /// Load the icons freed by [`release`]
 pub(super) fn load(library: &SharedLibrary) {
     library.load_icons();
-    info!("Loaded application icons");
+    debug!("Loaded application icons");
     memory_profiler::log_usage(library.icons.usage());
 }
 

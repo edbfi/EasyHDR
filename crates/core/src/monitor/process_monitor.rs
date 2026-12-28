@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, mpsc};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
-use tracing::{debug, error, info, warn};
+use tracing::{debug, info, warn};
 
 /// Events emitted by the process monitor
 ///
@@ -114,7 +114,7 @@ impl ProcessMonitor {
                 event,
                 generation: watched.generation,
             }) {
-                error!("Failed to send process event: {e}");
+                debug!("Failed to send process event: {e}");
             }
         }
         self.poll_cycle_count.fetch_add(1, Ordering::Relaxed);
@@ -133,7 +133,7 @@ impl ProcessMonitor {
 
     /// Drop what is known about the processes, because it gets outdated while no app is watched.
     fn forget_processes(&mut self, watched: &WatchedApps) {
-        debug!("No applications to watch");
+        debug!("Not looking at the processes, because no app is watched");
         self.tracker
             .update(watched, &[], Instant::now(), |_| Ok(None));
     }

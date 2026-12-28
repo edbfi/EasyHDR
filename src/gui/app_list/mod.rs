@@ -15,7 +15,7 @@ use std::cell::RefCell;
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::rc::Rc;
-use tracing::{debug, error, info, warn};
+use tracing::{debug, error, warn};
 use uuid::Uuid;
 
 /// An application, and its icon if there is one
@@ -123,7 +123,7 @@ pub(super) fn add_apps(
         outcome.added.push(name);
         outcome.not_saved = saved.err().map(|e| not_saved(&e));
     }
-    info!("Adding applications: {outcome:?}");
+    debug!("Result of adding applications: {outcome:?}");
     refresh(window, library);
 
     if let Some(summary) = outcome.summary() {

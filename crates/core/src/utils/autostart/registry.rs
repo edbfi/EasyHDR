@@ -2,7 +2,7 @@
 
 use crate::error::{EasyHdrError, Result};
 use std::io;
-use tracing::info;
+use tracing::debug;
 use winreg::RegKey;
 use winreg::enums::{HKEY_CURRENT_USER, KEY_WRITE};
 
@@ -30,7 +30,7 @@ pub fn enable() -> Result<()> {
                 &e,
             )
         })?;
-    info!("Auto-start runs {command}");
+    debug!("Auto-start runs {command}");
     Ok(())
 }
 

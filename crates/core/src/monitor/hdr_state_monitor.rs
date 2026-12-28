@@ -53,6 +53,8 @@ pub struct HdrStateMonitor {
     /// All displays as the user last saw them
     display_states: Vec<DisplayState>,
     last_refresh: Option<Instant>,
+    /// Whether the last enumeration failed, to log only the first one of several failures
+    refresh_failing: bool,
     rechecks_left: u32,
 }
 
@@ -82,6 +84,7 @@ impl HdrStateMonitor {
             hdr,
             event_sender,
             last_refresh: None,
+            refresh_failing: false,
             rechecks_left: 0,
         }
     }
@@ -91,13 +94,13 @@ impl HdrStateMonitor {
         thread::spawn(move || {
             #[cfg(windows)]
             match window::run(self) {
-                Ok(()) => info!("HDR state monitor stopped"),
+                Ok(()) => tracing::error!("HDR state monitor stopped"),
                 Err(e) => tracing::error!("HDR state monitor failed: {e}"),
             }
             #[cfg(not(windows))]
             {
                 drop(self);
-                info!("HDR state monitoring is only supported on Windows");
+                debug!("HDR state monitoring is only supported on Windows");
             }
         })
     }
@@ -145,9 +148,16 @@ impl HdrStateMonitor {
         {
             return None;
         }
-        if let Err(e) = self.hdr.refresh() {
-            warn!("Failed to enumerate displays: {e}");
+        let result = self.hdr.refresh();
+        let failed_before = std::mem::replace(&mut self.refresh_failing, result.is_err());
+        if let Err(e) = result {
+            if !failed_before {
+                warn!("Failed to enumerate displays: {e}");
+            }
             return None;
+        }
+        if failed_before {
+            info!("The displays can be enumerated again");
         }
         self.last_refresh = Some(now);
 
@@ -179,7 +189,7 @@ impl HdrStateMonitor {
     fn send_event(&self, event: HdrStateEvent) {
         debug!("Reporting {event:?}");
         if let Err(e) = self.event_sender.send(AppEvent::HdrState(event)) {
-            warn!("Failed to send HDR state event: {e}");
+            debug!("Failed to send HDR state event: {e}");
         }
     }
 }

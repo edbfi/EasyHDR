@@ -71,8 +71,8 @@ impl From<MonitoredAppEntry> for MonitoredApp {
 impl fmt::Display for MonitoredApp {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Win32(app) => write!(f, "Win32: {} ({})", app.display_name, app.process_name),
-            Self::Uwp(app) => write!(f, "UWP: {} ({})", app.display_name, app.package_family_name),
+            Self::Win32(app) => write!(f, "{} (Win32: {})", app.display_name, app.process_name),
+            Self::Uwp(app) => write!(f, "{} (UWP: {})", app.display_name, app.package_family_name),
         }
     }
 }

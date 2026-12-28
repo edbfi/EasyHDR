@@ -22,6 +22,8 @@ pub(super) struct HdrSwitch {
     pending: Option<PendingSwitch>,
     /// Number of displays `EasyHDR` switched to HDR and has not switched back yet
     enabled_displays: usize,
+    /// Whether the last enumeration failed, to log only the first one of several failures
+    refresh_failing: bool,
 }
 
 /// A switch that is due later: after the debounce window or as a retry
@@ -36,12 +38,13 @@ struct PendingSwitch {
 impl HdrSwitch {
     pub fn new(hdr: Box<dyn HdrControl>) -> Self {
         let is_on = hdr.hdr_activity().is_on().unwrap_or(false);
-        info!("HDR is initially {}", on_or_off(is_on));
+        debug!("HDR is initially {}", on_or_off(is_on));
         Self {
             hdr,
             is_on,
             pending: None,
             enabled_displays: 0,
+            refresh_failing: false,
         }
     }
 
@@ -64,13 +67,19 @@ impl HdrSwitch {
     pub fn record_state(&mut self, is_on: bool) {
         // Also reported for our own switches, which already updated the state
         if self.is_on != is_on {
-            info!("HDR was switched {} externally", on_or_off(is_on));
+            info!(
+                "HDR is now {}, but not because of EasyHDR",
+                on_or_off(is_on)
+            );
             self.is_on = is_on;
         }
     }
 
     /// Switch HDR on now.
     pub fn enable(&mut self) {
+        if self.pending.as_ref().is_some_and(|pending| !pending.enable) {
+            info!("HDR no longer has to be switched off");
+        }
         self.switch(true, SWITCH_RETRIES);
     }
 
@@ -128,6 +137,7 @@ impl HdrSwitch {
         if let Some(connected) = pending.wait_for_more_than {
             self.refresh_displays();
             if self.hdr.hdr_capable_count() <= connected {
+                info!("HDR stays on for the disconnected display(s), because EasyHDR exits");
                 return;
             }
         }
@@ -150,17 +160,23 @@ impl HdrSwitch {
                 }
             }
             Err(e @ EasyHdrError::HdrNotSupported) => {
-                warn!("Cannot switch HDR until a display is connected: {e}");
+                warn!(
+                    "Waiting for a display to switch HDR {}: {e}",
+                    on_or_off(enable)
+                );
                 self.retry(enable, SWITCH_RETRIES, Some(0));
             }
             Err(e) => {
                 // Some displays may have been switched
                 self.is_on = self.hdr.hdr_activity().is_on().unwrap_or(self.is_on);
                 if let Some(retries_left) = retries_left.checked_sub(1) {
-                    warn!("Failed to switch HDR, trying again in {RETRY_DELAY:?}: {e}");
+                    warn!(
+                        "Failed to switch HDR {}, trying again in {RETRY_DELAY:?}: {e}",
+                        on_or_off(enable)
+                    );
                     self.retry(enable, retries_left, None);
                 } else {
-                    error!("Failed to switch HDR, giving up: {e}");
+                    error!("Failed to switch HDR {}, giving up: {e}", on_or_off(enable));
                 }
             }
         }
@@ -178,7 +194,10 @@ impl HdrSwitch {
             unreadable: 0,
         };
         if self.hdr.hdr_activity() == reached {
-            debug!("HDR is already {}", on_or_off(enable));
+            info!(
+                "HDR is already {} for every connected display",
+                on_or_off(enable)
+            );
             return Ok(());
         }
 
@@ -195,6 +214,8 @@ impl HdrSwitch {
     fn await_missing_displays(&mut self) {
         let connected = self.hdr.hdr_capable_count();
         if connected < self.enabled_displays {
+            let missing = self.enabled_displays - connected;
+            info!("HDR is still on for {missing} disconnected display(s)");
             self.retry(false, SWITCH_RETRIES, Some(connected));
         } else {
             self.enabled_displays = 0;
@@ -212,8 +233,14 @@ impl HdrSwitch {
 
     /// Re-enumerate the displays, keeping the last known ones if that fails.
     pub fn refresh_displays(&mut self) {
-        if let Err(e) = self.hdr.refresh() {
-            warn!("Failed to refresh displays, using the last known ones: {e}");
+        let result = self.hdr.refresh();
+        let failed_before = std::mem::replace(&mut self.refresh_failing, result.is_err());
+        match result {
+            Err(e) if !failed_before => {
+                warn!("Failed to refresh displays, using the last known ones: {e}");
+            }
+            Ok(()) if failed_before => info!("The displays can be refreshed again"),
+            _ => {}
         }
     }
 }

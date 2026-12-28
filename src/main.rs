@@ -34,7 +34,7 @@ use easyhdr::{
 };
 use gui::GuiController;
 use std::sync::{Arc, mpsc};
-use tracing::{error, info, warn};
+use tracing::{debug, error, info, warn};
 
 // Include Slint-generated code
 slint::include_modules!();
@@ -45,23 +45,34 @@ const MIN_WINDOWS_BUILD: u32 = 19044;
 /// Initializes `EasyHDR` and runs the application event loop.
 fn main() -> Result<()> {
     let mut profiler = StartupProfiler::start();
-    profiler.record_phase(StartupPhase::AppStart);
 
-    let dirs = AppDirs::of_user();
-    utils::init_logging(dirs.root()).context("Failed to initialize logging system")?;
-    profiler.record_phase(StartupPhase::LoggingInit);
-    info!("EasyHDR v{} starting...", env!("CARGO_PKG_VERSION"));
-
-    // Before anything else that a second instance could interfere with
+    // Before anything else that a second instance could interfere with, such as the log
     let _single_instance_guard = utils::SingleInstanceGuard::new().unwrap_or_else(|e| {
-        error!("Single instance check failed: {e}");
-        show_error_and_exit(
-            "Another instance of EasyHDR is already running.\n\n\
-             Please close the existing instance before starting a new one.\n\n\
-             Check the system tray for the EasyHDR icon.",
-        )
+        show_error_and_exit(&match e {
+            EasyHdrError::AlreadyRunning => format!(
+                "{e}.\n\n\
+                 Please close the existing instance before starting a new one.\n\n\
+                 Check the system tray for the EasyHDR icon."
+            ),
+            _ => format!("Failed to start EasyHDR:\n\n{}", e.startup_advice()),
+        })
     });
 
+    let dirs = AppDirs::of_user();
+    utils::init_logging(dirs.root());
+    profiler.record_phase(StartupPhase::LoggingInit);
+    info!(
+        "EasyHDR v{} ({}) starting",
+        env!("CARGO_PKG_VERSION"),
+        env!("GIT_COMMIT_SHA")
+    );
+
+    // Without a console, nobody sees what `main` returns
+    run(&dirs, profiler).inspect_err(|e| error!("EasyHDR ends because of an error: {e:#}"))
+}
+
+/// Runs the application until the user exits.
+fn run(dirs: &AppDirs, mut profiler: StartupProfiler) -> Result<()> {
     if let Err(e) = verify_windows_version() {
         error!("Windows version check failed: {e:#}");
         show_error_and_exit(&format!(
@@ -72,12 +83,12 @@ fn main() -> Result<()> {
     }
     profiler.record_phase(StartupPhase::VersionDetection);
 
-    let config = ConfigStore::open(ConfigFile::new(dirs.config_file()))
-        .context("Failed to load application configuration")?;
+    let config_file = dirs.config_file();
+    let config = ConfigStore::open(ConfigFile::new(&config_file))
+        .with_context(|| format!("Failed to read {}", config_file.display()))?;
     let icons = IconStore::new(dirs.icon_cache());
     config.read(|config| {
         let apps = &config.monitored_apps;
-        info!("Configuration loaded with {} monitored apps", apps.len());
         icons.load(apps);
         #[cfg(windows)]
         icons.load_from_packages(apps);
@@ -103,7 +114,7 @@ fn main() -> Result<()> {
 
     process_monitor.start();
     profiler.record_phase(StartupPhase::AppReady);
-    profiler.log_summary();
+    profiler.log_total();
 
     // scripts/smoke-windows.ps1 waits for this message
     info!("Starting GUI event loop");
@@ -122,7 +133,7 @@ fn verify_windows_version() -> Result<()> {
 
     let build = version::build_number().context("Failed to detect the Windows version")?;
     info!(
-        "Detected {:?}, build {build}",
+        "Windows build {build}, treated as {:?}",
         WindowsVersion::from_build_number(build)
     );
     ensure!(
@@ -169,19 +180,27 @@ fn initialize_components(
 /// Logs the displays and their HDR state, for diagnosing problems from a log file.
 fn log_displays(controller: &HdrController) {
     for target in controller.displays() {
-        let id = target.id;
-        info!("{id}: {}, {:?}", target.name, target.resolution);
-        if !target.supports_hdr {
-            info!("{id}: HDR not supported");
-            continue;
-        }
-        match controller.is_hdr_enabled(id) {
-            Ok(enabled) => info!("{id}: HDR supported, enabled={enabled}"),
-            Err(e) => warn!("{id}: HDR supported, but its state cannot be read: {e}"),
-        }
+        let mode = if target.supports_hdr {
+            match controller.is_hdr_enabled(target.id) {
+                Ok(true) => "HDR is on".to_string(),
+                Ok(false) => "HDR is off".to_string(),
+                Err(e) => {
+                    warn!("Failed to read the HDR state of {}: {e}", target.name);
+                    "supports HDR".to_string()
+                }
+            }
+        } else {
+            "does not support HDR".to_string()
+        };
+        let resolution = target.resolution.map_or_else(
+            || "unknown resolution".to_string(),
+            |(width, height)| format!("{width}x{height}"),
+        );
+        info!("{} ({resolution}): {mode}", target.name);
+        debug!("{} is {}", target.name, target.id);
     }
     if !controller.displays().iter().any(|d| d.supports_hdr) {
-        warn!("No HDR-capable displays detected, HDR cannot be switched until one is connected");
+        warn!("HDR cannot be switched until a display that supports it is connected");
     }
 }
 

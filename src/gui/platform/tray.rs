@@ -7,7 +7,7 @@ use slint::{ComponentHandle, Weak};
 use std::cell::RefCell;
 use std::fmt::Display;
 use std::sync::Arc;
-use tracing::{info, warn};
+use tracing::{debug, warn};
 use tray_icon::menu::{Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem};
 use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSMICON};
@@ -73,7 +73,7 @@ impl TrayIcon {
         );
         handle_clicks(window.as_weak());
 
-        info!("System tray icon created");
+        debug!("System tray icon created");
         Ok(Self {
             tray,
             status_item,
@@ -101,7 +101,7 @@ impl TrayIcon {
         }
         // A single ampersand marks the next letter as a shortcut
         self.status_item.set_text(status.replace('&', "&&"));
-        info!("Tray updated: {status}");
+        debug!("Tray updated: {status}");
         self.shown_status.replace(status.to_string());
     }
 }

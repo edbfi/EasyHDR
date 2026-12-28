@@ -5,7 +5,7 @@ use super::{DisplayState, HdrActivity, HdrControl, Resolution, WindowsVersion};
 use crate::error::{EasyHdrError, Result};
 use std::fmt;
 use std::time::Duration;
-use tracing::{debug, info, warn};
+use tracing::{debug, info, trace, warn};
 
 /// Time Windows needs to apply a switch before the new state can be read
 const SWITCH_SETTLE_TIME: Duration = Duration::from_millis(100);
@@ -91,11 +91,8 @@ impl HdrController {
     }
 
     fn switch(&self, id: DisplayId, enable: bool) -> Result<()> {
-        let state = if enable { "on" } else { "off" };
-        display_config::set_hdr(self.windows_version, id, enable)
-            .inspect_err(|e| warn!("Failed to switch HDR {state} for {id}: {e}"))?;
+        display_config::set_hdr(self.windows_version, id, enable)?;
         std::thread::sleep(SWITCH_SETTLE_TIME);
-        info!("Switched HDR {state} for {id}");
         Ok(())
     }
 }
@@ -113,7 +110,7 @@ impl HdrControl for HdrController {
             })
             .collect();
 
-        debug!(
+        trace!(
             "Found {} active display(s), {} of them HDR-capable",
             self.displays.len(),
             self.hdr_capable_count()
@@ -151,7 +148,7 @@ impl HdrControl for HdrController {
             match self.is_hdr_enabled(id) {
                 Ok(enabled) => activity.active += usize::from(enabled),
                 Err(e) => {
-                    warn!("Failed to read the HDR state of {id}: {e}");
+                    debug!("Failed to read the HDR state of {id}: {e}");
                     activity.unreadable += 1;
                 }
             }
@@ -160,11 +157,17 @@ impl HdrControl for HdrController {
     }
 
     fn set_hdr(&mut self, enable: bool) -> Result<()> {
+        let state = if enable { "on" } else { "off" };
         // Try every display, even if one of them fails
         let results = self
-            .hdr_displays()
-            .into_iter()
-            .map(|id| self.switch(id, enable))
+            .displays
+            .iter()
+            .filter(|display| display.supports_hdr)
+            .map(|DisplayTarget { id, name, .. }| {
+                self.switch(*id, enable)
+                    .inspect(|()| info!("{name}: HDR switched {state}"))
+                    .inspect_err(|e| warn!("{name}: failed to switch HDR {state} for {id}: {e}"))
+            })
             .collect();
         overall_result(results)
     }
