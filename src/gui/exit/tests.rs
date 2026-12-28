@@ -120,6 +120,17 @@ fn an_installation_that_begins_under_the_question_ends_with_an_exit() {
 }
 
 #[test]
+fn a_restart_that_has_begun_is_not_interrupted() {
+    let mut test = TestApp::new(vec![]);
+    test.update(installing());
+    test.update(UpdateStatus::Installed);
+    assert!(platform::has_quit_event_loop());
+    exit_from_tray(&mut test);
+    assert!(!test.shows("Finishing the update"));
+    assert!(!platform::has_exited());
+}
+
+#[test]
 fn a_hidden_window_only_opens_if_the_installation_takes_long() {
     let mut test = TestApp::new(vec![]);
     hide(&mut test);

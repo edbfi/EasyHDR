@@ -128,7 +128,7 @@ impl Exit {
         }
     }
 
-    /// The same dialog also says why exiting takes a moment.
+    /// Open the window with the dialog that asks, or that says why exiting takes a moment.
     fn show_question(&self, window: &MainWindow) {
         self.visibility.open();
         window.invoke_ask_before_exit();
