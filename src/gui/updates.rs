@@ -1,7 +1,7 @@
 //! Shows how far an update is, and passes on what the user wants to do about it
 
 use super::exit::Exit;
-use super::notifications::Notification;
+use super::notifications::{Notification, Subject};
 use super::platform::Notifier;
 use super::quiet::Quiet;
 use super::{SharedLibrary, notice, platform, settings, with_window};
@@ -100,6 +100,10 @@ fn open(window: &MainWindow, url: &str) {
         let problem = format!("{url} could not be opened: {}", e.reason());
         settings::show_error(window, &problem);
         notice::show_error(window, &problem);
+        if !window.window().is_visible() {
+            // After a click on a notification
+            window.invoke_open();
+        }
     }
 }
 
@@ -120,6 +124,10 @@ impl UpdateView {
         let set = |state, version: &str| {
             if updates.get_latest_version() != version && state != UpdateState::Downloading {
                 updates.set_percent(0);
+            }
+            if updates.get_state() != state || updates.get_latest_version() != version {
+                // A click on it would do something else than it says
+                self.notifier.take_back(Subject::Update);
             }
             updates.set_latest_version(version.into());
             updates.set_state(state);
@@ -189,8 +197,10 @@ impl UpdateView {
                     UpdateError::NotWritable(_) => {
                         self.announce(Notification::update_to_download_by_hand(&version));
                     }
-                    UpdateError::DoesNotStart(_) if !window.window().is_visible() => {
-                        self.announce(Notification::update_does_not_start(&version, VERSION));
+                    UpdateError::DoesNotStart(_) | UpdateError::Replace(_)
+                        if !window.window().is_visible() =>
+                    {
+                        self.announce(Notification::update_failed(describe(&error, &version)));
                     }
                     _ => {}
                 }

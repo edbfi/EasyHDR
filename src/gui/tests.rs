@@ -1,6 +1,6 @@
 //! What happens when the user operates the window
 
-use super::notifications::{self, Button, Notification};
+use super::notifications::{self, Button, Notification, Subject};
 use super::platform;
 use super::quiet::Quiet;
 use super::test_support::{TestApp, display, elapse, icon, program, state, store_app};
@@ -1027,7 +1027,13 @@ fn a_click_on_a_notification_does_the_same_as_in_the_window() {
     };
     hide(&mut test);
     test.update(UpdateStatus::Available { version: version() });
+    assert_eq!(platform::standing_notifications(), [Subject::Update]);
     click(&mut test, Some(Button::Download));
+    // The window shows the rest
+    assert!(is_open(&test));
+    hide(&mut test);
+    test.update(downloading(10));
+    assert_eq!(platform::standing_notifications(), []);
     test.update(ready());
     click(&mut test, Some(Button::Restart));
     assert_eq!(test.commands(), [Command::Download, Command::Install]);

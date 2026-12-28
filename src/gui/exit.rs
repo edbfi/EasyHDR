@@ -179,8 +179,9 @@ impl Exit {
 
     /// Everything that has to happen before the process ends
     pub(super) fn settle(&self) {
-        self.notifier.clear();
         self.geometry.save(&self.library);
         self.controller.finish();
+        // Last, because nothing important may wait for it
+        self.notifier.clear();
     }
 }

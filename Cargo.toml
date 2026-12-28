@@ -68,7 +68,6 @@ uuid.workspace = true
 [target.'cfg(windows)'.dependencies]
 windows = { workspace = true, features = [
     "Data_Xml_Dom",                   # Content of notifications
-    "Foundation",
     "UI_Notifications",
     "Win32_Foundation",
     "Win32_Graphics_Dwm",             # Color of the title bar

@@ -35,6 +35,13 @@ pub enum Button {
 }
 
 impl Button {
+    const ALL: [Self; 3] = [Self::Download, Self::Restart, Self::OpenDownloadPage];
+
+    #[cfg_attr(not(windows), allow(dead_code, reason = "only Windows has them"))]
+    pub fn with_label(label: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|button| button.label() == label)
+    }
+
     #[cfg_attr(not(windows), allow(dead_code, reason = "only Windows has them"))]
     pub fn label(self) -> &'static str {
         match self {
@@ -102,11 +109,8 @@ impl Notification {
         Self::update("Update installed", format!("Version {version}"))
     }
 
-    pub(super) fn update_does_not_start(version: &str, current: &str) -> Self {
-        let text = format!(
-            "Version {version} does not start on this PC. You still have version {current}."
-        );
-        Self::update("Update failed", text)
+    pub(super) fn update_failed(problem: String) -> Self {
+        Self::update("Update failed", problem)
     }
 
     fn update(title: &'static str, text: String) -> Self {
@@ -133,7 +137,11 @@ impl Notification {
 pub(super) fn clicked(window: &MainWindow, button: Option<Button>) {
     let updates = window.global::<Updates>();
     match (button, updates.get_state()) {
-        (Some(Button::Download), UpdateState::Available) => updates.invoke_download(),
+        (Some(Button::Download), UpdateState::Available) => {
+            updates.invoke_download();
+            // Shows how far it is, and whether something goes wrong
+            window.invoke_open();
+        }
         (Some(Button::Restart), UpdateState::Ready) => updates.invoke_install(),
         (Some(Button::OpenDownloadPage), _) => updates.invoke_open_download_page(),
         _ => window.invoke_open(),

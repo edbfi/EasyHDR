@@ -62,11 +62,6 @@ impl AppIdentity {
     }
 
     fn register_as(&self, id: &str) -> io::Result<()> {
-        fs::create_dir_all(&self.directory)?;
-        for image in [ICON, SUN, MOON] {
-            write_if_different(&self.directory.join(image.name), image.content)?;
-        }
-
         let icon = self.directory.join(ICON.name);
         let icon = icon.to_string_lossy();
         let (key, _) = RegKey::predef(HKEY_CURRENT_USER).create_subkey(format!(r"{KEYS}\{id}"))?;
@@ -79,6 +74,12 @@ impl AppIdentity {
             }
             info!("Setting the {name} for notifications to {value}");
             key.set_value(name, &value)?;
+        }
+
+        // Without them, there still is the name
+        fs::create_dir_all(&self.directory)?;
+        for image in [ICON, SUN, MOON] {
+            write_if_different(&self.directory.join(image.name), image.content)?;
         }
         Ok(())
     }
@@ -98,11 +99,25 @@ mod tests {
     #[test]
     fn registering_repairs_what_is_missing_or_different() {
         const ID: &str = "EasyHDR-test";
+        /// Leaves nothing behind, even if the test fails
+        struct TestKey;
+        impl Drop for TestKey {
+            fn drop(&mut self) {
+                let keys = RegKey::predef(HKEY_CURRENT_USER).open_subkey(KEYS).unwrap();
+                keys.delete_subkey_all(ID).unwrap();
+            }
+        }
+
         let dir = tempfile::tempdir().unwrap();
         let identity = AppIdentity::new(dir.path().join("notifications"));
-        let key = || RegKey::predef(HKEY_CURRENT_USER).open_subkey(format!(r"{KEYS}\{ID}"));
 
         identity.register_as(ID).unwrap();
+        let _test_key = TestKey;
+        let (key, _) = RegKey::predef(HKEY_CURRENT_USER)
+            .create_subkey(format!(r"{KEYS}\{ID}"))
+            .unwrap();
+        key.set_value("DisplayName", &"Old name").unwrap();
+        key.delete_value("IconUri").unwrap();
         fs::remove_file(identity.picture(Picture::Moon)).unwrap();
         fs::write(identity.picture(Picture::Sun), "").unwrap();
         identity.register_as(ID).unwrap();
@@ -115,11 +130,8 @@ mod tests {
             fs::read(identity.picture(Picture::Sun)).unwrap(),
             SUN.content
         );
-        let icon: String = key().unwrap().get_value("IconUri").unwrap();
+        let icon: String = key.get_value("IconUri").unwrap();
         assert_eq!(fs::read(icon).unwrap(), ICON.content);
-
-        let keys = RegKey::predef(HKEY_CURRENT_USER).open_subkey(KEYS).unwrap();
-        keys.delete_subkey_all(ID).unwrap();
-        assert!(key().is_err());
+        assert_eq!(key.get_value::<String, _>("DisplayName").unwrap(), NAME);
     }
 }

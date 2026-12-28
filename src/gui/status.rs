@@ -43,9 +43,10 @@ pub(super) fn describe(
     running: &[&str],
     apps: &[MonitoredApp],
 ) -> Status {
+    let names = join(running);
     let headline = match (hdr_on, running) {
         (true, []) => "HDR is on".to_string(),
-        (true, running) => format!("HDR is on for {}", join(running)),
+        (true, _) => format!("HDR is on for {names}"),
         (false, _) if !display_available => "No HDR display connected".to_string(),
         (false, _) => "HDR is off".to_string(),
     };
@@ -77,7 +78,7 @@ pub(super) fn describe(
         headline,
         detail,
         reason,
-        apps: join(running),
+        apps: names,
     }
 }
 

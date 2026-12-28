@@ -1,6 +1,6 @@
 use super::InstalledStoreApp;
 use crate::MainWindow;
-use crate::gui::notifications::Notification;
+use crate::gui::notifications::{Notification, Subject};
 use easyhdr::error::{EasyHdrError, Result};
 use slint::Color;
 use std::path::PathBuf;
@@ -23,6 +23,8 @@ impl Notifier {
     }
 
     pub fn show(&self, _notification: &Notification) {}
+
+    pub fn take_back(&self, _subject: Subject) {}
 
     pub fn clear(&self) {}
 }

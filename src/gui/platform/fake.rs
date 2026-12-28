@@ -2,7 +2,7 @@
 
 use super::InstalledStoreApp;
 use crate::MainWindow;
-use crate::gui::notifications::Notification;
+use crate::gui::notifications::{Notification, Subject};
 use easyhdr::error::{EasyHdrError, Result};
 use easyhdr::icons::Icon;
 use slint::Color;
@@ -20,6 +20,8 @@ struct Fake {
     auto_start_error: Option<&'static str>,
     auto_start: Option<bool>,
     notifications: Vec<Notification>,
+    /// Those that can still be clicked
+    standing: Vec<Subject>,
     has_cleared_notifications: bool,
     opened_urls: Vec<String>,
     tray_status: String,
@@ -61,6 +63,10 @@ pub fn auto_start() -> Option<bool> {
 
 pub fn notifications() -> Vec<Notification> {
     with(|fake| fake.notifications.clone())
+}
+
+pub fn standing_notifications() -> Vec<Subject> {
+    with(|fake| fake.standing.clone())
 }
 
 pub fn has_cleared_notifications() -> bool {
@@ -113,7 +119,16 @@ impl Notifier {
 
     #[expect(clippy::unused_self, reason = "same signature as the real notifier")]
     pub fn show(&self, notification: &Notification) {
-        with(|fake| fake.notifications.push(notification.clone()));
+        with(|fake| {
+            fake.notifications.push(notification.clone());
+            fake.standing.retain(|&other| other != notification.subject);
+            fake.standing.push(notification.subject);
+        });
+    }
+
+    #[expect(clippy::unused_self, reason = "same signature as the real notifier")]
+    pub fn take_back(&self, subject: Subject) {
+        with(|fake| fake.standing.retain(|&other| other != subject));
     }
 
     #[expect(clippy::unused_self, reason = "same signature as the real notifier")]

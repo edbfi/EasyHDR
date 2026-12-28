@@ -11,9 +11,11 @@ use tracing::{debug, warn};
 use windows::Data::Xml::Dom::XmlDocument;
 use windows::Foundation::TypedEventHandler;
 use windows::UI::Notifications::{
-    ToastActivatedEventArgs, ToastNotification, ToastNotificationManager,
+    ToastActivatedEventArgs, ToastFailedEventArgs, ToastNotification, ToastNotificationManager,
 };
 use windows::core::{HSTRING, IInspectable, Interface, Ref, Result, h};
+
+const GROUP: &HSTRING = h!("EasyHDR");
 
 /// Shows notifications. Costs nothing until the first one.
 ///
@@ -30,12 +32,17 @@ struct Toast {
     subject: Subject,
     native: ToastNotification,
     click_handler: i64,
+    failure_handler: i64,
 }
 
 impl Drop for Toast {
     fn drop(&mut self) {
         // Windows would keep some handles open for each one
-        if let Err(e) = self.native.RemoveActivated(self.click_handler) {
+        let removed = self
+            .native
+            .RemoveActivated(self.click_handler)
+            .and_then(|()| self.native.RemoveFailed(self.failure_handler));
+        if let Err(e) = removed {
             debug!("Failed to forget a notification: {e}");
         }
     }
@@ -58,24 +65,40 @@ impl Notifier {
         }
     }
 
+    /// Take the notification about a subject back, because it is out of date.
+    pub fn take_back(&self, subject: Subject) {
+        // Forgotten first: nothing may be borrowed while Windows is at work, see `try_show`
+        let Some(toast) = self
+            .shown
+            .borrow_mut()
+            .extract_if(.., |toast| toast.subject == subject)
+            .next()
+        else {
+            return;
+        };
+        drop(toast);
+        let removed = ToastNotificationManager::History().and_then(|history| {
+            history.RemoveGroupedTagWithId(tag(subject), GROUP, AppIdentity::id())
+        });
+        if let Err(e) = removed {
+            debug!("Failed to take a notification back: {e}");
+        }
+    }
+
     /// Take all notifications back, because nothing can react to a click any more.
     pub fn clear(&self) {
-        if self.shown.take().is_empty() {
-            return;
-        }
-        if let Err(e) = clear_history() {
-            warn!("Failed to clear the notifications: {e}");
+        if !self.shown.take().is_empty() {
+            clear_history();
         }
     }
 
     fn try_show(&self, notification: &Notification) -> Result<()> {
-        let mut shown = self.shown.borrow_mut();
-        if shown.is_empty() {
+        if self.shown.borrow().is_empty() {
             if let Err(e) = self.identity.register() {
                 warn!("Failed to tell Windows the name and the icon for notifications: {e}");
             }
             // Those of a session that did not end properly
-            clear_history()?;
+            clear_history();
         }
 
         let picture = notification
@@ -84,18 +107,21 @@ impl Notifier {
         let document = XmlDocument::new()?;
         document.LoadXml(&HSTRING::from(xml(notification, picture.as_deref())))?;
         let native = ToastNotification::CreateToastNotification(&document)?;
-        native.SetGroup(h!("EasyHDR"))?;
+        native.SetGroup(GROUP)?;
         native.SetTag(tag(notification.subject))?;
         native.SetExpiresOnReboot(true)?;
-        let click_handler = native.Activated(&self.click_handler())?;
         let toast = Toast {
             subject: notification.subject,
+            click_handler: native.Activated(&self.click_handler())?,
+            failure_handler: native.Failed(&failure_handler())?,
             native,
-            click_handler,
         };
         ToastNotificationManager::CreateToastNotifierWithId(AppIdentity::id())?
             .Show(&toast.native)?;
 
+        // Borrowed only now, because Windows can pass on other messages in the meantime, such as
+        // one that ends the app
+        let mut shown = self.shown.borrow_mut();
         shown.retain(|other| other.subject != toast.subject);
         shown.push(toast);
         Ok(())
@@ -106,7 +132,7 @@ impl Notifier {
         let window = self.window.clone();
         TypedEventHandler::new(move |_, arguments: Ref<IInspectable>| {
             let arguments = arguments.ok()?.cast::<ToastActivatedEventArgs>()?;
-            let button = button(&arguments.Arguments()?.to_string_lossy());
+            let button = Button::with_label(&arguments.Arguments()?.to_string_lossy());
             let passed_on =
                 window.upgrade_in_event_loop(move |window| notifications::clicked(&window, button));
             if let Err(e) = passed_on {
@@ -117,8 +143,24 @@ impl Notifier {
     }
 }
 
-fn clear_history() -> Result<()> {
-    ToastNotificationManager::History()?.ClearWithId(AppIdentity::id())
+/// Windows reports most problems only after a notification was handed over.
+fn failure_handler() -> TypedEventHandler<ToastNotification, ToastFailedEventArgs> {
+    TypedEventHandler::new(|_, failure: Ref<ToastFailedEventArgs>| {
+        let reason = failure.ok()?.ErrorCode()?;
+        warn!(
+            "Windows could not show a notification: {}",
+            reason.message()
+        );
+        Ok(())
+    })
+}
+
+fn clear_history() {
+    let cleared = ToastNotificationManager::History()
+        .and_then(|history| history.ClearWithId(AppIdentity::id()));
+    if let Err(e) = cleared {
+        debug!("Failed to clear the notifications: {e}");
+    }
 }
 
 /// Windows replaces a notification by another one with the same tag.
@@ -127,21 +169,6 @@ fn tag(subject: Subject) -> &'static HSTRING {
         Subject::Hdr => h!("hdr"),
         Subject::Displays => h!("displays"),
         Subject::Update => h!("update"),
-    }
-}
-
-/// The button that has these arguments, see [`arguments`]
-fn button(name: &str) -> Option<Button> {
-    [Button::Download, Button::Restart, Button::OpenDownloadPage]
-        .into_iter()
-        .find(|&button| arguments(button) == name)
-}
-
-fn arguments(button: Button) -> &'static str {
-    match button {
-        Button::Download => "download",
-        Button::Restart => "restart",
-        Button::OpenDownloadPage => "page",
     }
 }
 
@@ -159,9 +186,8 @@ fn xml(notification: &Notification, picture: Option<&Path>) -> String {
     }
     let actions = notification.button.map_or_else(String::new, |button| {
         format!(
-            r#"<actions><action content="{}" arguments="{}"/></actions>"#,
-            button.label(),
-            arguments(button)
+            r#"<actions><action content="{0}" arguments="{0}"/></actions>"#,
+            button.label()
         )
     });
     format!(
@@ -186,8 +212,13 @@ fn escape(text: &str) -> String {
 
 /// Only what has another meaning in a URL has to be replaced.
 fn file_url(path: &Path) -> String {
-    let mut url = "file:///".to_string();
-    for character in path.to_string_lossy().chars() {
+    let path = path.to_string_lossy();
+    let (mut url, path) = match path.strip_prefix(r"\\") {
+        // On another computer, which takes the place of the host
+        Some(shared) => ("file://".to_string(), shared),
+        None => ("file:///".to_string(), &*path),
+    };
+    for character in path.chars() {
         match character {
             '\\' => url.push('/'),
             '%' | '#' | '?' => {
@@ -220,13 +251,9 @@ mod tests {
             file_url(picture),
             "file:///C:/Users/Æ & Ø %231/100 %25/日本/sun.png"
         );
-    }
-
-    #[test]
-    fn every_button_is_recognized() {
-        for known in [Button::Download, Button::Restart, Button::OpenDownloadPage] {
-            assert_eq!(button(arguments(known)), Some(known));
-        }
-        assert_eq!(button("open"), None);
+        assert_eq!(
+            file_url(Path::new(r"\\server\home\sun.png")),
+            "file://server/home/sun.png"
+        );
     }
 }
