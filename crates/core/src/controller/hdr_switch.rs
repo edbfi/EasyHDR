@@ -26,13 +26,21 @@ pub(super) struct HdrSwitch {
     refresh_log: FailureLog,
 }
 
-/// A switch that is due later: after the debounce window or as a retry
+/// A switch that is due later
 struct PendingSwitch {
     enable: bool,
     at: Instant,
-    retries_left: u8,
-    /// Hold the switch back until more HDR-capable displays than this are connected
-    wait_for_more_than: Option<usize>,
+    step: Step,
+}
+
+/// What to do when a pending switch is due
+#[derive(Clone, Copy)]
+enum Step {
+    /// Switch: the debounce window is over, or it is time for a retry
+    Switch { retries_left: u8 },
+    /// Look for displays, and hold the switch back until more HDR-capable ones than
+    /// `connected` are there
+    AwaitDisplays { connected: usize },
 }
 
 impl HdrSwitch {
@@ -95,8 +103,9 @@ impl HdrSwitch {
         self.pending = Some(PendingSwitch {
             enable: false,
             at,
-            retries_left: SWITCH_RETRIES,
-            wait_for_more_than: None,
+            step: Step::Switch {
+                retries_left: SWITCH_RETRIES,
+            },
         });
     }
 
@@ -109,24 +118,34 @@ impl HdrSwitch {
     ///
     /// Returns whether it was attempted.
     pub fn run_pending(&mut self, now: Instant, wanted: bool) -> bool {
-        let Some(mut pending) = self.pending.take_if(|pending| now >= pending.at) else {
+        let Some(pending) = self.pending.take_if(|pending| now >= pending.at) else {
             return false;
         };
         if pending.enable != wanted {
             return false;
         }
-        if let Some(connected) = pending.wait_for_more_than {
-            self.refresh_displays();
-            if self.hdr.hdr_capable_count() > connected {
-                // Windows may still be restoring the HDR mode of the display
-                pending.wait_for_more_than = None;
+        match pending.step {
+            Step::Switch { retries_left } => {
+                self.switch(pending.enable, retries_left);
+                true
             }
-            pending.at = now + RETRY_DELAY;
-            self.pending = Some(pending);
-            return false;
+            Step::AwaitDisplays { connected } => {
+                let step = if self.has_more_displays_than(connected) {
+                    // Windows may still be restoring the HDR mode of the display
+                    Step::Switch {
+                        retries_left: SWITCH_RETRIES,
+                    }
+                } else {
+                    pending.step
+                };
+                self.pending = Some(PendingSwitch {
+                    at: now + RETRY_DELAY,
+                    step,
+                    ..pending
+                });
+                false
+            }
         }
-        self.switch(pending.enable, pending.retries_left);
-        true
     }
 
     /// Switch HDR off now if that is still to come, because there will be no later.
@@ -134,14 +153,19 @@ impl HdrSwitch {
         let Some(pending) = self.pending.take_if(|pending| !pending.enable) else {
             return;
         };
-        if let Some(connected) = pending.wait_for_more_than {
-            self.refresh_displays();
-            if self.hdr.hdr_capable_count() <= connected {
-                info!("HDR stays on for the disconnected display(s), because EasyHDR exits");
-                return;
-            }
+        if let Step::AwaitDisplays { connected } = pending.step
+            && !self.has_more_displays_than(connected)
+        {
+            info!("HDR stays on for the disconnected display(s), because EasyHDR exits");
+            return;
         }
         self.switch(false, 0);
+    }
+
+    /// Look whether more HDR-capable displays than `connected` are there now.
+    fn has_more_displays_than(&mut self, connected: usize) -> bool {
+        self.refresh_displays();
+        self.hdr.hdr_capable_count() > connected
     }
 
     /// Bring HDR into the wanted state on every display, scheduling a retry if that fails.
@@ -164,7 +188,7 @@ impl HdrSwitch {
                     "Waiting for a display to switch HDR {}: {e}",
                     on_or_off(enable)
                 );
-                self.retry(enable, SWITCH_RETRIES, Some(0));
+                self.schedule(enable, Step::AwaitDisplays { connected: 0 });
             }
             Err(e) => {
                 // Some displays may have been switched
@@ -174,7 +198,7 @@ impl HdrSwitch {
                         "Failed to switch HDR {}, trying again in {RETRY_DELAY:?}: {e}",
                         on_or_off(enable)
                     );
-                    self.retry(enable, retries_left, None);
+                    self.schedule(enable, Step::Switch { retries_left });
                 } else {
                     error!("Failed to switch HDR {}, giving up: {e}", on_or_off(enable));
                 }
@@ -216,18 +240,17 @@ impl HdrSwitch {
         if connected < self.enabled_displays {
             let missing = self.enabled_displays - connected;
             info!("HDR is still on for {missing} disconnected display(s)");
-            self.retry(false, SWITCH_RETRIES, Some(connected));
+            self.schedule(false, Step::AwaitDisplays { connected });
         } else {
             self.enabled_displays = 0;
         }
     }
 
-    fn retry(&mut self, enable: bool, retries_left: u8, wait_for_more_than: Option<usize>) {
+    fn schedule(&mut self, enable: bool, step: Step) {
         self.pending = Some(PendingSwitch {
             enable,
             at: Instant::now() + RETRY_DELAY,
-            retries_left,
-            wait_for_more_than,
+            step,
         });
     }
 
