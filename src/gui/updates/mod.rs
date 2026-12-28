@@ -121,10 +121,14 @@ impl UpdateView {
             updates.set_updated_to(VERSION.into());
         }
 
+        let window_is_hidden = !window.window().is_visible();
         let circumstances = Circumstances {
             before,
-            window_is_hidden: !window.window().is_visible(),
-            installs_itself: self.installs_itself(&updates.get_latest_version()),
+            window_is_hidden,
+            // Not looked up for every progress of a download
+            installs_itself: window_is_hidden
+                && matches!(status, UpdateStatus::Ready { version }
+                    if self.installs_itself(&version.to_string())),
         };
         if let Some(notification) = announcements::due(status, circumstances) {
             self.announcer.announce(notification);

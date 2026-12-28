@@ -158,17 +158,13 @@ impl Exit {
     ///
     /// Returns whether the process ends, because the user has only waited for that.
     pub(super) fn installation_ended(&self) -> bool {
-        let is_finishing = matches!(self.stage.get(), Stage::Finishing);
-        if is_finishing {
-            self.end();
-        }
-        is_finishing
+        self.end_if_finishing()
     }
 
     /// The executable is replaced. Leave the event loop, so that the new version can take over,
     /// unless the user wants to exit.
     pub(super) fn installed(&self) {
-        if self.installation_ended() {
+        if self.end_if_finishing() {
             return;
         }
 
@@ -187,6 +183,16 @@ impl Exit {
             Stage::Restarting { shows_window } => Ending::Restart { shows_window },
             _ => Ending::Exit,
         }
+    }
+
+    /// End the process if the user has only waited for the installation, and return whether that is
+    /// so.
+    fn end_if_finishing(&self) -> bool {
+        let is_finishing = matches!(self.stage.get(), Stage::Finishing);
+        if is_finishing {
+            self.end();
+        }
+        is_finishing
     }
 
     /// End the process
