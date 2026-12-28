@@ -123,8 +123,11 @@ impl HdrStateMonitor {
                 Err(RecvTimeoutError::Timeout) => Trigger::Recheck,
                 Err(RecvTimeoutError::Disconnected) => return,
             };
-            let now = Instant::now();
-            next_recheck = self.handle(trigger, now).then(|| now + RECHECK_INTERVAL);
+            // Counts from the end of a look, so that slow ones do not shorten the time in which
+            // later changes are found
+            next_recheck = self
+                .handle(trigger, Instant::now())
+                .then(|| Instant::now() + RECHECK_INTERVAL);
         }
     }
 
@@ -359,6 +362,39 @@ mod tests {
 
         monitor.handle(Trigger::SettingChange, Instant::now());
         assert_eq!(received(&events), [HdrStateEvent::Enabled]);
+    }
+
+    /// No displays, but finding that out takes a while. Reports when each look started and ended.
+    struct SlowDisplays(mpsc::Sender<(Instant, Instant)>);
+
+    impl Displays for SlowDisplays {
+        fn refresh(&mut self) -> crate::Result<()> {
+            Ok(())
+        }
+
+        fn states(&self) -> Vec<DisplayState> {
+            let start = Instant::now();
+            thread::sleep(RECHECK_INTERVAL / 2);
+            // The test ends before the monitor does
+            let _ = self.0.send((start, Instant::now()));
+            Vec::new()
+        }
+    }
+
+    #[test]
+    fn slow_looks_do_not_shorten_the_time_between_rechecks() {
+        let (look_sender, looks) = mpsc::channel();
+        let monitor = HdrStateMonitor::new(Box::new(SlowDisplays(look_sender)), drop);
+        let next_look = || looks.recv_timeout(10 * RECHECK_INTERVAL).expect("a look");
+        next_look();
+        let (announce, announcements) = mpsc::channel();
+        thread::spawn(move || monitor.run(&announcements));
+
+        announce.send(Trigger::DisplayChange).expect("it waits");
+        let [(_, first_end), (second_start, second_end), (third_start, _)] =
+            [(); 3].map(|()| next_look());
+        assert!(second_start - first_end >= RECHECK_INTERVAL);
+        assert!(third_start - second_end >= RECHECK_INTERVAL);
     }
 
     #[test]

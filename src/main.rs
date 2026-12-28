@@ -247,6 +247,9 @@ fn initialize_components(
 /// Logs the displays and their HDR state, for diagnosing problems from a log file.
 fn log_displays(displays: &[DisplayState]) {
     for state in displays {
+        if state.supports_hdr && state.hdr_on.is_none() {
+            warn!("Failed to read the HDR state of {}", state.name);
+        }
         info!("{state}");
         debug!("{} is {}", state.name, state.id);
     }
