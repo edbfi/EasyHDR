@@ -9,15 +9,18 @@
 
 #![cfg(windows)]
 
-use easyhdr::config::{MonitoredApp, UwpApp, Win32App};
-use easyhdr::controller::AppController;
-use easyhdr::hdr::NullHdrControl;
-use easyhdr::monitor::ProcessMonitor;
+mod support {
+    pub mod imaginary_display;
+    pub mod win32_app;
+    pub mod workload;
+}
+
+use easyhdr::config::{MonitoredApp, UwpApp};
 use std::sync::atomic::Ordering;
-use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
-use uuid::Uuid;
+use support::win32_app::win32_app;
+use support::workload;
 
 #[global_allocator]
 static ALLOC: dhat::Alloc = dhat::Alloc;
@@ -37,15 +40,7 @@ fn profile_production_allocation_patterns() {
         "App",
     )));
 
-    let (event_tx, event_rx) = mpsc::channel();
-    let monitor = ProcessMonitor::new(event_tx);
-    let polls = monitor.poll_cycle_count();
-    // Must not switch the displays of the machine that is being profiled
-    let controller = AppController::new(Box::new(NullHdrControl::default()), drop);
-
-    controller.spawn(event_rx);
-    monitor.watch_list().set_apps(&apps);
-    monitor.start();
+    let polls = workload::watch(&apps);
 
     // Leave the allocations of the startup out of the profile
     let start = Instant::now();
@@ -62,14 +57,4 @@ fn profile_production_allocation_patterns() {
     println!("Profiling for {PROFILING_TIME:?}");
     thread::sleep(PROFILING_TIME);
     println!("Completed {} polls", polls.load(Ordering::Relaxed));
-}
-
-fn win32_app(process_name: &str) -> MonitoredApp {
-    MonitoredApp::Win32(Win32App {
-        id: Uuid::new_v4(),
-        display_name: process_name.to_string(),
-        exe_path: format!("C:\\Program Files\\{process_name}.exe").into(),
-        process_name: process_name.to_string(),
-        enabled: true,
-    })
 }

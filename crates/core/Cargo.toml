@@ -58,7 +58,7 @@ windows = { workspace = true, features = [
     "Win32_System_Threading",
     "Win32_System_WindowsProgramming",  # SYSTEM_PROCESS_INFORMATION
     # UWP application support
-    "Win32_Storage_Packaging_Appx",  # GetPackageFullName API
+    "Win32_Storage_Packaging_Appx",  # GetPackageFamilyName API
     "Management_Deployment",          # PackageManager (WinRT)
     "ApplicationModel",               # Package types
     "ApplicationModel_Core",          # Core app model (AppListEntry)
@@ -76,6 +76,9 @@ criterion = "0.8"
 # Allocation profiling (Rust port of DHAT, works on Windows)
 dhat = "0.3"
 
+[target.'cfg(windows)'.dev-dependencies]
+windows = { workspace = true, features = ["System_Diagnostics"] }  # CPU time of the tests
+
 [[bench]]
 name = "config"
 harness = false
@@ -90,10 +93,6 @@ harness = false
 
 [[bench]]
 name = "process_monitor_bench"
-harness = false
-
-[[bench]]
-name = "uwp_detection"
 harness = false
 
 [lints]

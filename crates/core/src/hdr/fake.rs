@@ -1,6 +1,6 @@
-//! Displays for tests of the code that depends on `HdrControl`.
+//! Displays for tests of the code that depends on `Displays` or `HdrControl`.
 
-use super::{DisplayId, DisplayState, HdrActivity, HdrControl};
+use super::{DisplayId, DisplayState, Displays, HdrControl};
 use crate::error::{EasyHdrError, Result};
 use parking_lot::Mutex;
 use std::sync::Arc;
@@ -35,48 +35,30 @@ impl FakeHdr {
     }
 }
 
-impl HdrControl for FakeHdr {
+impl Displays for FakeHdr {
     fn refresh(&mut self) -> Result<()> {
         Ok(())
     }
 
-    fn hdr_displays(&self) -> Vec<DisplayId> {
+    fn states(&self) -> Vec<DisplayState> {
         (0..)
             .zip(self.0.lock().iter())
             .filter(|(_, display)| !display.disconnected)
-            .map(|(target, _)| DisplayId {
-                adapter_low: 0,
-                adapter_high: 0,
-                target,
-            })
-            .collect()
-    }
-
-    fn display_states(&self) -> Vec<DisplayState> {
-        (1..)
-            .zip(self.0.lock().iter())
-            .filter(|(_, display)| !display.disconnected)
-            .map(|(number, display)| DisplayState {
-                name: format!("Display {number}"),
+            .map(|(target, display)| DisplayState {
+                id: DisplayId {
+                    target,
+                    ..DisplayId::default()
+                },
+                name: format!("Display {}", target + 1),
                 resolution: None,
                 supports_hdr: true,
                 hdr_on: (!display.unreadable).then_some(display.active),
             })
             .collect()
     }
+}
 
-    fn hdr_activity(&self) -> HdrActivity {
-        let mut activity = HdrActivity::default();
-        for display in self.0.lock().iter().filter(|d| !d.disconnected) {
-            if display.unreadable {
-                activity.unreadable += 1;
-            } else {
-                activity.active += usize::from(display.active);
-            }
-        }
-        activity
-    }
-
+impl HdrControl for FakeHdr {
     fn set_hdr(&mut self, enable: bool) -> Result<()> {
         let mut result = Ok(());
         for display in self.0.lock().iter_mut().filter(|d| !d.disconnected) {

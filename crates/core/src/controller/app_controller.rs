@@ -1,23 +1,19 @@
 //! Decides when HDR is on: reacts to applications starting and stopping, and to the displays.
 
+use super::event::AppEvent;
 use super::hdr_switch::HdrSwitch;
 use crate::config::MonitoredApp;
-use crate::event::AppEvent;
 use crate::hdr::{DisplayState, HdrControl};
-use crate::monitor::{AppIdentifier, HdrStateEvent, ProcessEvent, WatchedApps};
+use crate::monitor::{AppIdentifier, HdrStateEvent, ProcessEvent, ProcessReport, WatchedApps};
 use std::collections::HashSet;
 use std::ops::ControlFlow;
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread::{self, JoinHandle};
-use std::time::{Duration, Instant};
-use tracing::{debug, info, warn};
+use std::time::Instant;
+use tracing::{debug, info};
 
 /// Application state for GUI updates
 #[derive(Debug, Clone)]
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "Independent facts, not a state machine"
-)]
 pub struct AppState {
     /// Whether HDR is currently enabled
     pub hdr_enabled: bool,
@@ -27,11 +23,6 @@ pub struct AppState {
     pub displays: Vec<DisplayState>,
     /// The monitored applications that are running
     pub active_apps: HashSet<AppIdentifier>,
-    /// Tell the user that an HDR display was connected after there had been none.
-    /// Set in one update only.
-    pub show_hdr_available_notification: bool,
-    /// Tell the user that no HDR display was found at startup. Set in one update only.
-    pub show_no_hdr_warning: bool,
 }
 
 impl AppState {
@@ -45,7 +36,8 @@ impl AppState {
 /// Application logic controller
 ///
 /// Belongs to the thread that handles the events. A switch can take a while, and more so if a
-/// driver does not answer. Only exiting has to wait for that, see [`ControllerHandle::finish`].
+/// driver does not answer. Only exiting has to wait for that, see
+/// [`ControllerHandle::finish`](super::ControllerHandle::finish).
 pub struct AppController {
     hdr: HdrSwitch,
     /// Receives every new state
@@ -54,9 +46,6 @@ pub struct AppController {
     /// Monitored apps that are currently running
     active_apps: HashSet<AppIdentifier>,
     hdr_displays_available: bool,
-    /// Notices for the next state update
-    announce_hdr_displays: bool,
-    warn_about_missing_hdr: bool,
 }
 
 impl AppController {
@@ -73,8 +62,6 @@ impl AppController {
             watched: WatchedApps::default(),
             active_apps: HashSet::new(),
             hdr_displays_available,
-            announce_hdr_displays: false,
-            warn_about_missing_hdr: !hdr_displays_available,
         }
     }
 
@@ -110,9 +97,7 @@ impl AppController {
     fn handle(&mut self, event: AppEvent, now: Instant) -> ControlFlow<()> {
         match event {
             AppEvent::WatchListChanged(watched) => self.handle_watch_list(watched, now),
-            AppEvent::Process { event, generation } => {
-                self.handle_process_event(event, generation, now);
-            }
+            AppEvent::Process(report) => self.handle_process_report(report, now),
             AppEvent::HdrState(event) => self.handle_hdr_state_event(event),
             AppEvent::Exiting { done } => {
                 self.finish();
@@ -141,8 +126,8 @@ impl AppController {
     }
 
     /// Switch HDR on when the first monitored app starts, and off when the last one stops.
-    /// `generation` is the one of the watch list that led to the event.
-    fn handle_process_event(&mut self, event: ProcessEvent, generation: u64, now: Instant) {
+    fn handle_process_report(&mut self, report: ProcessReport, now: Instant) {
+        let ProcessReport { event, generation } = report;
         match event {
             ProcessEvent::Started(app) => {
                 // The monitor announces all running apps again after the list has changed. The app
@@ -189,12 +174,10 @@ impl AppController {
             HdrStateEvent::DisplaysChanged => {}
             HdrStateEvent::DisplayConfigurationChanged { hdr_capable_count } => {
                 info!("Displays changed, {hdr_capable_count} connected display(s) support HDR");
-                let available = hdr_capable_count > 0;
-                self.announce_hdr_displays |= available && !self.hdr_displays_available;
-                self.hdr_displays_available = available;
+                self.hdr_displays_available = hdr_capable_count > 0;
 
                 // Some of the displays may be new
-                if available && !self.active_apps.is_empty() {
+                if self.hdr_displays_available && !self.active_apps.is_empty() {
                     self.hdr.enable();
                 }
             }
@@ -220,46 +203,15 @@ impl AppController {
         }
     }
 
-    fn send_state_update(&mut self) {
+    fn send_state_update(&self) {
         let state = AppState {
             hdr_enabled: self.hdr.is_on(),
             hdr_available: self.hdr_displays_available,
             displays: self.hdr.displays(),
             active_apps: self.active_apps.clone(),
-            show_hdr_available_notification: std::mem::take(&mut self.announce_hdr_displays),
-            show_no_hdr_warning: std::mem::take(&mut self.warn_about_missing_hdr),
         };
         debug!("New state: {state:?}");
         (self.on_state)(state);
-    }
-}
-
-/// How long to wait for the controller before the process ends. Far more than it needs, unless a
-/// driver hangs.
-const EXIT_TIMEOUT: Duration = Duration::from_secs(10);
-
-/// Lets the rest of the application wait for the controller before the process ends
-#[derive(Debug, Clone)]
-pub struct ControllerHandle {
-    event_sender: mpsc::Sender<AppEvent>,
-}
-
-impl ControllerHandle {
-    /// Create a handle for the controller that receives from the channel of `event_sender`.
-    pub fn new(event_sender: mpsc::Sender<AppEvent>) -> Self {
-        Self { event_sender }
-    }
-
-    /// Let the controller handle what has happened up to now, and switch HDR off if that is still
-    /// to come. To be called before the process ends.
-    pub fn finish(&self) {
-        let (done, finished) = mpsc::channel();
-        if self.event_sender.send(AppEvent::Exiting { done }).is_ok() {
-            // If the controller is gone, there is nothing to wait for
-            if finished.recv_timeout(EXIT_TIMEOUT) == Err(RecvTimeoutError::Timeout) {
-                warn!("Exiting although the controller is still busy");
-            }
-        }
     }
 }
 

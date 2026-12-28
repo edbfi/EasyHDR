@@ -23,10 +23,10 @@ use easyhdr::{
     config::{ConfigFile, ConfigStore},
     controller::{AppController, ControllerHandle},
     error::EasyHdrError,
-    hdr::{HdrController, WindowsVersion, version},
+    hdr::{DisplayState, Displays, HdrController, WindowsVersion, version},
     icons::IconStore,
     library::AppLibrary,
-    monitor::{HdrStateMonitor, ProcessMonitor},
+    monitor::{HdrStateMonitor, ProcessMonitor, WatchList},
     update::{self, Installation, Launch, ReleaseFeed, Start, Updater, UpdaterHandle},
     utils::{
         self, autostart, memory_profiler,
@@ -200,22 +200,22 @@ fn initialize_components(
     updates: PendingUpdates,
     profiler: &mut StartupProfiler,
 ) -> Result<(ProcessMonitor, Arc<AppLibrary>, GuiController)> {
-    let displays = HdrController::new().context("Failed to create HDR controller")?;
     let hdr = HdrController::new().context("Failed to create HDR controller")?;
     profiler.record_phase(StartupPhase::HdrControllerInit);
-    log_displays(&displays);
+    log_displays(&hdr.states());
 
     // Everything that the controller reacts to
     let (event_sender, events) = mpsc::channel();
+    let controller = ControllerHandle::new(event_sender);
 
-    let process_monitor = ProcessMonitor::new(event_sender.clone());
+    let watch_list = Arc::new(WatchList::new(controller.reporter()));
+    let process_monitor = ProcessMonitor::new(Arc::clone(&watch_list), controller.reporter());
     profiler.record_phase(StartupPhase::ProcessMonitorInit);
 
-    let hdr_state_monitor = HdrStateMonitor::new(Box::new(displays), event_sender.clone());
+    let hdr_state_monitor = HdrStateMonitor::new(Box::new(hdr.clone()), controller.reporter());
     profiler.record_phase(StartupPhase::HdrMonitorInit);
 
-    let library = Arc::new(AppLibrary::new(config, icons, process_monitor.watch_list()));
-    let controller = ControllerHandle::new(event_sender);
+    let library = Arc::new(AppLibrary::new(config, icons, watch_list));
     let (command_sender, commands) = mpsc::channel();
     let (gui_controller, sinks) = GuiController::new(
         Arc::clone(&library),
@@ -245,28 +245,15 @@ fn initialize_components(
 }
 
 /// Logs the displays and their HDR state, for diagnosing problems from a log file.
-fn log_displays(controller: &HdrController) {
-    for target in controller.displays() {
-        let mode = if target.supports_hdr {
-            match controller.is_hdr_enabled(target.id) {
-                Ok(true) => "HDR is on".to_string(),
-                Ok(false) => "HDR is off".to_string(),
-                Err(e) => {
-                    warn!("Failed to read the HDR state of {}: {e}", target.name);
-                    "supports HDR".to_string()
-                }
-            }
-        } else {
-            "does not support HDR".to_string()
-        };
-        let resolution = target.resolution.map_or_else(
-            || "unknown resolution".to_string(),
-            |(width, height)| format!("{width}x{height}"),
-        );
-        info!("{} ({resolution}): {mode}", target.name);
-        debug!("{} is {}", target.name, target.id);
+fn log_displays(displays: &[DisplayState]) {
+    for state in displays {
+        if state.supports_hdr && state.hdr_on.is_none() {
+            warn!("Failed to read the HDR state of {}", state.name);
+        }
+        info!("{state}");
+        debug!("{} is {}", state.name, state.id);
     }
-    if !controller.displays().iter().any(|d| d.supports_hdr) {
+    if !displays.iter().any(|display| display.supports_hdr) {
         warn!("HDR cannot be switched until a display that supports it is connected");
     }
 }

@@ -1,7 +1,7 @@
 //! HDR control for Windows displays, based on the Windows Display Configuration API.
 
-pub mod control;
-pub mod controller;
+mod control;
+mod controller;
 mod display;
 #[cfg_attr(not(windows), path = "display_config_unsupported.rs")]
 mod display_config;
@@ -10,9 +10,8 @@ pub(crate) mod fake;
 mod status;
 pub mod version;
 
-#[doc(hidden)]
-pub use control::NullHdrControl;
-pub use control::{HdrActivity, HdrControl};
-pub use controller::{DisplayId, DisplayTarget, HdrController};
-pub use display::{DisplayState, Resolution};
+pub use control::{Displays, HdrControl};
+pub use controller::HdrController;
+pub use display::{DisplayId, DisplayState, Resolution};
+pub(crate) use display::{HdrActivity, on_or_off};
 pub use version::WindowsVersion;

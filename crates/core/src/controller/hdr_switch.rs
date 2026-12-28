@@ -1,7 +1,8 @@
 //! Brings the displays into the wanted HDR state, now or later.
 
 use crate::error::{EasyHdrError, Result};
-use crate::hdr::{DisplayState, HdrActivity, HdrControl};
+use crate::hdr::{DisplayState, HdrActivity, HdrControl, on_or_off};
+use crate::utils::FailureLog;
 use std::time::{Duration, Instant};
 use tracing::{debug, error, info, warn};
 
@@ -22,29 +23,36 @@ pub(super) struct HdrSwitch {
     pending: Option<PendingSwitch>,
     /// Number of displays `EasyHDR` switched to HDR and has not switched back yet
     enabled_displays: usize,
-    /// Whether the last enumeration failed, to log only the first one of several failures
-    refresh_failing: bool,
+    refresh_log: FailureLog,
 }
 
-/// A switch that is due later: after the debounce window or as a retry
+/// A switch that is due later
 struct PendingSwitch {
     enable: bool,
     at: Instant,
-    retries_left: u8,
-    /// Hold the switch back until more HDR-capable displays than this are connected
-    wait_for_more_than: Option<usize>,
+    step: Step,
+}
+
+/// What to do when a pending switch is due
+#[derive(Clone, Copy)]
+enum Step {
+    /// Switch: the debounce window is over, or it is time for a retry
+    Switch { retries_left: u8 },
+    /// Look for displays, and hold the switch back until more HDR-capable ones than
+    /// `connected` are there
+    AwaitDisplays { connected: usize },
 }
 
 impl HdrSwitch {
     pub fn new(hdr: Box<dyn HdrControl>) -> Self {
-        let is_on = hdr.hdr_activity().is_on().unwrap_or(false);
+        let is_on = HdrActivity::of(&hdr.states()).is_on().unwrap_or(false);
         debug!("HDR is initially {}", on_or_off(is_on));
         Self {
             hdr,
             is_on,
             pending: None,
             enabled_displays: 0,
-            refresh_failing: false,
+            refresh_log: FailureLog::default(),
         }
     }
 
@@ -60,7 +68,11 @@ impl HdrSwitch {
 
     /// The displays found by the last enumeration, and their current mode.
     pub fn displays(&self) -> Vec<DisplayState> {
-        self.hdr.display_states()
+        self.hdr.states()
+    }
+
+    fn activity(&self) -> HdrActivity {
+        HdrActivity::of(&self.hdr.states())
     }
 
     /// Take note of a state reported by the monitor.
@@ -95,8 +107,9 @@ impl HdrSwitch {
         self.pending = Some(PendingSwitch {
             enable: false,
             at,
-            retries_left: SWITCH_RETRIES,
-            wait_for_more_than: None,
+            step: Step::Switch {
+                retries_left: SWITCH_RETRIES,
+            },
         });
     }
 
@@ -109,24 +122,34 @@ impl HdrSwitch {
     ///
     /// Returns whether it was attempted.
     pub fn run_pending(&mut self, now: Instant, wanted: bool) -> bool {
-        let Some(mut pending) = self.pending.take_if(|pending| now >= pending.at) else {
+        let Some(pending) = self.pending.take_if(|pending| now >= pending.at) else {
             return false;
         };
         if pending.enable != wanted {
             return false;
         }
-        if let Some(connected) = pending.wait_for_more_than {
-            self.refresh_displays();
-            if self.hdr.hdr_capable_count() > connected {
-                // Windows may still be restoring the HDR mode of the display
-                pending.wait_for_more_than = None;
+        match pending.step {
+            Step::Switch { retries_left } => {
+                self.switch(pending.enable, retries_left);
+                true
             }
-            pending.at = now + RETRY_DELAY;
-            self.pending = Some(pending);
-            return false;
+            Step::AwaitDisplays { connected } => {
+                let step = if self.has_more_displays_than(connected) {
+                    // Windows may still be restoring the HDR mode of the display
+                    Step::Switch {
+                        retries_left: SWITCH_RETRIES,
+                    }
+                } else {
+                    pending.step
+                };
+                self.pending = Some(PendingSwitch {
+                    at: now + RETRY_DELAY,
+                    step,
+                    ..pending
+                });
+                false
+            }
         }
-        self.switch(pending.enable, pending.retries_left);
-        true
     }
 
     /// Switch HDR off now if that is still to come, because there will be no later.
@@ -134,14 +157,19 @@ impl HdrSwitch {
         let Some(pending) = self.pending.take_if(|pending| !pending.enable) else {
             return;
         };
-        if let Some(connected) = pending.wait_for_more_than {
-            self.refresh_displays();
-            if self.hdr.hdr_capable_count() <= connected {
-                info!("HDR stays on for the disconnected display(s), because EasyHDR exits");
-                return;
-            }
+        if let Step::AwaitDisplays { connected } = pending.step
+            && !self.has_more_displays_than(connected)
+        {
+            info!("HDR stays on for the disconnected display(s), because EasyHDR exits");
+            return;
         }
         self.switch(false, 0);
+    }
+
+    /// Look whether more HDR-capable displays than `connected` are there now.
+    fn has_more_displays_than(&mut self, connected: usize) -> bool {
+        self.refresh_displays();
+        self.hdr.hdr_capable_count() > connected
     }
 
     /// Bring HDR into the wanted state on every display, scheduling a retry if that fails.
@@ -164,17 +192,17 @@ impl HdrSwitch {
                     "Waiting for a display to switch HDR {}: {e}",
                     on_or_off(enable)
                 );
-                self.retry(enable, SWITCH_RETRIES, Some(0));
+                self.schedule(enable, Step::AwaitDisplays { connected: 0 });
             }
             Err(e) => {
                 // Some displays may have been switched
-                self.is_on = self.hdr.hdr_activity().is_on().unwrap_or(self.is_on);
+                self.is_on = self.activity().is_on().unwrap_or(self.is_on);
                 if let Some(retries_left) = retries_left.checked_sub(1) {
                     warn!(
                         "Failed to switch HDR {}, trying again in {RETRY_DELAY:?}: {e}",
                         on_or_off(enable)
                     );
-                    self.retry(enable, retries_left, None);
+                    self.schedule(enable, Step::Switch { retries_left });
                 } else {
                     error!("Failed to switch HDR {}, giving up: {e}", on_or_off(enable));
                 }
@@ -184,16 +212,11 @@ impl HdrSwitch {
 
     /// Switch HDR unless every display is in the wanted state already.
     fn reach_state(&mut self, enable: bool) -> Result<()> {
-        let capable = self.hdr.hdr_capable_count();
-        if enable && capable == 0 {
+        let activity = self.activity();
+        if enable && activity.capable == 0 {
             return Err(EasyHdrError::HdrNotSupported);
         }
-        let wanted = if enable { capable } else { 0 };
-        let reached = HdrActivity {
-            active: wanted,
-            unreadable: 0,
-        };
-        if self.hdr.hdr_activity() == reached {
+        if activity.is_everywhere(enable) {
             info!(
                 "HDR is already {} for every connected display",
                 on_or_off(enable)
@@ -204,7 +227,7 @@ impl HdrSwitch {
         info!("Switching HDR {}", on_or_off(enable));
         if enable {
             // Displays missing since an earlier session still have to be switched off
-            self.enabled_displays = self.enabled_displays.max(capable);
+            self.enabled_displays = self.enabled_displays.max(activity.capable);
         }
         self.hdr.set_hdr(enable)
     }
@@ -216,37 +239,28 @@ impl HdrSwitch {
         if connected < self.enabled_displays {
             let missing = self.enabled_displays - connected;
             info!("HDR is still on for {missing} disconnected display(s)");
-            self.retry(false, SWITCH_RETRIES, Some(connected));
+            self.schedule(false, Step::AwaitDisplays { connected });
         } else {
             self.enabled_displays = 0;
         }
     }
 
-    fn retry(&mut self, enable: bool, retries_left: u8, wait_for_more_than: Option<usize>) {
+    fn schedule(&mut self, enable: bool, step: Step) {
         self.pending = Some(PendingSwitch {
             enable,
             at: Instant::now() + RETRY_DELAY,
-            retries_left,
-            wait_for_more_than,
+            step,
         });
     }
 
     /// Re-enumerate the displays, keeping the last known ones if that fails.
     pub fn refresh_displays(&mut self) {
-        let result = self.hdr.refresh();
-        let failed_before = std::mem::replace(&mut self.refresh_failing, result.is_err());
-        match result {
-            Err(e) if !failed_before => {
-                warn!("Failed to refresh displays, using the last known ones: {e}");
-            }
-            Ok(()) if failed_before => info!("The displays can be refreshed again"),
-            _ => {}
-        }
+        self.refresh_log.record(
+            &self.hdr.refresh(),
+            "Failed to refresh displays, using the last known ones",
+            "The displays can be refreshed again",
+        );
     }
-}
-
-fn on_or_off(is_on: bool) -> &'static str {
-    if is_on { "on" } else { "off" }
 }
 
 #[cfg(test)]

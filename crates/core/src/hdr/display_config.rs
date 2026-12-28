@@ -5,8 +5,7 @@
 
 #![expect(unsafe_code, reason = "Windows FFI for the Display Configuration API")]
 
-use super::controller::DisplayId;
-use super::display::{Resolution, TargetName};
+use super::display::{DisplayId, Resolution, TargetName};
 use super::status::HdrStatus;
 use super::version::WindowsVersion;
 use crate::error::{EasyHdrError, Result};
@@ -78,9 +77,12 @@ fn resolution(
     .contains(&path.targetInfo.rotation);
     // The documentation does not say whether the size is the one before or after the rotation
     Some(if is_portrait {
-        (width.min(height), width.max(height))
+        Resolution {
+            width: width.min(height),
+            height: width.max(height),
+        }
     } else {
-        (width, height)
+        Resolution { width, height }
     })
 }
 

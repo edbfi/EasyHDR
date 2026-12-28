@@ -112,10 +112,6 @@ pub enum EasyHdrError {
     #[error("UWP process detection failed: {0}")]
     UwpDetection(#[source] BoxError),
 
-    /// Windows returned a package name of an unknown format
-    #[error("Invalid package name: {0:?}")]
-    InvalidPackageName(String),
-
     /// Icon cache error
     #[error("Icon cache error: {0}")]
     IconCache(#[from] IconCacheError),

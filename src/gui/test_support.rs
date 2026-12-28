@@ -9,7 +9,7 @@ use crate::MainWindow;
 use easyhdr::app_dirs::AppDirs;
 use easyhdr::config::{AppConfig, ConfigFile, ConfigStore, MonitoredApp, UwpApp, Win32App};
 use easyhdr::controller::{AppState, ControllerHandle};
-use easyhdr::hdr::DisplayState;
+use easyhdr::hdr::{DisplayId, DisplayState};
 use easyhdr::icons::{Icon, IconStore};
 use easyhdr::library::AppLibrary;
 use easyhdr::monitor::WatchList;
@@ -65,13 +65,14 @@ pub fn library(dir: &TempDir, monitored_apps: Vec<MonitoredApp>) -> AppLibrary {
     AppLibrary::new(
         ConfigStore::new(ConfigFile::new(dirs.config_file()), config),
         IconStore::new(dirs.icon_cache()),
-        Arc::new(WatchList::new(mpsc::channel().0)),
+        Arc::new(WatchList::new(drop)),
     )
 }
 
 /// Display of unknown size. `hdr_on` is `None` for one without HDR.
 pub fn display(name: &str, hdr_on: Option<bool>) -> DisplayState {
     DisplayState {
+        id: DisplayId::default(),
         name: name.to_string(),
         resolution: None,
         supports_hdr: hdr_on.is_some(),
@@ -89,8 +90,6 @@ pub fn state(hdr_enabled: bool) -> AppState {
             display("Office 24", None),
         ],
         active_apps: HashSet::new(),
-        show_hdr_available_notification: false,
-        show_no_hdr_warning: false,
     }
 }
 

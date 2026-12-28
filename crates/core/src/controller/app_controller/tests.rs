@@ -2,8 +2,10 @@
 
 use super::super::hdr_switch::{DISABLE_DEBOUNCE, RETRY_DELAY};
 use super::*;
+use crate::controller::ControllerHandle;
 use crate::hdr::fake::FakeHdr;
 use std::sync::Arc;
+use std::time::Duration;
 
 const TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -65,7 +67,7 @@ impl Fixture {
     fn handle(&mut self, event: ProcessEvent, generation: u64) {
         let _ = self
             .controller
-            .handle(AppEvent::Process { event, generation }, Instant::now());
+            .handle(ProcessReport { event, generation }.into(), Instant::now());
     }
 
     fn stop_after_debounce(&mut self, app: AppIdentifier) {
@@ -150,13 +152,16 @@ fn state_updates_list_the_running_apps() {
 
 #[test]
 fn state_updates_say_whether_an_hdr_display_is_connected() {
-    let mut fixture = Fixture::new([]);
-    fixture.new_states();
-    for hdr_capable_count in [0, 1] {
+    let hdr = FakeHdr::default();
+    hdr.edit(|display| display.disconnected = true);
+    let mut fixture = Fixture::with_hdr([], hdr);
+    for hdr_capable_count in [1, 2, 0, 1] {
         fixture.connect_displays(hdr_capable_count);
-        let state = fixture.states.try_recv().unwrap();
-        assert_eq!(state.hdr_available, hdr_capable_count > 0);
     }
+
+    let states = fixture.new_states().into_iter();
+    let available: Vec<_> = states.map(|state| state.hdr_available).collect();
+    assert_eq!(available, [false, true, true, false, true]);
 }
 
 #[test]
@@ -423,28 +428,6 @@ fn external_changes_are_passed_on_to_the_gui() {
 }
 
 #[test]
-fn notices_about_hdr_displays_are_sent_once() {
-    let hdr = FakeHdr::default();
-    hdr.edit(|display| display.disconnected = true);
-    let mut fixture = Fixture::with_hdr([], hdr);
-
-    fixture.connect_displays(1);
-    fixture.connect_displays(2);
-
-    let notices: Vec<_> = fixture
-        .new_states()
-        .into_iter()
-        .map(|state| {
-            (
-                state.show_no_hdr_warning,
-                state.show_hdr_available_notification,
-            )
-        })
-        .collect();
-    assert_eq!(notices, [(true, false), (false, true), (false, false)]);
-}
-
-#[test]
 fn event_loop_handles_all_kinds_of_events() {
     let fixture = Fixture::new([]);
     let hdr = fixture.hdr;
@@ -460,7 +443,7 @@ fn event_loop_handles_all_kinds_of_events() {
         [win32("app")],
     )));
     assert!(!next_state().hdr_enabled);
-    let process = |event| AppEvent::Process { event, generation };
+    let process = |event| ProcessReport { event, generation }.into();
     send(process(ProcessEvent::Started(win32("app"))));
     assert!(next_state().hdr_enabled);
     send(AppEvent::HdrState(HdrStateEvent::Disabled));
@@ -569,11 +552,11 @@ fn nothing_switches_hdr_on_again_while_exiting() {
     let (event_sender, events) = mpsc::channel();
     let (done, _finished) = mpsc::channel();
     event_sender.send(AppEvent::Exiting { done }).unwrap();
-    let started = AppEvent::Process {
+    let started = ProcessReport {
         event: ProcessEvent::Started(win32("app")),
         generation: fixture.generation,
     };
-    event_sender.send(started).unwrap();
+    event_sender.send(started.into()).unwrap();
     drop(event_sender);
 
     fixture.controller.spawn(events).join().unwrap();

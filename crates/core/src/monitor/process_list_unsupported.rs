@@ -10,18 +10,12 @@ pub struct ProcessList {}
 
 impl ProcessSource for ProcessList {
     fn scan(&mut self) -> Result<Vec<Process<'_>>> {
-        Err(unsupported())
+        Err(EasyHdrError::ProcessMonitor(
+            "Process monitoring is only supported on Windows".into(),
+        ))
     }
 
     fn interval(&self) -> Duration {
         Duration::from_secs(1)
     }
-}
-
-pub fn package_family_name(_pid: u32) -> Result<Option<String>> {
-    Err(unsupported())
-}
-
-fn unsupported() -> EasyHdrError {
-    EasyHdrError::ProcessMonitor("Process monitoring is only supported on Windows".into())
 }

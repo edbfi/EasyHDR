@@ -1,7 +1,6 @@
 //! Stand-in for `display_config` on platforms without the Windows Display Configuration API.
 
-use super::controller::DisplayId;
-use super::display::{Resolution, TargetName};
+use super::display::{DisplayId, Resolution, TargetName};
 use super::status::HdrStatus;
 use super::version::WindowsVersion;
 use crate::error::{EasyHdrError, Result};

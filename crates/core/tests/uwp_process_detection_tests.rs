@@ -8,14 +8,16 @@
 
 #![cfg(windows)]
 
-use easyhdr::{
-    config::{MonitoredApp, UwpApp, Win32App},
-    event::AppEvent,
-    monitor::{AppIdentifier, ProcessEvent, ProcessMonitor},
-};
+mod support {
+    pub mod win32_app;
+}
+
+use easyhdr::config::{MonitoredApp, UwpApp};
+use easyhdr::monitor::{AppIdentifier, ProcessEvent, ProcessMonitor, ProcessReport, WatchList};
 use std::process::Command;
-use std::sync::mpsc;
+use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
+use support::win32_app::win32_app;
 use uuid::Uuid;
 
 const CALCULATOR: &str = "Microsoft.WindowsCalculator_8wekyb3d8bbwe";
@@ -35,28 +37,23 @@ fn calculator_app(enabled: bool) -> MonitoredApp {
     })
 }
 
-fn notepad_app() -> MonitoredApp {
-    MonitoredApp::Win32(Win32App {
-        id: Uuid::new_v4(),
-        display_name: "Notepad".to_string(),
-        exe_path: "C:\\Windows\\notepad.exe".into(),
-        process_name: "notepad".to_string(),
-        enabled: true,
-    })
+fn start_monitor(apps: &[MonitoredApp]) -> mpsc::Receiver<ProcessReport> {
+    let watch_list = Arc::new(WatchList::new(drop));
+    watch_list.set_apps(apps);
+    let (sender, reports) = mpsc::channel();
+    let on_report = move |report| {
+        // The test may be over
+        let _ = sender.send(report);
+    };
+    ProcessMonitor::new(watch_list, on_report).start();
+    reports
 }
 
-fn start_monitor(apps: &[MonitoredApp]) -> mpsc::Receiver<AppEvent> {
-    let (tx, rx) = mpsc::channel();
-    let monitor = ProcessMonitor::new(tx);
-    monitor.watch_list().set_apps(apps);
-    monitor.start();
-    rx
-}
-
-fn wait_for(events: &mpsc::Receiver<AppEvent>, expected: &ProcessEvent) -> bool {
+fn wait_for(reports: &mpsc::Receiver<ProcessReport>, expected: &ProcessEvent) -> bool {
     let deadline = Instant::now() + TIMEOUT;
-    while let Ok(event) = events.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
-        if matches!(event, AppEvent::Process { event, .. } if event == *expected) {
+    while let Ok(report) = reports.recv_timeout(deadline.saturating_duration_since(Instant::now()))
+    {
+        if report.event == *expected {
             return true;
         }
     }
@@ -72,37 +69,37 @@ fn launch_calculator() {
 
 #[test]
 fn test_uwp_app_detection_calculator_started() {
-    let events = start_monitor(&[calculator_app(true)]);
+    let reports = start_monitor(&[calculator_app(true)]);
     launch_calculator();
-    assert!(wait_for(&events, &ProcessEvent::Started(calculator())));
+    assert!(wait_for(&reports, &ProcessEvent::Started(calculator())));
 }
 
 #[test]
 #[ignore = "Closes every open Calculator"]
 fn test_uwp_app_detection_calculator_stopped() {
-    let events = start_monitor(&[calculator_app(true)]);
+    let reports = start_monitor(&[calculator_app(true)]);
     launch_calculator();
-    assert!(wait_for(&events, &ProcessEvent::Started(calculator())));
+    assert!(wait_for(&reports, &ProcessEvent::Started(calculator())));
 
     Command::new("taskkill")
         .args(["/F", "/IM", "CalculatorApp.exe"])
         .status()
         .expect("taskkill can be started");
-    assert!(wait_for(&events, &ProcessEvent::Stopped(calculator())));
+    assert!(wait_for(&reports, &ProcessEvent::Stopped(calculator())));
 }
 
 #[test]
 fn test_mixed_win32_and_uwp_detection() {
-    let events = start_monitor(&[notepad_app(), calculator_app(true)]);
+    let reports = start_monitor(&[win32_app("notepad"), calculator_app(true)]);
     launch_calculator();
-    assert!(wait_for(&events, &ProcessEvent::Started(calculator())));
+    assert!(wait_for(&reports, &ProcessEvent::Started(calculator())));
 
-    let events = start_monitor(&[notepad_app(), calculator_app(true)]);
+    let reports = start_monitor(&[win32_app("notepad"), calculator_app(true)]);
     let mut notepad = Command::new("notepad.exe")
         .spawn()
         .expect("Notepad can be started");
     let detected = wait_for(
-        &events,
+        &reports,
         &ProcessEvent::Started(AppIdentifier::Win32("notepad".to_string())),
     );
     let _ = notepad.kill();
@@ -112,11 +109,9 @@ fn test_mixed_win32_and_uwp_detection() {
 
 #[test]
 fn test_disabled_uwp_app_not_monitored() {
-    let events = start_monitor(&[calculator_app(false)]);
+    let reports = start_monitor(&[calculator_app(false)]);
     launch_calculator();
     std::thread::sleep(Duration::from_secs(3));
-    let reported = events
-        .try_iter()
-        .find(|event| matches!(event, AppEvent::Process { .. }));
-    assert!(reported.is_none(), "unexpected event: {reported:?}");
+    let reported = reports.try_recv();
+    assert!(reported.is_err(), "unexpected report: {reported:?}");
 }

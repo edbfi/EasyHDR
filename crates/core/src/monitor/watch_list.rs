@@ -1,13 +1,12 @@
 //! The applications to watch, as the library tells the process monitor and the controller.
 
 use crate::config::MonitoredApp;
-use crate::event::AppEvent;
 use parking_lot::{Condvar, Mutex};
 use std::collections::HashSet;
 use std::fmt;
-use std::sync::{Arc, mpsc};
+use std::sync::Arc;
 use std::time::Duration;
-use tracing::{debug, info};
+use tracing::info;
 
 /// Identifies a monitored application among the running processes
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -46,27 +45,29 @@ pub struct WatchedApps {
 }
 
 /// The current watch list
-#[derive(Debug)]
 pub struct WatchList {
     apps: Mutex<WatchedApps>,
     changed: Condvar,
-    event_sender: mpsc::Sender<AppEvent>,
+    on_change: Box<dyn Fn(WatchedApps) + Send + Sync>,
 }
 
 impl WatchList {
-    /// Create an empty list, which announces its changes to the receiver of `event_sender`.
-    pub fn new(event_sender: mpsc::Sender<AppEvent>) -> Self {
+    /// Create an empty list, which passes every new version of itself on to `on_change`.
+    ///
+    /// `on_change` must not wait for anything or use the list, because the list is locked
+    /// meanwhile.
+    pub fn new(on_change: impl Fn(WatchedApps) + Send + Sync + 'static) -> Self {
         Self {
             apps: Mutex::default(),
             changed: Condvar::new(),
-            event_sender,
+            on_change: Box::new(on_change),
         }
     }
 
     /// Watch the enabled ones of `apps` from now on, and wake up the process monitor.
     ///
-    /// The controller hears of the new list before the process monitor can use it. It therefore
-    /// knows the list that a process event is based on, or one that has replaced it.
+    /// `on_change` hears of the new list before the process monitor can use it. Whoever reacts to
+    /// both therefore knows the list that a process event is based on, or one that has replaced it.
     pub fn set_apps(&self, apps: &[MonitoredApp]) {
         let identifiers: Vec<_> = apps
             .iter()
@@ -78,11 +79,8 @@ impl WatchList {
             let mut current = self.apps.lock();
             current.identifiers = Arc::new(identifiers.into_iter().collect());
             current.generation += 1;
-            // The process monitor waits for the lock, and an unbounded channel never blocks
-            let event = AppEvent::WatchListChanged(current.clone());
-            if self.event_sender.send(event).is_err() {
-                debug!("Nothing reacts to the watch list, because the controller is gone");
-            }
+            // Still locked, so the process monitor has to wait
+            (self.on_change)(current.clone());
         }
         self.changed.notify_all();
     }

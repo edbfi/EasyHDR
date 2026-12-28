@@ -1,10 +1,8 @@
-//! Lists the running processes and the packages they belong to.
+//! Lists the running processes.
 
 use super::process_monitor::ProcessSource;
 use super::process_records::{Layout, Process, parse};
 use crate::error::{EasyHdrError, Result};
-use crate::uwp::{detect_uwp_process, open_process};
-use std::os::windows::io::AsHandle;
 use std::time::Duration;
 use tracing::{debug, info};
 use windows::Wdk::System::SystemInformation::{
@@ -167,13 +165,6 @@ impl ProcessList {
             "The list of processes does not fit into the buffer".into(),
         ))
     }
-}
-
-/// Package family name of a process, or `None` if it has no package identity.
-///
-/// Fails for protected processes and for processes that have exited.
-pub fn package_family_name(pid: u32) -> Result<Option<String>> {
-    detect_uwp_process(open_process(pid)?.as_handle())
 }
 
 #[cfg(test)]
