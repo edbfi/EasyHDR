@@ -1,5 +1,6 @@
 //! Loading and saving the configuration file.
 
+use crate::atomic_file;
 use crate::config::models::AppConfig;
 use crate::error::Result;
 use serde_json::{Map, Value};
@@ -36,14 +37,8 @@ impl ConfigFile {
     /// Save the configuration with an atomic write.
     pub fn save(&self, config: &AppConfig) -> Result<()> {
         let path = &self.path;
-        let temp_path = path.with_extension("json.tmp");
         let json = serde_json::to_string_pretty(config)?;
-
-        if let Some(directory) = path.parent() {
-            fs::create_dir_all(directory)?;
-        }
-        fs::write(&temp_path, json)?;
-        fs::rename(&temp_path, path)?;
+        atomic_file::write(path, json.as_bytes())?;
         debug!("Configuration saved to {path:?}");
         Ok(())
     }

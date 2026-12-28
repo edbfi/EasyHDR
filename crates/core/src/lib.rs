@@ -14,6 +14,7 @@
 //! It tells both the monitor and the controller which applications to watch.
 
 pub mod app_dirs;
+mod atomic_file;
 pub mod autostart;
 pub mod config;
 pub mod controller;

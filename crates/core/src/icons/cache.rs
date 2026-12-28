@@ -1,13 +1,34 @@
 //! Icons on disk, as `{app id}.png`.
 
 use super::Icon;
-use crate::error::{IconCacheError, Result};
+use crate::atomic_file;
+use crate::error::Result;
+use image::ImageError;
 use std::fs;
-use std::io::{self, Write};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
+use thiserror::Error;
 use tracing::debug;
 use uuid::Uuid;
+
+/// Failed to read, write or remove the file of a cached icon
+#[derive(Debug, Error)]
+#[error("{}: {cause}", path.display())]
+pub struct IconCacheError {
+    path: PathBuf,
+    #[source]
+    cause: ImageError,
+}
+
+impl IconCacheError {
+    fn new(path: &Path, cause: ImageError) -> Self {
+        Self {
+            path: path.to_path_buf(),
+            cause,
+        }
+    }
+}
 
 /// Directory of cached icons
 ///
@@ -32,17 +53,10 @@ impl IconCache {
     /// connected, does not count as newer: there is no better icon at the moment.
     pub fn load_icon(&self, app_id: Uuid, source_path: Option<&Path>) -> Result<Option<Icon>> {
         let path = self.icon_path(app_id);
+        let failed = |cause| IconCacheError::new(&path, cause);
         let png = match fs::read(&path) {
-            Ok(png) => png,
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
-            Err(source) => {
-                return Err(IconCacheError::CacheReadError {
-                    app_id,
-                    path,
-                    source,
-                }
-                .into());
-            }
+            png => png.map_err(|e| failed(e.into()))?,
         };
         if let Some(source_path) = source_path
             && let (Ok(source), Ok(icon)) = (modified(source_path), modified(&path))
@@ -51,39 +65,23 @@ impl IconCache {
             debug!("Cached icon of app {app_id} is older than {source_path:?}");
             return Ok(None);
         }
-        Icon::from_png(&png)
-            .map(Some)
-            .map_err(|source| IconCacheError::PngDecodingError { app_id, source }.into())
+        Ok(Some(Icon::from_png(&png).map_err(failed)?))
     }
 
     /// Save an icon.
     pub fn save_icon(&self, app_id: Uuid, icon: &Icon) -> Result<()> {
-        let png = icon
-            .to_png()
-            .map_err(|source| IconCacheError::PngEncodingError { app_id, source })?;
-
         let path = self.icon_path(app_id);
-        self.write_atomically(&path, &png).map_err(|source| {
-            IconCacheError::CacheWriteError {
-                app_id,
-                path,
-                source,
-            }
-            .into()
-        })
+        icon.to_png()
+            .and_then(|png| Ok(atomic_file::write(&path, &png)?))
+            .map_err(|cause| IconCacheError::new(&path, cause).into())
     }
 
     /// Remove an icon, if it is cached.
     pub fn remove_icon(&self, app_id: Uuid) -> Result<()> {
         let path = self.icon_path(app_id);
         match fs::remove_file(&path) {
-            Err(source) if source.kind() != io::ErrorKind::NotFound => {
-                Err(IconCacheError::IconRemovalFailed {
-                    app_id,
-                    path,
-                    source,
-                }
-                .into())
+            Err(e) if e.kind() != io::ErrorKind::NotFound => {
+                Err(IconCacheError::new(&path, e.into()).into())
             }
             _ => Ok(()),
         }
@@ -91,17 +89,6 @@ impl IconCache {
 
     fn icon_path(&self, app_id: Uuid) -> PathBuf {
         self.directory.join(format!("{app_id}.png"))
-    }
-
-    fn write_atomically(&self, path: &Path, contents: &[u8]) -> io::Result<()> {
-        fs::create_dir_all(&self.directory)?;
-        // In the same directory, because a rename is only atomic within a file system
-        let mut file = tempfile::Builder::new()
-            .suffix(".tmp")
-            .tempfile_in(&self.directory)?;
-        file.write_all(contents)?;
-        file.persist(path)?;
-        Ok(())
     }
 }
 
@@ -183,11 +170,8 @@ mod tests {
         fs::write(cache.icon_path(app_id), "not a PNG").unwrap();
 
         let error = cache.load_icon(app_id, None).unwrap_err();
-        assert_matches!(
-            error,
-            EasyHdrError::IconCache(IconCacheError::PngDecodingError { app_id: id, .. })
-                if id == app_id
-        );
+        assert_matches!(error, EasyHdrError::IconCache(_));
+        assert!(error.to_string().contains(&app_id.to_string()), "{error}");
 
         cache.save_icon(app_id, &icon(2)).unwrap();
         assert_eq!(cache.load_icon(app_id, None).unwrap(), Some(icon(2)));

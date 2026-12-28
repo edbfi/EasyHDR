@@ -8,6 +8,6 @@ mod icon;
 mod source;
 mod store;
 
-pub use cache::IconCache;
+pub use cache::{IconCache, IconCacheError};
 pub use icon::Icon;
 pub use store::{IconStore, IconUsage};
