@@ -139,3 +139,6 @@ impl UpdateView {
             })
     }
 }
+
+#[cfg(test)]
+mod tests;

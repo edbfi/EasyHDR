@@ -157,3 +157,6 @@ impl Visibility {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

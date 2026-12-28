@@ -97,34 +97,4 @@ fn store(values: &PreferenceValues, preferences: &mut UserPreferences) {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn storing_values_keeps_everything_that_the_dialog_does_not_show() {
-        let mut preferences = UserPreferences {
-            last_update_check_time: 42,
-            cached_latest_version: "1.2.3".to_string(),
-            monitoring_interval_ms: 700,
-            auto_open_release_page: true,
-            ..UserPreferences::default()
-        };
-        let changed = PreferenceValues {
-            auto_start: true,
-            start_minimized_to_tray: true,
-            minimize_to_tray_on_minimize: false,
-            minimize_to_tray_on_close: true,
-            show_tray_notifications: false,
-            show_update_notifications: false,
-            automatic_updates: false,
-        };
-
-        store(&changed, &mut preferences);
-
-        assert_eq!(values(&preferences), changed);
-        assert_eq!(preferences.last_update_check_time, 42);
-        assert_eq!(preferences.cached_latest_version, "1.2.3");
-        assert_eq!(preferences.monitoring_interval_ms, 700);
-        assert!(preferences.auto_open_release_page);
-    }
-}
+mod tests;

@@ -200,20 +200,4 @@ fn is_listed(apps: &[MonitoredApp], new: &MonitoredApp) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::gui::test_support::{program, store_app};
-
-    #[test]
-    fn the_same_app_is_not_listed_twice() {
-        let apps = [program("Notepad"), store_app("Photos")];
-        let MonitoredApp::Win32(mut other_case) = program("Notepad") else {
-            unreachable!()
-        };
-        other_case.exe_path = "NOTEPAD.EXE".into();
-
-        assert!(is_listed(&apps, &MonitoredApp::Win32(other_case)));
-        assert!(is_listed(&apps, &store_app("Photos")));
-        assert!(!is_listed(&apps, &program("Photos")));
-    }
-}
+mod tests;

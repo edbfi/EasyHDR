@@ -151,4 +151,13 @@ mod tests {
         assert_eq!(test.global::<Icons>().get_state(), IconReload::Done);
         assert_eq!(test.library.icons.get(app.id()), Some(icon(2)));
     }
+
+    #[test]
+    fn reloading_icons_shows_that_it_is_running() {
+        let mut test = TestApp::new(vec![]);
+        test.click("Settings");
+        test.click("Reload icons");
+        assert!(!test.is_enabled("Reload icons"));
+        assert!(test.shows("Reading the icons of your apps…"));
+    }
 }

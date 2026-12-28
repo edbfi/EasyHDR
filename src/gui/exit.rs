@@ -203,3 +203,6 @@ impl Exit {
         (self.settle)();
     }
 }
+
+#[cfg(test)]
+mod tests;
