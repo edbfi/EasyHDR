@@ -66,7 +66,7 @@ impl Installation {
     /// Create the file for the download with this digest, unless it is there already. Those of other
     /// versions are deleted.
     pub(super) fn prepare_download(&self, digest: &Sha256Digest) -> io::Result<PathBuf> {
-        let name = digest.to_string().replace("sha256:", "")[..16].to_string() + ".exe";
+        let name = digest.to_string().trim_prefix("sha256:")[..16].to_string() + ".exe";
         let path = self.dir.join(name);
         self.delete_downloads(Some(&path));
 

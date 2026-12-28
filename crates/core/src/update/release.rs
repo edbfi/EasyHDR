@@ -125,7 +125,7 @@ impl TryFrom<GitHubRelease> for Release {
             ));
         }
         let tag = &release.tag_name;
-        let version = Version::parse(tag.trim_start_matches('v'))
+        let version = Version::parse(tag.trim_prefix('v'))
             .map_err(|e| UpdateError::Response(format!("version {tag:?}: {e}").into()))?;
         let package = release
             .assets
