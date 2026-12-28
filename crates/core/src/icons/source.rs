@@ -53,7 +53,9 @@ pub(super) fn of_store_apps(apps: &[&UwpApp]) -> Vec<(Uuid, Icon)> {
                 return Vec::new();
             }
             let packages = crate::uwp::enumerate_packages().unwrap_or_else(|e| {
-                tracing::warn!("The icons of Store apps are missing: {e}");
+                tracing::warn!(
+                    "The icons of Store apps are missing, because the packages cannot be listed: {e}"
+                );
                 Vec::new()
             });
             let icon = |app: &UwpApp| {

@@ -22,8 +22,10 @@ pub struct HdrController {
 impl HdrController {
     /// Create a controller and enumerate the displays.
     pub fn new() -> Result<Self, HdrError> {
+        let windows_version = WindowsVersion::detect()
+            .ok_or_else(|| HdrError::Refused("Windows did not report its version".into()))?;
         let mut controller = Self {
-            windows_version: WindowsVersion::detect()?,
+            windows_version,
             displays: Vec::new(),
         };
         controller.refresh()?;
