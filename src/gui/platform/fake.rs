@@ -29,6 +29,7 @@ struct Fake {
     title_bar: Option<Color>,
     exited: bool,
     has_quit_event_loop: bool,
+    working_set_trims: u32,
 }
 
 thread_local! {
@@ -92,6 +93,11 @@ pub fn has_exited() -> bool {
 
 pub fn has_quit_event_loop() -> bool {
     with(|fake| fake.has_quit_event_loop)
+}
+
+/// How often the working set was trimmed
+pub fn working_set_trims() -> u32 {
+    with(|fake| fake.working_set_trims)
 }
 
 pub struct TrayIcon;
@@ -166,6 +172,10 @@ pub fn set_auto_start(enabled: bool) -> io::Result<()> {
     }
     with(|fake| fake.auto_start = Some(enabled));
     Ok(())
+}
+
+pub fn trim_working_set() {
+    with(|fake| fake.working_set_trims += 1);
 }
 
 pub fn quit_event_loop() {

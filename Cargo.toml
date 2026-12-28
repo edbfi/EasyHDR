@@ -58,7 +58,16 @@ easyhdr-core = { path = "crates/core" }
 # GUI
 # Use Skia renderer for better font rendering quality on Windows
 # The default FemtoVG renderer has poor font rasterization (see: https://github.com/slint-ui/slint/issues/6365)
-slint = { version = "1.19.1", features = ["renderer-skia"] }
+# It draws on the CPU: "renderer-skia" uses Direct3D 12, and the graphics driver keeps 90 MB of RAM for
+# that even while the window is hidden. Default features would only add renderers and a tray icon
+# that nothing uses, here and in the Windows dependencies below.
+slint = { version = "1.19.1", default-features = false, features = [
+    "accessibility",
+    "backend-winit",
+    "compat-1-2",
+    "renderer-skia-software",
+    "std",
+] }
 
 anyhow = "1.0.103"  # 1.0.103+ fixes RUSTSEC-2026-0190 (unsound Error::downcast_mut)
 image.workspace = true
@@ -73,7 +82,7 @@ windows = { workspace = true, features = [
     "UI_Notifications",
 ] }
 # Slint's feature gives out the native window, through the types of raw-window-handle
-slint = { version = "1.19.1", features = ["raw-window-handle-06"] }
+slint = { version = "1.19.1", default-features = false, features = ["raw-window-handle-06"] }
 tray-icon = "0.29"
 rfd = "0.18"  # File dialogs
 winreg.workspace = true  # Name and icon for notifications

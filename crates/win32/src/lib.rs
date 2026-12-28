@@ -27,7 +27,8 @@ cfg_select! {
         };
         pub use named_mutex::NamedMutex;
         pub use process::{
-            list_processes, own_handle_count, package_family_name, without_error_dialogs,
+            list_processes, own_handle_count, package_family_name, trim_working_set,
+            without_error_dialogs,
         };
         pub use version_info::VersionInfo;
         pub use window::{Window, small_icon_width};

@@ -1,12 +1,10 @@
 #![expect(clippy::unwrap_used)]
 //! Benchmarks for the icon cache
 //!
-//! Targets for loading in parallel, as at startup: 50 ms for 10 apps, 150 ms for 50 and 250 ms
-//! for 100.
+//! Targets for loading, as at startup: 50 ms for 10 apps, 150 ms for 50 and 250 ms for 100.
 
 use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
 use easyhdr::icons::{Icon, IconCache};
-use rayon::prelude::*;
 use std::hint::black_box;
 use tempfile::TempDir;
 use uuid::Uuid;
@@ -38,23 +36,10 @@ fn populated_cache(icon_count: u8) -> (TempDir, IconCache, Vec<Uuid>) {
 }
 
 fn bench_load(c: &mut Criterion) {
-    let mut group = c.benchmark_group("icon_cache_parallel_load");
+    let mut group = c.benchmark_group("icon_cache_load");
     for count in APP_COUNTS {
         let (_dir, cache, app_ids) = populated_cache(count);
-        group.bench_function(BenchmarkId::new("parallel_load", count), |b| {
-            b.iter(|| -> Vec<_> {
-                let ids = black_box(&app_ids).par_iter();
-                ids.map(|id| cache.load_icon(*id, None).unwrap()).collect()
-            });
-        });
-    }
-    group.finish();
-
-    // The baseline that loading in parallel has to beat
-    let mut group = c.benchmark_group("icon_cache_sequential_load");
-    for count in APP_COUNTS {
-        let (_dir, cache, app_ids) = populated_cache(count);
-        group.bench_function(BenchmarkId::new("sequential_load", count), |b| {
+        group.bench_function(BenchmarkId::from_parameter(count), |b| {
             b.iter(|| -> Vec<_> {
                 let ids = black_box(&app_ids).iter();
                 ids.map(|id| cache.load_icon(*id, None).unwrap()).collect()

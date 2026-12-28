@@ -3,7 +3,6 @@
 use super::{Icon, IconCache, IconCacheError, source};
 use crate::config::MonitoredApp;
 use parking_lot::Mutex;
-use rayon::prelude::*;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use tracing::{debug, info, warn};
@@ -75,9 +74,9 @@ impl IconStore {
     ///
     /// The icons of Store apps are only on the disk. See [`Self::load_all`].
     pub fn load(&self, apps: &[MonitoredApp]) {
-        let missing = self.missing(apps);
-        let restored: Vec<_> = missing
-            .par_iter()
+        let restored: Vec<_> = self
+            .missing(apps)
+            .into_iter()
             .filter_map(|app| Some((app.id(), self.load_cached(app)?)))
             .collect();
         debug!("Restored {} icons from the disk cache", restored.len());

@@ -14,7 +14,7 @@ use easyhdr::autostart;
 use easyhdr::uwp::{self, UwpPackageInfo};
 use std::io;
 use std::path::PathBuf;
-use tracing::warn;
+use tracing::{debug, warn};
 
 /// Let the user choose executables, returning none if they cancel
 pub fn pick_executables() -> Vec<PathBuf> {
@@ -54,6 +54,14 @@ pub fn set_auto_start(enabled: bool) -> io::Result<()> {
         autostart::enable()
     } else {
         autostart::disable()
+    }
+}
+
+/// Let Windows give the RAM of the application to others until it is used again. Frees nothing.
+pub fn trim_working_set() {
+    match win32::trim_working_set() {
+        Ok(()) => debug!("Trimmed the working set"),
+        Err(e) => debug!("Failed to trim the working set: {e}"),
     }
 }
 

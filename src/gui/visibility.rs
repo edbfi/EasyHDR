@@ -1,5 +1,6 @@
 //! Showing the window and hiding it in the tray
 
+use super::idle_memory::IdleMemory;
 use super::quiet::Quiet;
 use super::window_state::Geometry;
 use super::{SharedLibrary, app_list, icons, platform};
@@ -21,6 +22,7 @@ pub(super) struct Visibility {
     library: SharedLibrary,
     geometry: Geometry,
     quiet: Rc<Quiet>,
+    idle_memory: IdleMemory,
     watch: Timer,
     was_minimized: Cell<bool>,
     /// Whether the native window has the title bar of `EasyHDR`
@@ -38,6 +40,7 @@ impl Visibility {
             library: library.clone(),
             geometry: Geometry::restore(window, library),
             quiet: quiet.clone(),
+            idle_memory: IdleMemory::default(),
             watch: Timer::default(),
             was_minimized: Cell::new(false),
             has_title_bar: Cell::new(false),
@@ -55,12 +58,19 @@ impl Visibility {
         visibility
     }
 
+    /// Leave the window in the tray at first
+    pub(super) fn stay_hidden(&self) {
+        debug!("Starting minimized to tray");
+        self.with_window(|this, window| this.idle_memory.window_disappeared(window));
+    }
+
     /// Show the window for the first time
     pub(super) fn show(self: &Rc<Self>) -> Result<(), PlatformError> {
         let Some(window) = self.window.upgrade() else {
             return Ok(());
         };
         window.show()?;
+        self.idle_memory.window_appeared();
         self.quiet.set_window_hidden(false);
         self.style_title_bar(&window);
 
@@ -108,15 +118,19 @@ impl Visibility {
         }
 
         let is_minimized = window.window().is_minimized();
-        if is_minimized
-            && !self.was_minimized.get()
-            && self
-                .library
-                .read(|config| config.preferences.minimize_to_tray_on_minimize)
+        if self.was_minimized.replace(is_minimized) == is_minimized {
+            return;
+        }
+        if !is_minimized {
+            self.idle_memory.window_appeared();
+        } else if self
+            .library
+            .read(|config| config.preferences.minimize_to_tray_on_minimize)
         {
             self.hide(window);
+        } else {
+            self.idle_memory.window_disappeared(window);
         }
-        self.was_minimized.set(is_minimized);
     }
 
     /// The native window only exists once the event loop is running, so this may be too early
@@ -149,6 +163,7 @@ impl Visibility {
         self.watch.stop();
         self.quiet.set_window_hidden(true);
         icons::release(&self.library);
+        self.idle_memory.window_disappeared(window);
     }
 
     fn with_window(&self, action: impl FnOnce(&Self, &MainWindow)) {
