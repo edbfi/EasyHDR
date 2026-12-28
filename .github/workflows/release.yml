@@ -6,7 +6,7 @@
 #            actions) takes the .exe in, signs it, submits it to VirusTotal and attaches it,
 #            its signature and the report links. Only release tags can use its environment.
 # A failed publish is retried with "Re-run failed jobs": it reuses the built artifact,
-# replaces the asset and the report block, and resubmits the same file.
+# replaces the assets and the report block, and resubmits the same file.
 name: Release
 on:
   release:
@@ -118,7 +118,7 @@ jobs:
           [[ "$(head -c 2 "$exe")" == MZ ]] || { echo "::error::easyhdr.exe is not a PE executable"; exit 1; }
           actual="$(sha256sum "$exe" | cut -d' ' -f1)"
           [[ "$actual" == "$EXPECTED_SHA256" ]] || { echo "::error::sha256 $actual, build reported $EXPECTED_SHA256"; exit 1; }
-          # The key and the VirusTotal script come from the released commit, which verify found on main.
+          # The public key and the VirusTotal script come from the released commit, which verify found on main.
           for file in keys/release-mldsa87.pub.pem scripts/release-virustotal.sh; do
             gh api -H 'Accept: application/vnd.github.raw' \
               "repos/$GH_REPO/contents/$file?ref=$GITHUB_SHA" > "$RUNNER_TEMP/$(basename "$file")"
