@@ -12,7 +12,7 @@ const TIMEOUT: Duration = Duration::from_secs(30);
 /// The least that GitHub asks for if it does not say how long to wait
 const MIN_WAIT: Duration = Duration::from_mins(1);
 /// GitHub counts by the hour. Anything much longer is a mistake, or a wrong clock.
-const MAX_WAIT: Duration = Duration::from_hours(24);
+pub(super) const MAX_WAIT: Duration = Duration::from_hours(24);
 
 /// Made for each use, because hours pass between two of them. Only talks HTTPS, except to the servers
 /// of tests.

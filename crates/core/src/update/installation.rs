@@ -10,8 +10,10 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
-use tracing::{debug, info, warn};
+use tracing::{debug, error, info, warn};
 
+/// How often to try to confirm a version, for as long as the other one waits
+const CONFIRM_ATTEMPTS: u32 = 40;
 /// A virus scanner may hold a new file for a moment
 const FILE_ATTEMPTS: u32 = 10;
 const FILE_PAUSE: Duration = Duration::from_millis(200);
@@ -64,7 +66,7 @@ impl Installation {
     /// Create the file for the download with this digest, unless it is there already. Those of other
     /// versions are deleted.
     pub(super) fn prepare_download(&self, digest: &Sha256Digest) -> io::Result<PathBuf> {
-        let name = digest.to_string().replace("sha256:", "")[..16].to_string() + ".exe";
+        let name = digest.to_string().trim_prefix("sha256:")[..16].to_string() + ".exe";
         let path = self.dir.join(name);
         self.delete_downloads(Some(&path));
 
@@ -137,6 +139,19 @@ impl Installation {
             warn!("The replaced version could not be deleted");
         });
         Ok(())
+    }
+
+    /// Tell the other version, which waits for it, that this one stays.
+    pub(super) fn confirm(&self) {
+        for attempt in 1..=CONFIRM_ATTEMPTS {
+            match self.finish() {
+                Ok(()) => break,
+                Err(e) if attempt == CONFIRM_ATTEMPTS => {
+                    error!("Failed to confirm the update: {e}");
+                }
+                Err(e) => warn!("Failed to confirm the update, trying again: {e}"),
+            }
+        }
     }
 
     /// Delete the versions that were replaced. Not to be used while there is a record.

@@ -138,6 +138,28 @@ impl UpdateView {
             updates.set_state(state);
         };
 
+        let fail = |version: &str, error: &UpdateError| {
+            updates.set_problem(describe(error, version).into());
+            updates.set_needs_download_page(needs_download_page(error));
+            set(UpdateState::Failed, version);
+            if is_answer {
+                return;
+            }
+            let is_hidden = !window.window().is_visible();
+            match error {
+                UpdateError::NotWritable(_) => {
+                    self.announce(Notification::update_to_download_by_hand(version));
+                }
+                // Others are only about a download, which is tried again
+                _ if is_hidden
+                    && (was_installing || matches!(error, UpdateError::DoesNotStart(_))) =>
+                {
+                    self.announce(Notification::update_failed(describe(error, version)));
+                }
+                _ => {}
+            }
+        };
+
         // Whatever else comes after "installing" means that nothing was replaced
         if !matches!(
             status,
@@ -192,27 +214,11 @@ impl UpdateView {
                     self.announce(Notification::updated(VERSION));
                 }
             }
-            UpdateStatus::Failed { version, error } => {
-                let version = version.unwrap_or_default();
-                updates.set_problem(describe(&error, &version).into());
-                updates.set_needs_download_page(needs_download_page(&error));
-                set(UpdateState::Failed, &version);
-                if is_answer {
-                    return;
-                }
-                let is_hidden = !window.window().is_visible();
-                match error {
-                    UpdateError::NotWritable(_) => {
-                        self.announce(Notification::update_to_download_by_hand(&version));
-                    }
-                    // Others are only about a download, which is tried again
-                    _ if is_hidden
-                        && (was_installing || matches!(error, UpdateError::DoesNotStart(_))) =>
-                    {
-                        self.announce(Notification::update_failed(describe(&error, &version)));
-                    }
-                    _ => {}
-                }
+            UpdateStatus::CheckFailed { error } => fail("", &error),
+            UpdateStatus::Failed { version, error } => fail(&version.to_string(), &error),
+            UpdateStatus::RolledBack { failed } => {
+                let error = UpdateError::DoesNotStart("the old version is back".to_string());
+                fail(&failed, &error);
             }
         }
     }

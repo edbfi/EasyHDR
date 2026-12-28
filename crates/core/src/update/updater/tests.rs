@@ -1,16 +1,14 @@
 #![expect(clippy::unwrap_used)]
 
+use super::super::memory::Memory;
 use super::super::test_server::{Reply, TestServer, release_json};
 use super::*;
-use crate::app_dirs::AppDirs;
-use crate::config::{AppConfig, ConfigFile, ConfigStore};
-use crate::icons::IconStore;
-use crate::monitor::WatchList;
 use parking_lot::Mutex;
 use std::fs;
 use tempfile::TempDir;
 
 const CONTENT: &[u8] = b"new version";
+const NEW: Version = Version::new(2, 0, 0);
 const HOUR: u64 = 60 * 60;
 
 /// What the server has to offer
@@ -24,8 +22,29 @@ struct Offer {
     is_last: bool,
 }
 
+struct Settings {
+    is_automatic: bool,
+    memory: Memory,
+}
+
+impl UpdateSettings for Mutex<Settings> {
+    fn is_automatic(&self) -> bool {
+        self.lock().is_automatic
+    }
+
+    fn memory(&self) -> Memory {
+        self.lock().memory.clone()
+    }
+
+    fn remember(&self, memory: &Memory) -> crate::error::Result<()> {
+        self.lock().memory = memory.clone();
+        Ok(())
+    }
+}
+
 struct Fixture {
     updater: Updater,
+    settings: Arc<Mutex<Settings>>,
     offer: Arc<Mutex<Offer>>,
     server: TestServer,
     statuses: mpsc::Receiver<UpdateStatus>,
@@ -34,12 +53,8 @@ struct Fixture {
 }
 
 impl Fixture {
-    fn new() -> Self {
-        Self::started(Start::Normal)
-    }
-
     /// Version 1.0.0, while 2.0.0 is the latest
-    fn started(start: Start) -> Self {
+    fn new() -> Self {
         let offer = Arc::new(Mutex::new(Offer {
             tag: "2.0.0",
             has_package: true,
@@ -78,27 +93,24 @@ impl Fixture {
         let dir = tempfile::tempdir().unwrap();
         let exe = dir.path().join("easyhdr.exe");
         fs::write(&exe, "old version").unwrap();
-        let dirs = AppDirs::at(dir.path().join("data"));
-        let library = AppLibrary::new(
-            ConfigStore::new(ConfigFile::new(dirs.config_file()), AppConfig::default()),
-            IconStore::new(dirs.icon_cache()),
-            Arc::new(WatchList::new(mpsc::channel().0)),
-        );
+        let settings = Arc::new(Mutex::new(Settings {
+            is_automatic: true,
+            memory: Memory::default(),
+        }));
         let version = Version::new(1, 0, 0);
         let (sender, statuses) = mpsc::channel();
         let mut updater = Updater::new(
             version.clone(),
-            Arc::new(library),
+            Arc::<Mutex<Settings>>::clone(&settings),
             ReleaseFeed::new(server.url("/latest"), &version),
             Installation::at(exe.clone()),
-            start,
+            || true,
             move |status| sender.send(status).unwrap(),
         );
         updater.probe = |_, _| Ok(());
-        updater.can_restart = || true;
-        updater.settle_last_update();
         Self {
             updater,
+            settings,
             offer,
             server,
             statuses,
@@ -109,18 +121,31 @@ impl Fixture {
 
     fn manual() -> Self {
         let test = Self::new();
-        test.prefer(|preferences| preferences.automatic_updates = false);
+        test.settings.lock().is_automatic = false;
         test
     }
 
-    fn prefer(&self, change: impl FnOnce(&mut UserPreferences)) {
-        self.updater.library.update_preferences(change).unwrap();
+    /// With what an earlier session has remembered
+    fn remembering(memory: Memory) -> Self {
+        let mut test = Self::new();
+        test.settings.lock().memory = memory;
+        test.restart(Moment::now());
+        test
     }
 
-    fn preferences(&self) -> UserPreferences {
-        self.updater
-            .library
-            .read(|config| config.preferences.clone())
+    fn restart(&mut self, now: Moment) {
+        self.updater.plan = Plan::new(Arc::<Mutex<Settings>>::clone(&self.settings), now);
+    }
+
+    fn memory(&self) -> Memory {
+        self.settings.memory()
+    }
+
+    /// Whatever has happened, nobody has been disturbed for long enough.
+    fn has_long_been_quiet(&mut self) {
+        let long_ago = Instant::now().checked_sub(Duration::from_mins(1)).unwrap();
+        self.updater.plan.set_quiet(false, long_ago);
+        self.updater.plan.set_quiet(true, long_ago);
     }
 
     fn command(&mut self, command: Command) -> Vec<&'static str> {
@@ -145,7 +170,7 @@ impl Fixture {
     }
 
     fn hours_until_check(&self) -> u64 {
-        let wait = self.updater.next_check - Instant::now();
+        let wait = self.updater.plan.next().0 - Instant::now();
         (wait.as_secs() + 1) / HOUR
     }
 
@@ -170,7 +195,8 @@ fn name(status: &UpdateStatus) -> &'static str {
         UpdateStatus::Installing { .. } => "installing",
         UpdateStatus::Installed => "installed",
         UpdateStatus::Updated => "updated",
-        UpdateStatus::Failed { version: None, .. } => "check failed",
+        UpdateStatus::RolledBack { .. } => "rolled back",
+        UpdateStatus::CheckFailed { .. } => "check failed",
         UpdateStatus::Failed { error, .. } => match error {
             UpdateError::Corrupt(_) => "corrupt",
             UpdateError::DoesNotStart(_) => "does not start",
@@ -186,7 +212,7 @@ const NOTHING: [&str; 0] = [];
 fn an_update_goes_from_the_check_to_the_swap() {
     let mut test = Fixture::new();
     assert_eq!(test.scheduled_check(), ["downloading", "ready"]);
-    assert_eq!(test.preferences().cached_latest_version, "2.0.0");
+    assert_eq!(test.memory().latest_version, Some(NEW));
     assert_eq!(test.installed(), "old version");
 
     assert!(test.updater.handle(Command::Install).is_break());
@@ -195,43 +221,20 @@ fn an_update_goes_from_the_check_to_the_swap() {
 }
 
 #[test]
-fn an_update_installs_itself_only_when_nobody_is_disturbed() {
-    let mut test = Fixture::new();
-    test.command(Command::SetQuiet(true));
-    assert_eq!(test.updater.install_at(), None);
-    test.scheduled_check();
-    let at = test.updater.install_at().unwrap();
-    // Being told twice does not start the time again
-    test.command(Command::SetQuiet(true));
-    assert_eq!(test.updater.install_at(), Some(at));
-
-    test.command(Command::SetQuiet(false));
-    assert_eq!(test.updater.install_at(), None);
-    test.command(Command::SetQuiet(true));
-    assert!(test.updater.install_at().unwrap() >= at);
-
-    test.prefer(|preferences| preferences.automatic_updates = false);
-    assert_eq!(test.updater.install_at(), None);
-    test.prefer(|preferences| preferences.automatic_updates = true);
-    assert!(test.updater.install_at().is_some());
-}
-
-#[test]
 fn an_installation_without_a_click_stops_for_the_user_until_the_last_moment() {
     let mut test = Fixture::new();
     test.scheduled_check();
     test.seen();
     let (sender, commands) = mpsc::channel();
-    let long_quiet = Instant::now().checked_sub(QUIET_PERIOD);
 
-    test.updater.quiet_since = long_quiet;
+    test.has_long_been_quiet();
     sender.send(Command::SetQuiet(false)).unwrap();
     assert!(test.updater.install(Some(&commands)).is_continue());
     assert_eq!(test.seen(), ["installing", "ready"]);
     assert_eq!(test.installed(), "old version");
 
     // What another command has reported is not covered by "ready"
-    test.updater.quiet_since = long_quiet;
+    test.has_long_been_quiet();
     test.offer.lock().tag = "1.0.0";
     sender.send(Command::Check).unwrap();
     assert!(test.updater.install(Some(&commands)).is_continue());
@@ -240,13 +243,13 @@ fn an_installation_without_a_click_stops_for_the_user_until_the_last_moment() {
     test.offer.lock().tag = "2.0.0";
     test.scheduled_check();
     test.seen();
-    test.updater.quiet_since = long_quiet;
-    test.updater.can_restart = || false;
+    test.has_long_been_quiet();
+    test.updater.can_restart = Box::new(|| false);
     assert!(test.updater.handle_next(&commands).is_continue());
     assert_eq!(test.seen(), NOTHING);
 
-    test.updater.quiet_since = long_quiet;
-    test.updater.can_restart = || true;
+    test.has_long_been_quiet();
+    test.updater.can_restart = Box::new(|| true);
     assert!(test.updater.handle_next(&commands).is_break());
     assert_eq!(test.seen(), ["installing", "installed"]);
 }
@@ -258,8 +261,8 @@ fn without_automatic_updates_every_step_takes_a_click() {
     // Only news
     assert_eq!(test.scheduled_check(), NOTHING);
     assert_eq!(test.command(Command::Download), ["downloading", "ready"]);
-    test.command(Command::SetQuiet(true));
-    assert_eq!(test.updater.install_at(), None);
+    test.has_long_been_quiet();
+    assert!(!test.updater.plan.may_install_itself(Instant::now()));
     test.command(Command::Install);
     assert_eq!(test.installed(), "new version");
 }
@@ -269,7 +272,7 @@ fn switching_automatic_updates_on_starts_the_download() {
     let mut test = Fixture::manual();
     assert_eq!(test.command(Command::PreferencesChanged), NOTHING);
     test.scheduled_check();
-    test.prefer(|preferences| preferences.automatic_updates = true);
+    test.settings.lock().is_automatic = true;
     assert_eq!(
         test.command(Command::PreferencesChanged),
         ["downloading", "ready"]
@@ -288,6 +291,8 @@ fn only_a_check_by_the_user_reports_that_there_is_nothing() {
     test.offer.lock().refusal = Some(Reply::status(500));
     assert_eq!(test.scheduled_check(), NOTHING);
     assert_eq!(test.command(Command::Check), ["checking", "check failed"]);
+    // Nothing newer is known
+    assert_eq!(test.memory().latest_version, Some(Version::new(0, 9, 0)));
 }
 
 #[test]
@@ -329,7 +334,7 @@ fn a_corrupt_download_is_not_installed_and_tried_less_and_less_often() {
 fn a_download_that_changed_on_the_disk_is_not_installed() {
     let mut test = Fixture::new();
     test.scheduled_check();
-    fs::write(&test.updater.ready.as_ref().unwrap().path, "NEW VERSION").unwrap();
+    fs::write(&test.updater.plan.ready().unwrap().path, "NEW VERSION").unwrap();
     assert_eq!(test.command(Command::Install), ["installing", "corrupt"]);
     assert_eq!(test.installed(), "old version");
     // The next download replaces it
@@ -346,7 +351,7 @@ fn a_version_that_does_not_start_is_only_installed_again_by_a_click() {
         ["installing", "does not start"]
     );
     assert_eq!(test.installed(), "old version");
-    assert_eq!(test.preferences().broken_update, "2.0.0");
+    assert_eq!(test.memory().broken_version, Some(NEW));
 
     assert_eq!(test.scheduled_check(), NOTHING);
     assert_eq!(test.command(Command::Download), ["downloading", "ready"]);
@@ -358,48 +363,65 @@ fn a_version_that_does_not_start_is_only_installed_again_by_a_click() {
 #[test]
 fn a_version_that_was_rolled_back_is_remembered() {
     let failed = "2.0.0".to_string();
-    let mut test = Fixture::started(Start::RolledBack { failed });
-    assert_eq!(test.seen(), ["does not start"]);
-    assert_eq!(test.preferences().broken_update, "2.0.0");
+    let mut test = Fixture::new();
+    let (_sender, commands) = mpsc::channel();
+    let flow = test
+        .updater
+        .settle_last_update(Start::RolledBack { failed }, &commands);
+    assert!(flow.is_continue());
+    assert_eq!(test.seen(), ["rolled back"]);
+    assert_eq!(test.memory().broken_version, Some(NEW));
     // What went wrong stays visible, but the user can try again
     assert_eq!(test.scheduled_check(), NOTHING);
     assert_eq!(test.command(Command::Download), ["downloading", "ready"]);
-    test.command(Command::SetQuiet(true));
-    assert_eq!(test.updater.install_at(), None);
+    test.has_long_been_quiet();
+    assert!(!test.updater.plan.may_install_itself(Instant::now()));
 }
 
 #[test]
 fn trying_a_broken_version_again_takes_one_click() {
-    let mut test = Fixture::new();
-    test.prefer(|preferences| preferences.broken_update = "2.0.0".to_string());
+    let mut test = Fixture::remembering(Memory {
+        broken_version: Some(NEW),
+        ..Memory::default()
+    });
     assert_eq!(
         test.command(Command::Download),
         ["checking", "available", "downloading", "ready"]
     );
 }
 
-#[test]
-fn a_new_version_says_so_once() {
-    let mut test = Fixture::started(Start::Updated);
-    assert_eq!(test.seen(), NOTHING);
-    assert_eq!(test.command(Command::ConfirmStart), ["updated"]);
-    assert_eq!(test.command(Command::ConfirmStart), NOTHING);
-}
-
 /// The old version would take a download for a new version that hangs.
 #[test]
 fn nothing_comes_before_the_confirmation() {
-    let mut test = Fixture::started(Start::Updated);
-    test.updater.next_check = Instant::now();
+    let mut test = Fixture::new();
+    // The first check has been due for a while
+    let now = Moment::now();
+    let instant = now.instant.checked_sub(Duration::from_mins(1)).unwrap();
+    test.restart(Moment { instant, ..now });
     let (sender, commands) = mpsc::channel();
     sender.send(Command::SetQuiet(true)).unwrap();
     sender.send(Command::ConfirmStart).unwrap();
-    for _ in 0..2 {
-        assert!(test.updater.handle_next(&commands).is_continue());
-    }
+    let flow = test.updater.settle_last_update(Start::Updated, &commands);
+    assert!(flow.is_continue());
     assert_eq!(test.seen(), ["updated"]);
+    assert_eq!(test.server.requests().len(), 0);
+
     assert!(test.updater.handle_next(&commands).is_continue());
     assert_eq!(test.seen(), ["downloading", "ready"]);
+    // It was quiet all the time
+    assert_eq!(test.updater.plan.next().1, Due::Installation);
+    // And only said once
+    assert_eq!(test.command(Command::ConfirmStart), NOTHING);
+}
+
+#[test]
+fn a_click_confirms_a_new_version_as_well() {
+    let mut test = Fixture::new();
+    let (sender, commands) = mpsc::channel();
+    sender.send(Command::Check).unwrap();
+    let flow = test.updater.settle_last_update(Start::Updated, &commands);
+    assert!(flow.is_continue());
+    assert_eq!(test.seen(), ["updated", "checking", "downloading", "ready"]);
 }
 
 #[test]
@@ -412,12 +434,14 @@ fn github_is_left_alone_as_long_as_it_wants() {
     // Also if the user asks, and after a restart
     for _ in 0..2 {
         assert_eq!(test.command(Command::Check), ["check failed"]);
+        test.restart(Moment::now());
     }
     assert_eq!(test.server.requests().len(), 1);
 
     // Unless the clock was wrong
     test.offer.lock().refusal = None;
-    test.prefer(|preferences| preferences.no_update_check_before = u64::MAX);
+    test.settings.lock().memory.no_check_before = u64::MAX;
+    test.restart(Moment::now());
     assert_eq!(test.scheduled_check(), ["downloading", "ready"]);
 }
 
@@ -440,8 +464,10 @@ fn an_offer_outlives_a_failed_check() {
 
 #[test]
 fn trying_again_without_an_executable_has_an_answer() {
-    let mut test = Fixture::new();
-    test.prefer(|preferences| preferences.broken_update = "2.0.0".to_string());
+    let mut test = Fixture::remembering(Memory {
+        broken_version: Some(NEW),
+        ..Memory::default()
+    });
     test.offer.lock().has_package = false;
     assert_eq!(test.scheduled_check(), NOTHING);
     assert_eq!(test.command(Command::Download), ["announced"]);
