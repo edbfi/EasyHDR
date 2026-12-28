@@ -63,7 +63,7 @@ impl HdrSwitch {
 
     /// Whether the last enumeration found any HDR-capable display.
     pub fn has_displays(&self) -> bool {
-        self.activity().capable > 0
+        self.hdr.hdr_capable_count() > 0
     }
 
     /// The displays found by the last enumeration, and their current mode.
@@ -169,7 +169,7 @@ impl HdrSwitch {
     /// Look whether more HDR-capable displays than `connected` are there now.
     fn has_more_displays_than(&mut self, connected: usize) -> bool {
         self.refresh_displays();
-        self.activity().capable > connected
+        self.hdr.hdr_capable_count() > connected
     }
 
     /// Bring HDR into the wanted state on every display, scheduling a retry if that fails.
@@ -235,7 +235,7 @@ impl HdrSwitch {
     /// Windows remembers the HDR mode of a disconnected display. If one that `EasyHDR` switched
     /// on is missing when HDR is switched off, switch it off once it returns.
     fn await_missing_displays(&mut self) {
-        let connected = self.activity().capable;
+        let connected = self.hdr.hdr_capable_count();
         if connected < self.enabled_displays {
             let missing = self.enabled_displays - connected;
             info!("HDR is still on for {missing} disconnected display(s)");

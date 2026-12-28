@@ -94,7 +94,7 @@ impl Displays for HdrController {
         trace!(
             "Found {} active display(s), {} of them HDR-capable",
             self.displays.len(),
-            self.hdr_displays().count()
+            self.hdr_capable_count()
         );
         Ok(())
     }
@@ -107,6 +107,10 @@ impl Displays for HdrController {
                 ..display.clone()
             })
             .collect()
+    }
+
+    fn hdr_capable_count(&self) -> usize {
+        self.hdr_displays().count()
     }
 }
 
