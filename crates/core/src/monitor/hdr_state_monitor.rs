@@ -13,13 +13,10 @@
 #[cfg(windows)]
 mod window;
 
-use crate::event::AppEvent;
 use crate::hdr::{DisplayId, DisplayState, Displays, HdrActivity};
 use crate::utils::FailureLog;
-use std::sync::mpsc;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
-use tracing::debug;
 
 /// Number of rechecks after an announcement, 500 ms apart
 const MAX_RECHECKS: u32 = 10;
@@ -46,7 +43,8 @@ pub enum HdrStateEvent {
 /// Watches the displays for changes
 pub struct HdrStateMonitor {
     displays: Box<dyn Displays>,
-    event_sender: mpsc::Sender<AppEvent>,
+    /// Receives every change
+    on_event: Box<dyn Fn(HdrStateEvent) + Send>,
     hdr_active: bool,
     /// HDR-capable displays found last. Comparing their number is not enough: Win+P can replace
     /// one display by another.
@@ -75,15 +73,19 @@ enum RecheckTimer {
 }
 
 impl HdrStateMonitor {
-    /// Create a monitor that reports changes from the current state of the displays.
-    pub fn new(displays: Box<dyn Displays>, event_sender: mpsc::Sender<AppEvent>) -> Self {
+    /// Create a monitor that reports changes from the current state of the displays to `on_event`,
+    /// which must not wait for anything.
+    pub fn new(
+        displays: Box<dyn Displays>,
+        on_event: impl Fn(HdrStateEvent) + Send + 'static,
+    ) -> Self {
         let display_states = displays.states();
         Self {
             displays,
             hdr_active: is_on(&display_states).unwrap_or(false),
             hdr_displays: hdr_displays(&display_states),
             display_states,
-            event_sender,
+            on_event: Box::new(on_event),
             last_refresh: None,
             refresh_log: FailureLog::default(),
             rechecks_left: 0,
@@ -101,7 +103,7 @@ impl HdrStateMonitor {
             #[cfg(not(windows))]
             {
                 drop(self);
-                debug!("HDR state monitoring is only supported on Windows");
+                tracing::debug!("HDR state monitoring is only supported on Windows");
             }
         })
     }
@@ -123,12 +125,10 @@ impl HdrStateMonitor {
             .then_some(HdrStateEvent::DisplaysChanged);
         self.display_states = display_states;
 
-        for event in [displays_change, hdr_change, other_change]
+        [displays_change, hdr_change, other_change]
             .into_iter()
             .flatten()
-        {
-            self.send_event(event);
-        }
+            .for_each(&self.on_event);
 
         if trigger != Trigger::Recheck {
             self.rechecks_left = MAX_RECHECKS;
@@ -190,13 +190,6 @@ impl HdrStateMonitor {
             HdrStateEvent::Disabled
         })
     }
-
-    fn send_event(&self, event: HdrStateEvent) {
-        debug!("Reporting {event:?}");
-        if let Err(e) = self.event_sender.send(AppEvent::HdrState(event)) {
-            debug!("Failed to send HDR state event: {e}");
-        }
-    }
 }
 
 fn is_on(states: &[DisplayState]) -> Option<bool> {
@@ -212,18 +205,16 @@ fn hdr_displays(states: &[DisplayState]) -> Vec<DisplayId> {
 mod tests {
     use super::*;
     use crate::hdr::fake::FakeHdr;
+    use std::sync::mpsc;
 
-    fn monitor(hdr: &FakeHdr) -> (HdrStateMonitor, mpsc::Receiver<AppEvent>) {
+    fn monitor(hdr: &FakeHdr) -> (HdrStateMonitor, mpsc::Receiver<HdrStateEvent>) {
         let (tx, rx) = mpsc::channel();
-        (HdrStateMonitor::new(Box::new(hdr.clone()), tx), rx)
+        let on_event = move |event| tx.send(event).expect("the test waits for events");
+        (HdrStateMonitor::new(Box::new(hdr.clone()), on_event), rx)
     }
 
-    fn received(events: &mpsc::Receiver<AppEvent>) -> Vec<HdrStateEvent> {
-        let hdr_state = |event| match event {
-            AppEvent::HdrState(event) => event,
-            other => panic!("unexpected event: {other:?}"),
-        };
-        events.try_iter().map(hdr_state).collect()
+    fn received(events: &mpsc::Receiver<HdrStateEvent>) -> Vec<HdrStateEvent> {
+        events.try_iter().collect()
     }
 
     fn displays(hdr_capable_count: usize) -> HdrStateEvent {

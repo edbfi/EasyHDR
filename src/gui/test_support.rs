@@ -65,7 +65,7 @@ pub fn library(dir: &TempDir, monitored_apps: Vec<MonitoredApp>) -> AppLibrary {
     AppLibrary::new(
         ConfigStore::new(ConfigFile::new(dirs.config_file()), config),
         IconStore::new(dirs.icon_cache()),
-        Arc::new(WatchList::new(mpsc::channel().0)),
+        Arc::new(WatchList::new(drop)),
     )
 }
 

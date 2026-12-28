@@ -2,8 +2,10 @@
 
 use super::super::hdr_switch::{DISABLE_DEBOUNCE, RETRY_DELAY};
 use super::*;
+use crate::controller::ControllerHandle;
 use crate::hdr::fake::FakeHdr;
 use std::sync::Arc;
+use std::time::Duration;
 
 const TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -65,7 +67,7 @@ impl Fixture {
     fn handle(&mut self, event: ProcessEvent, generation: u64) {
         let _ = self
             .controller
-            .handle(AppEvent::Process { event, generation }, Instant::now());
+            .handle(ProcessReport { event, generation }.into(), Instant::now());
     }
 
     fn stop_after_debounce(&mut self, app: AppIdentifier) {
@@ -441,7 +443,7 @@ fn event_loop_handles_all_kinds_of_events() {
         [win32("app")],
     )));
     assert!(!next_state().hdr_enabled);
-    let process = |event| AppEvent::Process { event, generation };
+    let process = |event| ProcessReport { event, generation }.into();
     send(process(ProcessEvent::Started(win32("app"))));
     assert!(next_state().hdr_enabled);
     send(AppEvent::HdrState(HdrStateEvent::Disabled));
@@ -550,11 +552,11 @@ fn nothing_switches_hdr_on_again_while_exiting() {
     let (event_sender, events) = mpsc::channel();
     let (done, _finished) = mpsc::channel();
     event_sender.send(AppEvent::Exiting { done }).unwrap();
-    let started = AppEvent::Process {
+    let started = ProcessReport {
         event: ProcessEvent::Started(win32("app")),
         generation: fixture.generation,
     };
-    event_sender.send(started).unwrap();
+    event_sender.send(started.into()).unwrap();
     drop(event_sender);
 
     fixture.controller.spawn(events).join().unwrap();

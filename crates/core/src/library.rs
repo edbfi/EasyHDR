@@ -150,8 +150,7 @@ mod tests {
     use super::*;
     use crate::app_dirs::AppDirs;
     use crate::config::{ConfigFile, UwpApp, Win32App};
-    use crate::event::AppEvent;
-    use crate::monitor::AppIdentifier;
+    use crate::monitor::{AppIdentifier, WatchedApps};
     use std::collections::HashSet;
     use std::sync::mpsc;
     use tempfile::TempDir;
@@ -169,7 +168,7 @@ mod tests {
     struct Fixture {
         library: AppLibrary,
         watch_list: Arc<WatchList>,
-        events: mpsc::Receiver<AppEvent>,
+        changes: mpsc::Receiver<WatchedApps>,
         dirs: AppDirs,
         _dir: TempDir,
     }
@@ -182,8 +181,10 @@ mod tests {
                 monitored_apps,
                 ..Default::default()
             };
-            let (sender, events) = mpsc::channel();
-            let watch_list = Arc::new(WatchList::new(sender));
+            let (sender, changes) = mpsc::channel();
+            let watch_list = Arc::new(WatchList::new(move |watched| {
+                sender.send(watched).unwrap();
+            }));
             let library = AppLibrary::new(
                 ConfigStore::new(ConfigFile::new(dirs.config_file()), config),
                 IconStore::new(dirs.icon_cache()),
@@ -192,7 +193,7 @@ mod tests {
             Self {
                 library,
                 watch_list,
-                events,
+                changes,
                 dirs,
                 _dir: dir,
             }
@@ -234,12 +235,9 @@ mod tests {
         assert_eq!(test.saved().monitored_apps.len(), 2);
 
         let generations: Vec<_> = test
-            .events
+            .changes
             .try_iter()
-            .map(|event| match event {
-                AppEvent::WatchListChanged(watched) => watched.generation,
-                other => panic!("unexpected event: {other:?}"),
-            })
+            .map(|watched| watched.generation)
             .collect();
         assert_eq!(generations, [1, 2, 3, 4, 5]);
     }

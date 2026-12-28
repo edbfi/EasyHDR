@@ -2,7 +2,8 @@
 //!
 //! Automatically toggles HDR on Windows displays when configured applications start/stop.
 //!
-//! Two threads report what happens, through the channel for [`event::AppEvent`]s, and one reacts:
+//! The monitors report what happens, through the channel for [`controller::AppEvent`]s, and one
+//! thread reacts:
 //!
 //! - [`monitor::ProcessMonitor`] reports watched applications that start and stop.
 //! - [`monitor::HdrStateMonitor`] reports changes of the displays.
@@ -16,7 +17,6 @@ pub mod app_dirs;
 pub mod config;
 pub mod controller;
 pub mod error;
-pub mod event;
 pub mod hdr;
 pub mod icons;
 pub mod library;

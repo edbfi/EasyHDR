@@ -9,10 +9,9 @@ use super::process_list::ProcessList;
 use super::process_records::Process;
 use super::{AppIdentifier, WatchList, WatchedApps};
 use crate::error::Result;
-use crate::event::AppEvent;
 use crate::utils::FailureLog;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, mpsc};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 use tracing::debug;
@@ -29,6 +28,15 @@ pub enum ProcessEvent {
     Stopped(AppIdentifier),
 }
 
+/// What the process monitor reports
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProcessReport {
+    /// What happened
+    pub event: ProcessEvent,
+    /// Generation of the watch list that this is based on
+    pub generation: u64,
+}
+
 /// Lists the running processes
 pub(super) trait ProcessSource: Send {
     /// List all processes, or fail if any of them cannot be listed.
@@ -41,7 +49,8 @@ pub(super) trait ProcessSource: Send {
 /// Scans the running processes and reports the monitored ones that start and stop
 pub struct ProcessMonitor {
     watch_list: Arc<WatchList>,
-    event_sender: mpsc::Sender<AppEvent>,
+    /// Receives every report
+    on_report: Box<dyn Fn(ProcessReport) + Send>,
     source: Box<dyn ProcessSource>,
     tracker: AppTracker,
     scan_log: FailureLog,
@@ -49,25 +58,28 @@ pub struct ProcessMonitor {
 }
 
 impl ProcessMonitor {
-    /// Create a monitor with an empty watch list.
-    pub fn new(event_sender: mpsc::Sender<AppEvent>) -> Self {
-        Self::with_source(event_sender, Box::new(ProcessList::default()))
+    /// Create a monitor for the applications in `watch_list`, which passes everything it notices on
+    /// to `on_report`.
+    pub fn new(
+        watch_list: Arc<WatchList>,
+        on_report: impl Fn(ProcessReport) + Send + 'static,
+    ) -> Self {
+        Self::with_source(watch_list, on_report, Box::new(ProcessList::default()))
     }
 
-    fn with_source(event_sender: mpsc::Sender<AppEvent>, source: Box<dyn ProcessSource>) -> Self {
+    fn with_source(
+        watch_list: Arc<WatchList>,
+        on_report: impl Fn(ProcessReport) + Send + 'static,
+        source: Box<dyn ProcessSource>,
+    ) -> Self {
         Self {
-            watch_list: Arc::new(WatchList::new(event_sender.clone())),
-            event_sender,
+            watch_list,
+            on_report: Box::new(on_report),
             source,
             tracker: AppTracker::default(),
             scan_log: FailureLog::default(),
             poll_cycle_count: Arc::default(),
         }
-    }
-
-    /// The watch list, for changing it while the monitor runs.
-    pub fn watch_list(&self) -> Arc<WatchList> {
-        Arc::clone(&self.watch_list)
     }
 
     /// Counter of completed polls, for tests that need to know that the monitor is working.
@@ -112,13 +124,10 @@ impl ProcessMonitor {
             .tracker
             .update(watched, &processes, Instant::now(), package_family_name);
         for event in events {
-            debug!("Reporting {event:?}");
-            if let Err(e) = self.event_sender.send(AppEvent::Process {
+            (self.on_report)(ProcessReport {
                 event,
                 generation: watched.generation,
-            }) {
-                debug!("Failed to send process event: {e}");
-            }
+            });
         }
         self.poll_cycle_count.fetch_add(1, Ordering::Relaxed);
         Ok(())
@@ -140,6 +149,7 @@ mod tests {
     use super::*;
     use crate::config::{MonitoredApp, Win32App};
     use parking_lot::Mutex;
+    use std::sync::mpsc;
     use uuid::Uuid;
 
     /// Longer than any test takes, so that a scan before that must have another reason
@@ -218,97 +228,117 @@ mod tests {
         })
     }
 
-    fn started(generation: u64, name: &str) -> (u64, ProcessEvent) {
-        let app = AppIdentifier::Win32(name.into());
-        (generation, ProcessEvent::Started(app))
+    fn started(generation: u64, name: &str) -> ProcessReport {
+        let event = ProcessEvent::Started(AppIdentifier::Win32(name.into()));
+        ProcessReport { event, generation }
     }
 
-    fn stopped(generation: u64, name: &str) -> (u64, ProcessEvent) {
-        let app = AppIdentifier::Win32(name.into());
-        (generation, ProcessEvent::Stopped(app))
+    fn stopped(generation: u64, name: &str) -> ProcessReport {
+        let event = ProcessEvent::Stopped(AppIdentifier::Win32(name.into()));
+        ProcessReport { event, generation }
     }
 
-    /// What a monitor reports about processes, with the generation of the watch list
-    struct Events(mpsc::Receiver<AppEvent>);
+    /// A monitor together with everything it is connected to
+    struct Fixture {
+        monitor: ProcessMonitor,
+        watch_list: Arc<WatchList>,
+        reports: Reports,
+    }
 
-    impl Events {
-        fn next(&self) -> (u64, ProcessEvent) {
-            loop {
-                let event = self.0.recv_timeout(TIMEOUT).unwrap();
-                if let AppEvent::Process { event, generation } = event {
-                    return (generation, event);
-                }
+    struct Reports(mpsc::Receiver<ProcessReport>);
+
+    impl Reports {
+        fn next(&self) -> ProcessReport {
+            self.0.recv_timeout(TIMEOUT).unwrap()
+        }
+
+        fn queued(&self) -> Vec<ProcessReport> {
+            self.0.try_iter().collect()
+        }
+    }
+
+    impl Fixture {
+        fn new(source: &FakeSource) -> Self {
+            Self::with_source(Box::new(source.clone()))
+        }
+
+        fn with_source(source: Box<dyn ProcessSource>) -> Self {
+            let watch_list = Arc::new(WatchList::new(drop));
+            let (sender, reports) = mpsc::channel();
+            let on_report = move |report| {
+                // The monitor may outlive the test
+                let _ = sender.send(report);
+            };
+            Self {
+                monitor: ProcessMonitor::with_source(Arc::clone(&watch_list), on_report, source),
+                watch_list,
+                reports: Reports(reports),
             }
         }
-
-        fn queued(&self) -> Vec<(u64, ProcessEvent)> {
-            let process_event = |event| match event {
-                AppEvent::Process { event, generation } => Some((generation, event)),
-                _ => None,
-            };
-            self.0.try_iter().filter_map(process_event).collect()
-        }
-    }
-
-    fn monitor(source: &FakeSource) -> (ProcessMonitor, Events) {
-        let (tx, rx) = mpsc::channel();
-        (
-            ProcessMonitor::with_source(tx, Box::new(source.clone())),
-            Events(rx),
-        )
     }
 
     /// A partial list used to end HDR for the apps that were missing from it.
     #[test]
     fn failed_scan_does_not_look_like_apps_exiting() {
         let source = FakeSource::new(LONG, &["other.exe", "App.exe"]);
-        let (mut monitor, events) = monitor(&source);
-        monitor.watch_list().set_apps(&[app("App", true)]);
+        let Fixture {
+            mut monitor,
+            watch_list,
+            reports,
+        } = Fixture::new(&source);
+        watch_list.set_apps(&[app("App", true)]);
         monitor.poll().unwrap();
-        assert_eq!(events.queued(), [started(1, "app")]);
+        assert_eq!(reports.queued(), [started(1, "app")]);
 
         source.truncate();
         for _ in 0..3 {
             assert!(monitor.poll().is_err());
         }
-        assert_eq!(events.queued(), []);
+        assert_eq!(reports.queued(), []);
 
         // Still known as running, so it is neither announced again nor forgotten
         source.set(&["App.exe"]);
         monitor.poll().unwrap();
-        assert_eq!(events.queued(), []);
+        assert_eq!(reports.queued(), []);
         source.set(&["other.exe"]);
         monitor.poll().unwrap();
-        assert_eq!(events.queued(), [stopped(1, "app")]);
+        assert_eq!(reports.queued(), [stopped(1, "app")]);
     }
 
     #[test]
     fn monitor_keeps_scanning_after_a_failure() {
         let source = FakeSource::new(SHORT, &["app.exe"]);
         source.truncate();
-        let (monitor, events) = monitor(&source);
-        monitor.watch_list().set_apps(&[app("app", true)]);
+        let Fixture {
+            monitor,
+            watch_list,
+            reports,
+        } = Fixture::new(&source);
+        watch_list.set_apps(&[app("app", true)]);
         monitor.start();
         source.wait_for_scans(3);
 
         source.set(&["app.exe"]);
-        assert_eq!(events.next(), started(1, "app"));
+        assert_eq!(reports.next(), started(1, "app"));
         source.set(&["other.exe"]);
-        assert_eq!(events.next(), stopped(1, "app"));
+        assert_eq!(reports.next(), stopped(1, "app"));
     }
 
     #[test]
     fn nothing_is_scanned_while_no_app_is_enabled() {
         let source = FakeSource::new(SHORT, &["app.exe"]);
-        let (monitor, events) = monitor(&source);
-        let watch_list = monitor.watch_list();
+        let Fixture {
+            monitor,
+            watch_list,
+            reports,
+        } = Fixture::new(&source);
         watch_list.set_apps(&[app("app", false)]);
         monitor.start();
         thread::sleep(Duration::from_millis(100));
         assert_eq!(source.scans(), 0);
 
         watch_list.set_apps(&[app("app", true)]);
-        assert_eq!(events.next(), started(2, "app"));
+        assert_eq!(reports.next(), started(2, "app"));
 
         watch_list.set_apps(&[]);
         // A scan may have been under way
@@ -321,14 +351,17 @@ mod tests {
     #[test]
     fn changing_the_watch_list_wakes_the_monitor() {
         let source = FakeSource::new(LONG, &["app1.exe", "app2.exe"]);
-        let (monitor, events) = monitor(&source);
-        let watch_list = monitor.watch_list();
+        let Fixture {
+            monitor,
+            watch_list,
+            reports,
+        } = Fixture::new(&source);
         watch_list.set_apps(&[app("app1", true)]);
         monitor.start();
-        assert_eq!(events.next(), started(1, "app1"));
+        assert_eq!(reports.next(), started(1, "app1"));
 
         watch_list.set_apps(&[app("app2", true)]);
-        assert_eq!(events.next(), started(2, "app2"));
+        assert_eq!(reports.next(), started(2, "app2"));
         assert_eq!(source.scans(), 2);
     }
 
@@ -350,11 +383,14 @@ mod tests {
             count
         }
 
-        let (tx, _rx) = mpsc::channel();
-        let mut monitor = ProcessMonitor::new(tx);
+        let Fixture {
+            mut monitor,
+            watch_list,
+            ..
+        } = Fixture::with_source(Box::new(ProcessList::default()));
         // Processes are only opened if a UWP app is watched
         let uwp_app = UwpApp::new("Test", "Test.App_8wekyb3d8bbwe", "App");
-        monitor.watch_list().set_apps(&[MonitoredApp::Uwp(uwp_app)]);
+        watch_list.set_apps(&[MonitoredApp::Uwp(uwp_app)]);
         monitor.poll().unwrap();
 
         let before = handle_count();
@@ -376,13 +412,13 @@ mod tests {
         let own_path = std::env::current_exe().unwrap();
         let own_name = own_path.file_stem().unwrap().to_str().unwrap();
 
-        let (tx, events) = mpsc::channel();
-        let mut monitor = ProcessMonitor::new(tx);
-        monitor.watch_list().set_apps(&[app(own_name, true)]);
+        let Fixture {
+            mut monitor,
+            watch_list,
+            reports,
+        } = Fixture::with_source(Box::new(ProcessList::default()));
+        watch_list.set_apps(&[app(own_name, true)]);
         monitor.poll().unwrap();
-        assert_eq!(
-            Events(events).queued(),
-            [started(1, &own_name.to_lowercase())]
-        );
+        assert_eq!(reports.queued(), [started(1, &own_name.to_lowercase())]);
     }
 }

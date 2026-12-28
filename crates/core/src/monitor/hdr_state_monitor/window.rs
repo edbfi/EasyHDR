@@ -132,10 +132,8 @@ unsafe extern "system" fn window_proc(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::event::AppEvent;
     use crate::hdr::fake::FakeHdr;
     use crate::monitor::HdrStateEvent;
-    use std::assert_matches;
     use std::sync::mpsc;
     use windows::Win32::UI::WindowsAndMessaging::{SendMessageW, WM_CLOSE};
 
@@ -145,7 +143,8 @@ mod tests {
     fn announcement_reaches_the_monitor() {
         let hdr = FakeHdr::default();
         let (tx, events) = mpsc::channel();
-        let monitor = HdrStateMonitor::new(Box::new(hdr.clone()), tx);
+        let monitor =
+            HdrStateMonitor::new(Box::new(hdr.clone()), move |event| tx.send(event).unwrap());
         hdr.edit(|display| display.active = true);
 
         let window = create_window().unwrap();
@@ -159,6 +158,6 @@ mod tests {
         handle_messages(window, monitor);
 
         let events: Vec<_> = events.try_iter().collect();
-        assert_matches!(events[..], [AppEvent::HdrState(HdrStateEvent::Enabled)]);
+        assert_eq!(events, [HdrStateEvent::Enabled]);
     }
 }

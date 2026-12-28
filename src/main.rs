@@ -26,7 +26,7 @@ use easyhdr::{
     hdr::{DisplayState, Displays, HdrController, WindowsVersion, version},
     icons::IconStore,
     library::AppLibrary,
-    monitor::{HdrStateMonitor, ProcessMonitor},
+    monitor::{HdrStateMonitor, ProcessMonitor, WatchList},
     update::{self, Installation, Launch, ReleaseFeed, Start, Updater, UpdaterHandle},
     utils::{
         self, autostart, memory_profiler,
@@ -206,15 +206,16 @@ fn initialize_components(
 
     // Everything that the controller reacts to
     let (event_sender, events) = mpsc::channel();
+    let controller = ControllerHandle::new(event_sender);
 
-    let process_monitor = ProcessMonitor::new(event_sender.clone());
+    let watch_list = Arc::new(WatchList::new(controller.reporter()));
+    let process_monitor = ProcessMonitor::new(Arc::clone(&watch_list), controller.reporter());
     profiler.record_phase(StartupPhase::ProcessMonitorInit);
 
-    let hdr_state_monitor = HdrStateMonitor::new(Box::new(hdr.clone()), event_sender.clone());
+    let hdr_state_monitor = HdrStateMonitor::new(Box::new(hdr.clone()), controller.reporter());
     profiler.record_phase(StartupPhase::HdrMonitorInit);
 
-    let library = Arc::new(AppLibrary::new(config, icons, process_monitor.watch_list()));
-    let controller = ControllerHandle::new(event_sender);
+    let library = Arc::new(AppLibrary::new(config, icons, watch_list));
     let (command_sender, commands) = mpsc::channel();
     let (gui_controller, sinks) = GuiController::new(
         Arc::clone(&library),

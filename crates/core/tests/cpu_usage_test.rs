@@ -4,12 +4,16 @@
 
 #![cfg(windows)]
 
-use easyhdr::config::{MonitoredApp, Win32App};
-use easyhdr::monitor::ProcessMonitor;
-use std::sync::mpsc;
+mod support {
+    pub mod win32_app;
+}
+
+use easyhdr::monitor::{ProcessMonitor, WatchList};
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::thread;
 use std::time::{Duration, Instant};
-use uuid::Uuid;
+use support::win32_app::win32_app;
 use windows::System::Diagnostics::ProcessDiagnosticInfo;
 
 /// Above the goal, to leave room for measurement variance and other load on the machine
@@ -19,18 +23,10 @@ const DURATION: Duration = Duration::from_secs(10);
 
 #[test]
 fn test_process_monitor_cpu_usage() {
-    let (tx, _rx) = mpsc::channel();
-    let monitor = ProcessMonitor::new(tx);
+    let watch_list = Arc::new(WatchList::new(drop));
     // Nothing is scanned without an app to watch
-    monitor
-        .watch_list()
-        .set_apps(&[MonitoredApp::Win32(Win32App {
-            id: Uuid::new_v4(),
-            display_name: "Not running".to_string(),
-            exe_path: "C:\\test\\not_running.exe".into(),
-            process_name: "not_running".to_string(),
-            enabled: true,
-        })]);
+    watch_list.set_apps(&[win32_app("not_running")]);
+    let monitor = ProcessMonitor::new(watch_list, drop);
     let polls = monitor.poll_cycle_count();
 
     let cpu_start = process_cpu_time().expect("a process can query its own times");
@@ -40,7 +36,7 @@ fn test_process_monitor_cpu_usage() {
     let cpu_end = process_cpu_time().expect("a process can query its own times");
     let cpu_time = cpu_end.saturating_sub(cpu_start);
     let cpu_percent = 100.0 * cpu_time.as_secs_f64() / wall_start.elapsed().as_secs_f64();
-    let polls = polls.load(std::sync::atomic::Ordering::Relaxed);
+    let polls = polls.load(Ordering::Relaxed);
 
     println!("{polls} polls in {DURATION:?} use {cpu_percent:.2}% CPU");
     // Every 250 ms at the slowest; half of that is enough on a busy machine
