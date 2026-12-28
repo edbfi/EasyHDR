@@ -1,5 +1,6 @@
 use super::InstalledStoreApp;
 use crate::MainWindow;
+use crate::gui::notifications::{Notification, Subject};
 use easyhdr::error::{EasyHdrError, Result};
 use slint::Color;
 use std::path::PathBuf;
@@ -14,13 +15,23 @@ impl TrayIcon {
     pub fn show_status(&self, _hdr_enabled: bool, _status: &str) {}
 }
 
+pub struct Notifier;
+
+impl Notifier {
+    pub fn new(_window: &MainWindow, _directory: PathBuf) -> Self {
+        Self
+    }
+
+    pub fn show(&self, _notification: &Notification) {}
+
+    pub fn take_back(&self, _subject: Subject) {}
+
+    pub fn clear(&self) {}
+}
+
 pub fn pick_executables() -> Vec<PathBuf> {
     Vec::new()
 }
-
-pub fn show_toast(_title: &str, _message: &str) {}
-
-pub fn show_long_toast(_title: &str, _message: &str) {}
 
 pub fn open_url(_url: &str) -> Result<()> {
     Err(unsupported())

@@ -3,8 +3,7 @@ use easyhdr::error::{EasyHdrError, Result};
 use easyhdr::utils::autostart;
 use easyhdr::uwp::{self, UwpPackageInfo};
 use std::path::PathBuf;
-use tauri_winrt_notification::{Duration, Toast};
-use tracing::{debug, warn};
+use tracing::warn;
 
 /// Let the user choose executables, returning none if they cancel
 pub fn pick_executables() -> Vec<PathBuf> {
@@ -13,28 +12,6 @@ pub fn pick_executables() -> Vec<PathBuf> {
         .set_title("Add program")
         .pick_files()
         .unwrap_or_default()
-}
-
-/// Show a notification
-pub fn show_toast(title: &str, message: &str) {
-    toast(title, message, Duration::Short);
-}
-
-/// Show a notification that stays longer
-pub fn show_long_toast(title: &str, message: &str) {
-    toast(title, message, Duration::Long);
-}
-
-fn toast(title: &str, message: &str, duration: Duration) {
-    debug!("Showing notification: {message}");
-    let shown = Toast::new(Toast::POWERSHELL_APP_ID)
-        .title(title)
-        .text1(message)
-        .duration(duration)
-        .show();
-    if let Err(e) = shown {
-        warn!("Failed to show notification: {e}");
-    }
 }
 
 /// Open `url` in the default browser

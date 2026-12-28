@@ -28,6 +28,11 @@ impl Quiet {
         self.tell();
     }
 
+    /// Whether no app needs HDR
+    pub(super) fn is_idle(&self) -> bool {
+        self.is_idle.get()
+    }
+
     pub(super) fn set_idle(&self, is_idle: bool) {
         self.is_idle.set(is_idle);
         self.tell();

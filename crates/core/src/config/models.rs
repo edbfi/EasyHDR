@@ -204,7 +204,8 @@ pub struct UserPreferences {
     ///
     /// Still saved, so that older versions keep their setting when they read the file.
     pub monitoring_interval_ms: u64,
-    /// Whether to show tray notifications on HDR changes
+    /// Whether to show notifications on HDR changes. Those about HDR displays need this or
+    /// [`Self::show_update_notifications`].
     pub show_tray_notifications: bool,
     /// Whether to show notifications when application updates are available
     pub show_update_notifications: bool,

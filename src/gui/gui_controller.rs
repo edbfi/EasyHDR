@@ -1,7 +1,7 @@
 //! Creates the main window and runs its event loop
 
 use super::exit::Exit;
-use super::platform::TrayIcon;
+use super::platform::{Notifier, TrayIcon};
 use super::quiet::Quiet;
 use super::visibility::Visibility;
 use super::window_state::Geometry;
@@ -9,6 +9,7 @@ use super::{
     SharedLibrary, app_list, icons, notice, settings, state_sync, store_app_picker, updates,
 };
 use crate::MainWindow;
+use easyhdr::app_dirs::AppDirs;
 use easyhdr::controller::{AppState, ControllerHandle};
 use easyhdr::error::{EasyHdrError, Result};
 use easyhdr::update::{Command, UpdateStatus, UpdaterHandle};
@@ -58,19 +59,24 @@ impl GuiController {
         library: SharedLibrary,
         controller: ControllerHandle,
         updater: UpdaterHandle,
+        dirs: &AppDirs,
     ) -> Result<(Self, Sinks)> {
         let window = MainWindow::new().map_err(platform_error)?;
 
         let geometry = Geometry::restore(&window, &library);
         let quiet = Rc::new(Quiet::new(updater.clone()));
-        let (visibility, exit) =
-            connect(&window, &library, controller, &updater, &geometry, &quiet);
+        let notifier = Rc::new(Notifier::new(&window, dirs.notification_images()));
+        let (visibility, exit) = connect(
+            &window, &library, controller, &updater, &geometry, &quiet, &notifier,
+        );
 
         let tray_icon = TrayIcon::new(&window)?;
         let (send_state, states) = state_sync::channel(&window);
-        state_sync::connect(&window, &library, tray_icon, &quiet, states);
+        state_sync::connect(&window, &library, tray_icon, &notifier, &quiet, states);
         let (send_status, statuses) = updates::channel(&window);
-        updates::connect(&window, &library, &updater, &exit, statuses);
+        updates::connect(
+            &window, &library, &updater, &exit, &notifier, &quiet, statuses,
+        );
 
         debug!("GUI controller created");
         let gui = Self {
@@ -123,6 +129,7 @@ pub(super) fn connect(
     updater: &UpdaterHandle,
     geometry: &Geometry,
     quiet: &Rc<Quiet>,
+    notifier: &Rc<Notifier>,
 ) -> (Rc<Visibility>, Rc<Exit>) {
     app_list::connect(window, library);
     notice::connect(window);
@@ -130,7 +137,15 @@ pub(super) fn connect(
     settings::connect(window, library, updater.clone());
     icons::connect(window, library);
     let visibility = Visibility::connect(window, library, geometry, quiet);
-    let exit = Exit::connect(window, library, controller, geometry, &visibility, quiet);
+    let exit = Exit::connect(
+        window,
+        library,
+        controller,
+        geometry,
+        &visibility,
+        quiet,
+        notifier,
+    );
     (visibility, exit)
 }
 

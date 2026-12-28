@@ -1,20 +1,17 @@
 //! Applies application state to the window and the tray icon
 
-use super::platform::{self, TrayIcon};
+use super::notifications::Notification;
+use super::platform::{Notifier, TrayIcon};
 use super::quiet::Quiet;
 use super::{SharedLibrary, app_list, displays, status, with_window};
 use crate::MainWindow;
-use easyhdr::config::MonitoredApp;
+use easyhdr::config::{MonitoredApp, UserPreferences};
 use easyhdr::controller::AppState;
 use slint::ComponentHandle;
 use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::mpsc;
 use tracing::{debug, warn};
-
-const NO_HDR_DISPLAY: &str =
-    "No HDR display connected. EasyHDR starts working as soon as you connect one.";
-const HDR_DISPLAY_CONNECTED: &str = "HDR display connected. EasyHDR can switch HDR now.";
 
 /// Create the channel for states. The sending half also wakes up the event loop, so that it can
 /// sleep in between. It never blocks.
@@ -45,12 +42,14 @@ pub(super) fn connect(
     window: &MainWindow,
     library: &SharedLibrary,
     tray_icon: TrayIcon,
+    notifier: &Rc<Notifier>,
     quiet: &Rc<Quiet>,
     states: mpsc::Receiver<AppState>,
 ) {
     let sync = StateSync {
         library: library.clone(),
         tray_icon,
+        notifier: notifier.clone(),
         quiet: quiet.clone(),
         hdr_enabled: Cell::new(None),
     };
@@ -65,6 +64,7 @@ pub(super) fn connect(
 struct StateSync {
     library: SharedLibrary,
     tray_icon: TrayIcon,
+    notifier: Rc<Notifier>,
     quiet: Rc<Quiet>,
     hdr_enabled: Cell<Option<bool>>,
 }
@@ -72,7 +72,7 @@ struct StateSync {
 impl StateSync {
     fn apply(&self, window: &MainWindow, state: &AppState) {
         debug!("Showing the new state");
-        let (status, show_changes) = self.library.read(|config| {
+        let (status, wanted) = self.library.read(|config| {
             let running: Vec<_> = config
                 .monitored_apps
                 .iter()
@@ -85,38 +85,54 @@ impl StateSync {
                 &running,
                 &config.monitored_apps,
             );
-            (status, config.preferences.show_tray_notifications)
+            (status, Wanted::by(&config.preferences))
         });
-
-        let previous = self.hdr_enabled.replace(Some(state.hdr_enabled));
-        for message in notifications(previous, state, &status.headline, show_changes) {
-            platform::show_toast("EasyHDR", message);
-        }
 
         self.quiet.set_idle(state.active_apps.is_empty());
         self.tray_icon
             .show_status(state.hdr_enabled, &status.headline);
         displays::show(window, state, &status);
         app_list::show_state(window, &self.library, state);
+
+        // Last, because Windows can take a moment
+        let previous = self.hdr_enabled.replace(Some(state.hdr_enabled));
+        for notification in notifications(previous, state, &status.apps, wanted) {
+            self.notifier.show(&notification);
+        }
     }
 }
 
-/// Messages to show for `state`, given the HDR state before it (`None` at startup)
-///
-/// Notices about HDR displays do not depend on an HDR change or on the user's preference.
-fn notifications<'a>(
+/// Which notifications the user wants
+#[derive(Clone, Copy)]
+struct Wanted {
+    hdr_changes: bool,
+    /// About HDR displays. They have no setting of their own.
+    notices: bool,
+}
+
+impl Wanted {
+    fn by(preferences: &UserPreferences) -> Self {
+        let hdr_changes = preferences.show_tray_notifications;
+        Self {
+            hdr_changes,
+            notices: hdr_changes || preferences.show_update_notifications,
+        }
+    }
+}
+
+/// What to announce about `state`, given the HDR state before it (`None` at startup)
+fn notifications(
     previous: Option<bool>,
     state: &AppState,
-    headline: &'a str,
-    show_changes: bool,
-) -> impl Iterator<Item = &'a str> + use<'a> {
+    apps: &str,
+    wanted: Wanted,
+) -> impl Iterator<Item = Notification> + use<> {
     let hdr_changed = previous.is_some_and(|previous| previous != state.hdr_enabled);
     [
-        (hdr_changed && show_changes).then_some(headline),
-        state.show_no_hdr_warning.then_some(NO_HDR_DISPLAY),
-        state
-            .show_hdr_available_notification
-            .then_some(HDR_DISPLAY_CONNECTED),
+        (hdr_changed && wanted.hdr_changes).then(|| Notification::hdr(state.hdr_enabled, apps)),
+        (state.show_no_hdr_warning && wanted.notices).then(Notification::no_hdr_display),
+        (state.show_hdr_available_notification && wanted.notices)
+            .then(Notification::hdr_display_connected),
     ]
     .into_iter()
     .flatten()
@@ -129,25 +145,32 @@ mod tests {
 
     const NONE: [&str; 0] = [];
 
-    fn messages(previous: Option<bool>, state: &AppState, show_changes: bool) -> Vec<&'static str> {
-        notifications(previous, state, "HEADLINE", show_changes).collect()
+    /// With notifications about updates
+    fn titles(previous: Option<bool>, state: &AppState, hdr_changes: bool) -> Vec<&'static str> {
+        let wanted = Wanted::by(&UserPreferences {
+            show_tray_notifications: hdr_changes,
+            ..UserPreferences::default()
+        });
+        notifications(previous, state, "mpv", wanted)
+            .map(|notification| notification.title)
+            .collect()
     }
 
     #[test]
     fn hdr_changes_are_announced_if_the_user_wants_them() {
-        assert_eq!(messages(Some(false), &state(true), true), ["HEADLINE"]);
-        assert_eq!(messages(Some(true), &state(false), true), ["HEADLINE"]);
-        assert_eq!(messages(Some(false), &state(true), false), NONE);
+        assert_eq!(titles(Some(false), &state(true), true), ["HDR on"]);
+        assert_eq!(titles(Some(true), &state(false), true), ["HDR off"]);
+        assert_eq!(titles(Some(false), &state(true), false), NONE);
     }
 
     #[test]
     fn initial_and_unchanged_states_are_not_announced() {
-        assert_eq!(messages(None, &state(true), true), NONE);
-        assert_eq!(messages(Some(true), &state(true), true), NONE);
+        assert_eq!(titles(None, &state(true), true), NONE);
+        assert_eq!(titles(Some(true), &state(true), true), NONE);
     }
 
     #[test]
-    fn display_notices_need_neither_an_hdr_change_nor_the_preference() {
+    fn display_notices_only_need_one_kind_of_notification_to_be_on() {
         let no_displays = AppState {
             show_no_hdr_warning: true,
             ..state(false)
@@ -157,11 +180,18 @@ mod tests {
             ..state(false)
         };
         for previous in [None, Some(false)] {
-            assert_eq!(messages(previous, &no_displays, false), [NO_HDR_DISPLAY]);
+            assert_eq!(titles(previous, &no_displays, false), ["No HDR display"]);
             assert_eq!(
-                messages(previous, &displays_available, false),
-                [HDR_DISPLAY_CONNECTED]
+                titles(previous, &displays_available, false),
+                ["HDR display connected"]
             );
         }
+
+        let nothing = Wanted::by(&UserPreferences {
+            show_tray_notifications: false,
+            show_update_notifications: false,
+            ..UserPreferences::default()
+        });
+        assert_eq!(notifications(None, &no_displays, "", nothing).count(), 0);
     }
 }

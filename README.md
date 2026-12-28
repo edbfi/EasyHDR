@@ -65,6 +65,17 @@ EasyHDR looks for a new release on GitHub when it starts and every six hours, an
 
 During an update, there is a folder named `easyhdr.exe.update` next to `easyhdr.exe`. If the power fails at the worst moment and EasyHDR does not start any more, that folder has the previous version, `old.exe`: move it back to the place of `easyhdr.exe`.
 
+## Notifications
+
+EasyHDR can tell you when HDR switches on or off, and about updates. Both can be switched off in the settings. With both off, it does not tell you either whether an HDR display is connected. The notifications make no sound, replace earlier ones about the same thing, and disappear when EasyHDR exits.
+
+Windows only shows the name and the icon of an app that it knows. So EasyHDR writes these before its first notification, and nothing before that:
+
+- the registry key `HKEY_CURRENT_USER\Software\Classes\AppUserModelId\EasyHDR`, with the name and the path of the icon
+- three small images in `%APPDATA%\EasyHDR\notifications`
+
+To remove them, exit EasyHDR and delete both. Windows also keeps your choices for the notifications of EasyHDR, in `HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Notifications\Settings\EasyHDR`.
+
 ## Logs
 
 EasyHDR logs what it does, and why it switched HDR or did not, to `%APPDATA%\EasyHDR\app.log`. A full log file is kept as `app.log.1`, and older ones as `app.log.2` to `app.log.9`. Together they take up to 10 MB.
@@ -104,10 +115,9 @@ With `trace` instead of `debug`, the log also has every check of the running pro
 - `parking_lot` - Synchronization primitives
 
 **Windows Integration:**
-- `winreg` - Registry access for auto-start
+- `winreg` - Registry access for auto-start and the name in notifications
 - `tray-icon` - System tray integration
 - `rfd` - Native file dialogs
-- `tauri-winrt-notification` - Toast notifications
 - `reqwest` and `sha2` - Downloading and verifying updates
 
 ## Development

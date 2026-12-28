@@ -2,6 +2,7 @@
 
 use super::InstalledStoreApp;
 use crate::MainWindow;
+use crate::gui::notifications::{Notification, Subject};
 use easyhdr::error::{EasyHdrError, Result};
 use easyhdr::icons::Icon;
 use slint::Color;
@@ -18,7 +19,10 @@ struct Fake {
     store_apps: Option<Vec<FakeStoreApp>>,
     auto_start_error: Option<&'static str>,
     auto_start: Option<bool>,
-    toasts: Vec<String>,
+    notifications: Vec<Notification>,
+    /// Those that can still be clicked
+    standing: Vec<Subject>,
+    has_cleared_notifications: bool,
     opened_urls: Vec<String>,
     tray_status: String,
     title_bar: Option<Color>,
@@ -57,9 +61,16 @@ pub fn auto_start() -> Option<bool> {
     with(|fake| fake.auto_start)
 }
 
-/// Titles of the toasts, or their text if the title is only the name of the app
-pub fn toasts() -> Vec<String> {
-    with(|fake| fake.toasts.clone())
+pub fn notifications() -> Vec<Notification> {
+    with(|fake| fake.notifications.clone())
+}
+
+pub fn standing_notifications() -> Vec<Subject> {
+    with(|fake| fake.standing.clone())
+}
+
+pub fn has_cleared_notifications() -> bool {
+    with(|fake| fake.has_cleared_notifications)
 }
 
 pub fn opened_urls() -> Vec<String> {
@@ -99,16 +110,35 @@ impl TrayIcon {
     }
 }
 
+pub struct Notifier;
+
+impl Notifier {
+    pub fn new(_window: &MainWindow, _directory: PathBuf) -> Self {
+        Self
+    }
+
+    #[expect(clippy::unused_self, reason = "same signature as the real notifier")]
+    pub fn show(&self, notification: &Notification) {
+        with(|fake| {
+            fake.notifications.push(notification.clone());
+            fake.standing.retain(|&other| other != notification.subject);
+            fake.standing.push(notification.subject);
+        });
+    }
+
+    #[expect(clippy::unused_self, reason = "same signature as the real notifier")]
+    pub fn take_back(&self, subject: Subject) {
+        with(|fake| fake.standing.retain(|&other| other != subject));
+    }
+
+    #[expect(clippy::unused_self, reason = "same signature as the real notifier")]
+    pub fn clear(&self) {
+        with(|fake| fake.has_cleared_notifications = true);
+    }
+}
+
 pub fn pick_executables() -> Vec<PathBuf> {
     with(|fake| std::mem::take(&mut fake.executables))
-}
-
-pub fn show_toast(_title: &str, message: &str) {
-    with(|fake| fake.toasts.push(message.to_string()));
-}
-
-pub fn show_long_toast(title: &str, _message: &str) {
-    with(|fake| fake.toasts.push(title.to_string()));
 }
 
 #[expect(clippy::unnecessary_wraps, reason = "opening a page can fail")]

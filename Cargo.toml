@@ -29,6 +29,7 @@ tempfile = "3.23"
 tracing = "0.1"
 uuid = { version = "1.18", features = ["v4", "serde"] }
 windows = "0.101"
+winreg = "0.56"
 
 [patch.crates-io]
 # Remove when i-slint-core drops chrono (RUSTSEC-2026-0543). Cargo needs the
@@ -66,6 +67,8 @@ uuid.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 windows = { workspace = true, features = [
+    "Data_Xml_Dom",                   # Content of notifications
+    "UI_Notifications",
     "Win32_Foundation",
     "Win32_Graphics_Dwm",             # Color of the title bar
     "Win32_UI_Controls",              # Title bar without icon and text
@@ -76,7 +79,7 @@ slint = { version = "1.19.1", features = ["raw-window-handle-06"] }
 raw-window-handle = "0.6"
 tray-icon = "0.29"
 rfd = "0.18"  # File dialogs
-tauri-winrt-notification = "0.9"  # Windows toast notifications; 0.8 drops the quick-xml runtime dependency, unwinding quick-xml@0.37.5 from the Windows MSVC build and addressing RUSTSEC-2026-0194/0195 on the supported target.
+winreg.workspace = true  # Name and icon for notifications
 open = "5.3"  # Open URLs in default browser
 
 [build-dependencies]

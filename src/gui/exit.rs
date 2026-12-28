@@ -3,10 +3,11 @@
 //! Exiting in the middle of an update is safe. The question before it only saves the user from
 //! doing so by accident. Windows does not wait for it when it shuts down.
 
+use super::SharedLibrary;
+use super::platform::{self, Notifier};
 use super::quiet::Quiet;
 use super::visibility::Visibility;
 use super::window_state::Geometry;
-use super::{SharedLibrary, platform};
 use crate::{ExitQuestion, MainWindow, UpdateState, Updates};
 use easyhdr::controller::ControllerHandle;
 use slint::{ComponentHandle, Timer, Weak};
@@ -25,6 +26,7 @@ pub(super) struct Exit {
     geometry: Geometry,
     visibility: Rc<Visibility>,
     quiet: Rc<Quiet>,
+    notifier: Rc<Notifier>,
     /// Whether the window was only opened for the question
     was_hidden: Cell<bool>,
     /// Whether the process ends as soon as the update is installed
@@ -41,6 +43,7 @@ impl Exit {
         geometry: &Geometry,
         visibility: &Rc<Visibility>,
         quiet: &Rc<Quiet>,
+        notifier: &Rc<Notifier>,
     ) -> Rc<Self> {
         let exit = Rc::new(Self {
             window: window.as_weak(),
@@ -49,6 +52,7 @@ impl Exit {
             geometry: geometry.clone(),
             visibility: visibility.clone(),
             quiet: quiet.clone(),
+            notifier: notifier.clone(),
             was_hidden: Cell::new(false),
             is_pending: Cell::new(false),
             restart: Cell::new(None),
@@ -177,5 +181,7 @@ impl Exit {
     pub(super) fn settle(&self) {
         self.geometry.save(&self.library);
         self.controller.finish();
+        // Last, because nothing important may wait for it
+        self.notifier.clear();
     }
 }

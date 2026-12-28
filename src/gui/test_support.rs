@@ -1,6 +1,6 @@
 //! The complete window on a testing backend, with the tests in the place of the controller
 
-use super::platform::TrayIcon;
+use super::platform::{Notifier, TrayIcon};
 use super::quiet::Quiet;
 use super::visibility::Visibility;
 use super::window_state::Geometry;
@@ -134,13 +134,30 @@ impl TestApp {
         let (command_sender, commands) = mpsc::channel();
         let updater = UpdaterHandle::new(command_sender);
         let quiet = Rc::new(Quiet::new(updater.clone()));
-        let (visibility, exit) =
-            gui_controller::connect(&window, &library, controller, &updater, &geometry, &quiet);
+        let notifier = Rc::new(Notifier::new(&window, dir.path().into()));
+        let (visibility, exit) = gui_controller::connect(
+            &window, &library, controller, &updater, &geometry, &quiet, &notifier,
+        );
         let tray_icon = TrayIcon::new(&window).unwrap();
         let (states, state_receiver) = mpsc::channel();
-        state_sync::connect(&window, &library, tray_icon, &quiet, state_receiver);
+        state_sync::connect(
+            &window,
+            &library,
+            tray_icon,
+            &notifier,
+            &quiet,
+            state_receiver,
+        );
         let (statuses, status_receiver) = mpsc::channel();
-        updates::connect(&window, &library, &updater, &exit, status_receiver);
+        updates::connect(
+            &window,
+            &library,
+            &updater,
+            &exit,
+            &notifier,
+            &quiet,
+            status_receiver,
+        );
 
         let mut test = Self {
             window,
