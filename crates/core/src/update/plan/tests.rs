@@ -3,6 +3,7 @@
 use super::super::test_server::fingerprint;
 use super::*;
 use std::assert_matches;
+use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 const NEW: Version = Version::new(2, 0, 0);
@@ -21,7 +22,7 @@ impl UpdateSettings for Settings {
         self.memory.clone()
     }
 
-    fn remember(&self, _: &Memory) -> crate::error::Result<()> {
+    fn remember(&self, _: &Memory) -> io::Result<()> {
         Ok(())
     }
 }

@@ -2,8 +2,8 @@
 
 use crate::config::file::ConfigFile;
 use crate::config::models::AppConfig;
-use crate::error::Result;
 use parking_lot::Mutex;
+use std::io;
 
 /// Holds the configuration, and saves every change
 pub struct ConfigStore {
@@ -21,7 +21,7 @@ impl ConfigStore {
     }
 
     /// Load the configuration from its file, see [`ConfigFile::load`].
-    pub fn open(file: ConfigFile) -> Result<Self> {
+    pub fn open(file: ConfigFile) -> io::Result<Self> {
         let config = file.load()?;
         Ok(Self::new(file, config))
     }
@@ -40,7 +40,7 @@ impl ConfigStore {
     /// Change the configuration and save it. `change` must not use the store itself.
     ///
     /// If saving fails, the change applies all the same, until the process ends.
-    pub fn update(&self, change: impl FnOnce(&mut AppConfig)) -> Result<()> {
+    pub fn update(&self, change: impl FnOnce(&mut AppConfig)) -> io::Result<()> {
         // Locked until it is saved, so that the file never ends up with the older of two changes
         let mut config = self.config.lock();
         change(&mut config);

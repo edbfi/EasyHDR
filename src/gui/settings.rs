@@ -51,7 +51,7 @@ fn apply(window: &MainWindow, library: &SharedLibrary) {
     let changes_auto_start = values.auto_start != auto_start;
     if changes_auto_start && let Err(e) = platform::set_auto_start(values.auto_start) {
         warn!("Failed to change auto-start: {e}");
-        show_error(window, &format!("Nothing was changed. {}", e.reason()));
+        show_error(window, &format!("Nothing was changed. {e}"));
         values.auto_start = auto_start;
         preferences.set_values(values);
         return;
@@ -66,7 +66,7 @@ fn apply(window: &MainWindow, library: &SharedLibrary) {
             values.auto_start = auto_start;
             library.revert_preferences(|preferences| preferences.auto_start = auto_start);
             preferences.set_values(values);
-            show_error(window, &format!("Nothing was changed. {}", e.reason()));
+            show_error(window, &format!("Nothing was changed. {e}"));
         } else {
             show_error(window, &not_saved(&e));
         }

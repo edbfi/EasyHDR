@@ -2,9 +2,9 @@
 
 use crate::atomic_file;
 use crate::config::models::AppConfig;
-use crate::error::Result;
 use serde_json::{Map, Value};
 use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 use tracing::{debug, info, warn};
 
@@ -23,7 +23,7 @@ impl ConfigFile {
     /// Load the configuration.
     ///
     /// Returns the default configuration if the file doesn't exist or is corrupt.
-    pub fn load(&self) -> Result<AppConfig> {
+    pub fn load(&self) -> io::Result<AppConfig> {
         let path = &self.path;
         if !path.exists() {
             info!("No configuration at {path:?}, using defaults");
@@ -35,7 +35,7 @@ impl ConfigFile {
     }
 
     /// Save the configuration with an atomic write.
-    pub fn save(&self, config: &AppConfig) -> Result<()> {
+    pub fn save(&self, config: &AppConfig) -> io::Result<()> {
         let path = &self.path;
         let json = serde_json::to_string_pretty(config)?;
         atomic_file::write(path, json.as_bytes())?;

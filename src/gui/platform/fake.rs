@@ -3,10 +3,12 @@
 use super::InstalledStoreApp;
 use crate::MainWindow;
 use crate::gui::notifications::{Notification, Subject};
-use easyhdr::error::{EasyHdrError, Result};
+use anyhow::Context;
+use easyhdr::error::Result;
 use easyhdr::icons::Icon;
 use slint::Color;
 use std::cell::RefCell;
+use std::io;
 use std::path::PathBuf;
 
 /// Name and icon
@@ -142,14 +144,13 @@ pub fn pick_executables() -> Vec<PathBuf> {
 }
 
 #[expect(clippy::unnecessary_wraps, reason = "opening a page can fail")]
-pub fn open_url(url: &str) -> Result<()> {
+pub fn open_url(url: &str) -> io::Result<()> {
     with(|fake| fake.opened_urls.push(url.to_string()));
     Ok(())
 }
 
-pub fn installed_store_apps() -> Result<Vec<InstalledStoreApp>> {
-    let apps = with(|fake| fake.store_apps.clone())
-        .ok_or_else(|| EasyHdrError::UwpEnumeration("Access is denied".into()))?;
+pub fn installed_store_apps() -> anyhow::Result<Vec<InstalledStoreApp>> {
+    let apps = with(|fake| fake.store_apps.clone()).context("Access is denied")?;
     let store_app = |(name, icon): FakeStoreApp| InstalledStoreApp {
         package_family_name: format!("{name}_123"),
         app_id: "App".to_string(),
@@ -160,9 +161,9 @@ pub fn installed_store_apps() -> Result<Vec<InstalledStoreApp>> {
     Ok(apps.into_iter().map(store_app).collect())
 }
 
-pub fn set_auto_start(enabled: bool) -> Result<()> {
+pub fn set_auto_start(enabled: bool) -> io::Result<()> {
     if let Some(error) = with(|fake| fake.auto_start_error) {
-        return Err(EasyHdrError::AutoStart(error.into()));
+        return Err(io::Error::other(error));
     }
     with(|fake| fake.auto_start = Some(enabled));
     Ok(())

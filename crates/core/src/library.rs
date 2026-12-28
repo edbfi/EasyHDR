@@ -1,12 +1,12 @@
 //! What the user has set up, and everything that has to follow when they change it.
 
 use crate::config::{AppConfig, ConfigStore, MonitoredApp, UserPreferences, WindowState};
-use crate::error::Result;
-use crate::icons::{Icon, IconStore, IconUsage};
+use crate::icons::{Icon, IconCacheError, IconStore, IconUsage};
 use crate::monitor::WatchList;
 use crate::update::{Memory, UpdateSettings};
 use semver::Version;
 use std::collections::HashMap;
+use std::io;
 use std::sync::Arc;
 use tracing::{info, warn};
 use uuid::Uuid;
@@ -45,7 +45,7 @@ impl AppLibrary {
     ///
     /// This and all other changes fail if they cannot be saved. They apply all the same, until the
     /// process ends.
-    pub fn update_preferences(&self, change: impl FnOnce(&mut UserPreferences)) -> Result<()> {
+    pub fn update_preferences(&self, change: impl FnOnce(&mut UserPreferences)) -> io::Result<()> {
         self.config.update(|config| change(&mut config.preferences))
     }
 
@@ -56,7 +56,7 @@ impl AppLibrary {
     }
 
     /// Remember where the window is.
-    pub fn set_window_state(&self, state: WindowState) -> Result<()> {
+    pub fn set_window_state(&self, state: WindowState) -> io::Result<()> {
         self.config.update(|config| config.window_state = state)
     }
 
@@ -81,19 +81,19 @@ impl AppLibrary {
     }
 
     /// Replace the icons on the disk without loading them, see [`IconStore::renew`].
-    pub fn renew_icons(&self, store_icons: &HashMap<String, Icon>) -> Result<()> {
+    pub fn renew_icons(&self, store_icons: &HashMap<String, Icon>) -> Result<(), IconCacheError> {
         self.icons.renew(&self.apps(), store_icons)
     }
 
     /// Add an application and watch it. Without an `icon`, it gets the one of its executable.
-    pub fn add_app(&self, app: MonitoredApp, icon: Option<Icon>) -> Result<()> {
+    pub fn add_app(&self, app: MonitoredApp, icon: Option<Icon>) -> io::Result<()> {
         info!("Adding {app}");
         self.icons.add(&app, icon);
         self.change_apps(|apps| apps.push(app))
     }
 
     /// Remove an application together with its icon, and no longer watch it.
-    pub fn remove_app(&self, id: Uuid) -> Result<()> {
+    pub fn remove_app(&self, id: Uuid) -> io::Result<()> {
         if let Some(app) = self.app(id) {
             info!("Removing {app}");
         }
@@ -102,7 +102,7 @@ impl AppLibrary {
     }
 
     /// Start or stop watching an application without removing it.
-    pub fn set_app_enabled(&self, id: Uuid, enabled: bool) -> Result<()> {
+    pub fn set_app_enabled(&self, id: Uuid, enabled: bool) -> io::Result<()> {
         self.change_apps(|apps| {
             if let Some(app) = apps.iter_mut().find(|app| app.id() == id) {
                 info!("{} {app}", if enabled { "Enabling" } else { "Disabling" });
@@ -123,7 +123,7 @@ impl AppLibrary {
         self.read(|config| config.monitored_apps.clone())
     }
 
-    fn change_apps(&self, change: impl FnOnce(&mut Vec<MonitoredApp>)) -> Result<()> {
+    fn change_apps(&self, change: impl FnOnce(&mut Vec<MonitoredApp>)) -> io::Result<()> {
         let saved = self
             .config
             .update(|config| change(&mut config.monitored_apps))
@@ -157,7 +157,7 @@ impl UpdateSettings for AppLibrary {
         })
     }
 
-    fn remember(&self, memory: &Memory) -> Result<()> {
+    fn remember(&self, memory: &Memory) -> io::Result<()> {
         let text = |version: &Option<Version>| version.as_ref().map_or_default(Version::to_string);
         self.update_preferences(|preferences| {
             preferences.last_update_check_time = memory.last_check;

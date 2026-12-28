@@ -5,6 +5,7 @@ use super::super::test_server::{Reply, TestServer, release_json};
 use super::*;
 use parking_lot::Mutex;
 use std::fs;
+use std::io;
 use tempfile::TempDir;
 
 const CONTENT: &[u8] = b"new version";
@@ -36,7 +37,7 @@ impl UpdateSettings for Mutex<Settings> {
         self.lock().memory.clone()
     }
 
-    fn remember(&self, memory: &Memory) -> crate::error::Result<()> {
+    fn remember(&self, memory: &Memory) -> io::Result<()> {
         self.lock().memory = memory.clone();
         Ok(())
     }

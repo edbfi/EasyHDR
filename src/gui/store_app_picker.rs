@@ -4,7 +4,6 @@ use super::platform::InstalledStoreApp;
 use super::{SharedLibrary, app_list, icons, platform, with_window};
 use crate::{MainWindow, StoreApp, StoreAppPicker};
 use easyhdr::config::{MonitoredApp, UwpApp};
-use easyhdr::error::Result;
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 use std::collections::HashSet;
 use std::thread;
@@ -69,7 +68,7 @@ fn load(window: &MainWindow, library: &SharedLibrary) {
 pub(super) fn show_found(
     window: &MainWindow,
     library: &SharedLibrary,
-    found: Result<Vec<InstalledStoreApp>>,
+    found: anyhow::Result<Vec<InstalledStoreApp>>,
 ) {
     let picker = window.global::<StoreAppPicker>();
     picker.set_loading(false);
@@ -84,7 +83,7 @@ pub(super) fn show_found(
         }
         Err(e) => {
             warn!("Failed to find the installed Store apps: {e}");
-            picker.set_error(e.reason().into());
+            picker.set_error(e.to_string().into());
         }
     }
 }

@@ -1,6 +1,5 @@
 //! Error types, and what to tell the user about them.
 
-use crate::icons::IconCacheError;
 use std::error::Error;
 use thiserror::Error;
 
@@ -21,15 +20,7 @@ pub enum EasyHdrError {
     #[error("Failed to control HDR: {0}")]
     HdrControl(#[source] BoxError),
 
-    /// The file cannot be added as an application
-    #[error("{0}")]
-    InvalidProgram(String),
-
-    /// Failed to change whether the application starts with Windows
-    #[error("Auto-start error: {0}")]
-    AutoStart(#[source] BoxError),
-
-    /// Failed to show something: the window, the tray icon or a page in the browser
+    /// Failed to show the window or the tray icon
     #[error("User interface error: {0}")]
     Gui(#[source] BoxError),
 
@@ -41,22 +32,6 @@ pub enum EasyHdrError {
     #[cfg(windows)]
     #[error("Windows API error: {0}")]
     Windows(#[from] windows::core::Error),
-
-    /// IO error
-    #[error("IO error: {0}")]
-    Io(#[from] std::io::Error),
-
-    /// JSON serialization/deserialization error
-    #[error("JSON error: {0}")]
-    Json(#[from] serde_json::Error),
-
-    /// Failed to enumerate UWP packages
-    #[error("Failed to enumerate UWP packages: {0}")]
-    UwpEnumeration(#[source] BoxError),
-
-    /// Failed to use the file of a cached icon
-    #[error("Icon cache error: {0}")]
-    IconCache(#[from] IconCacheError),
 }
 
 impl EasyHdrError {
@@ -95,12 +70,8 @@ mod tests {
 
     #[test]
     fn the_reason_leaves_out_the_category() {
-        let error = EasyHdrError::AutoStart("access is denied".into());
-        assert_eq!(error.to_string(), "Auto-start error: access is denied");
+        let error = EasyHdrError::HdrControl("access is denied".into());
         assert_eq!(error.reason(), "access is denied");
-
-        let error = EasyHdrError::InvalidProgram("Path is not a file".to_string());
-        assert_eq!(error.reason(), "Path is not a file");
     }
 
     #[test]

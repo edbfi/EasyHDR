@@ -1,8 +1,8 @@
 //! What the updater wants from the settings, and what it remembers there for itself.
 
 use super::http::MAX_WAIT;
-use crate::error::Result;
 use semver::Version;
+use std::io;
 use std::time::Duration;
 
 /// The part of the settings that matters for updates
@@ -15,7 +15,7 @@ pub trait UpdateSettings: Send + Sync {
     fn memory(&self) -> Memory;
 
     /// Keep this for the next session. Nobody but the updater changes it.
-    fn remember(&self, memory: &Memory) -> Result<()>;
+    fn remember(&self, memory: &Memory) -> io::Result<()>;
 }
 
 /// What the updater knows across restarts. Times are Unix timestamps in seconds.

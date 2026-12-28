@@ -1,8 +1,7 @@
 //! The icons that are in use, together with their copies on disk.
 
-use super::{Icon, IconCache, source};
+use super::{Icon, IconCache, IconCacheError, source};
 use crate::config::MonitoredApp;
-use crate::error::Result;
 use parking_lot::Mutex;
 use rayon::prelude::*;
 use std::collections::HashMap;
@@ -114,7 +113,11 @@ impl IconStore {
     ///
     /// `store_icons` has those of Store apps, by package family name. Icons that cannot be read
     /// stay as they are.
-    pub fn renew(&self, apps: &[MonitoredApp], store_icons: &HashMap<String, Icon>) -> Result<()> {
+    pub fn renew(
+        &self,
+        apps: &[MonitoredApp],
+        store_icons: &HashMap<String, Icon>,
+    ) -> Result<(), IconCacheError> {
         let mut renewed = 0;
         for app in apps {
             let icon = match app {

@@ -1,13 +1,13 @@
 //! Stand-in for `registry` on platforms other than Windows.
 
-use crate::error::Result;
+use std::io;
 
 /// Does nothing: only Windows has auto-start.
-pub fn enable() -> Result<()> {
+pub fn enable() -> io::Result<()> {
     Ok(())
 }
 
 /// Does nothing: only Windows has auto-start.
-pub fn disable() -> Result<()> {
+pub fn disable() -> io::Result<()> {
     Ok(())
 }
