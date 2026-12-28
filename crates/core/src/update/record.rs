@@ -51,6 +51,9 @@ impl RecordFile {
     }
 
     pub fn write(&self, record: &Record) -> io::Result<()> {
+        if let Some(directory) = self.0.parent() {
+            fs::create_dir_all(directory)?;
+        }
         let temp_path = self.temp_path();
         let mut file = fs::File::create(&temp_path)?;
         serde_json::to_writer_pretty(&mut file, record)?;
