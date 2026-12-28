@@ -125,6 +125,9 @@ export enum UpdateState {
     failed,
 }
 
+// What a click does about an update
+export enum UpdateStep { none, download, retry, restart, open-download-page }
+
 export global Updates {
     in-out property <string> version;
     in-out property <string> build-id;
@@ -146,6 +149,21 @@ export global Updates {
         : root.state == UpdateState.available ? "Version " + root.latest-version + " is available"
         : root.state == UpdateState.ready ? "Version " + root.latest-version + " is ready"
         : "";
+    out property <UpdateStep> next-step: root.has-failed && root.needs-download-page ? UpdateStep.open-download-page
+        : root.has-failed ? UpdateStep.retry
+        : root.state == UpdateState.available ? UpdateStep.download
+        : root.state == UpdateState.ready ? UpdateStep.restart
+        : UpdateStep.none;
+
+    public function take-next-step() {
+        if root.next-step == UpdateStep.open-download-page {
+            root.open-download-page();
+        } else if root.next-step == UpdateStep.restart {
+            root.install();
+        } else if root.next-step != UpdateStep.none {
+            root.download();
+        }
+    }
 
     callback check();
     callback download();

@@ -7,7 +7,6 @@ export component RowText inherits VerticalLayout {
     in property <string> text;
     in property <string> hint;
     in property <bool> hint-is-live: true;
-    in property <bool> enabled: true;
 
     padding-top: 6px;
     padding-bottom: 6px;
@@ -16,14 +15,14 @@ export component RowText inherits VerticalLayout {
 
     Text {
         text: root.text;
-        color: root.enabled ? Theme.text : Theme.text-disabled;
+        color: Theme.text;
         font-size: Theme.text-body;
         wrap: word-wrap;
     }
 
     if root.hint != "": Text {
         text: root.hint;
-        color: root.enabled ? Theme.text-quiet : Theme.text-disabled;
+        color: Theme.text-quiet;
         font-size: Theme.text-small;
         wrap: word-wrap;
         accessible-live-region: root.hint-is-live ? polite : off;
@@ -34,8 +33,6 @@ export component RowText inherits VerticalLayout {
 export component SwitchRow {
     in property <string> text;
     in property <string> hint;
-    in property <bool> enabled: true;
-    in property <length> indent;
     in-out property <bool> checked;
 
     min-height: max(40px, content.min-height);
@@ -43,15 +40,13 @@ export component SwitchRow {
 
     Rectangle {
         border-radius: Theme.radius;
-        background: !root.enabled ? transparent
-            : touch.pressed ? Theme.pressed
+        background: touch.pressed ? Theme.pressed
             : touch.has-hover ? Theme.hover
             : transparent;
         animate background { duration: Theme.feedback; }
     }
 
     touch := TouchArea {
-        enabled: root.enabled;
         clicked => {
             root.checked = !root.checked;
             Preferences.apply();
@@ -59,7 +54,7 @@ export component SwitchRow {
     }
 
     content := HorizontalLayout {
-        padding-left: Theme.space-m + root.indent;
+        padding-left: Theme.space-m;
         padding-right: Theme.space-m;
         spacing: Theme.space-l;
 
@@ -68,11 +63,9 @@ export component SwitchRow {
             hint: root.hint;
             // It explains the setting, and never changes
             hint-is-live: false;
-            enabled: root.enabled;
         }
 
         Toggle {
-            enabled: root.enabled;
             checked <=> root.checked;
             label: root.text;
             toggled => { Preferences.apply(); }

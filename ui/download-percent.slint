@@ -1,0 +1,14 @@
+import { Theme } from "theme.slint";
+import { Updates } from "state.slint";
+
+export component DownloadPercent inherits Text {
+    text: Updates.percent + "%";
+    color: Theme.text-quiet;
+    font-size: Theme.text-body;
+    vertical-alignment: center;
+    accessible-role: progress-indicator;
+    accessible-label: "Downloading version " + Updates.latest-version;
+    accessible-value: Updates.percent + "%";
+    accessible-value-minimum: 0;
+    accessible-value-maximum: 100;
+}
