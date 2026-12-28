@@ -28,7 +28,6 @@ pub fn single_instance_advice(error: &SingleInstanceError) -> String {
              Please close the existing instance before starting a new one.\n\n\
              Check the system tray for the EasyHDR icon."
         ),
-        #[cfg(windows)]
         SingleInstanceError::Windows(e) => format!(
             "Failed to start EasyHDR:\n\n\
              A Windows API error occurred:\n\n{e}\n\n\

@@ -46,7 +46,6 @@ pub fn build_number() -> Option<u32> {
 
 /// Pretends to be Windows 11 23H2, so that code depending on the version can be tested.
 #[cfg(not(windows))]
-#[expect(clippy::unnecessary_wraps, reason = "Fails on Windows")]
 pub fn build_number() -> Option<u32> {
     Some(22631)
 }

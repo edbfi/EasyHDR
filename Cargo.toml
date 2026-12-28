@@ -9,10 +9,10 @@ license.workspace = true
 
 # fuzz/ shares this workspace and its Cargo.lock, so a dependency bump re-locks the fuzz
 # crate too: Dependabot never re-locks a separate lockfile behind a path dependency
-# (dependabot-core#11500). Plain `cargo` commands at the root select the app and its library.
+# (dependabot-core#11500). Plain `cargo` commands at the root select the app and its libraries.
 [workspace]
-members = ["crates/core", "fuzz", "compat/chrono", "compat/spin_on"]
-default-members = [".", "crates/core"]
+members = ["crates/core", "crates/win32", "fuzz", "compat/chrono", "compat/spin_on"]
+default-members = [".", "crates/core", "crates/win32"]
 
 [workspace.package]
 edition = "2024"
@@ -21,6 +21,7 @@ authors = ["engels74"]
 license = "AGPL-3.0-or-later"
 
 [workspace.dependencies]
+bytemuck = "1.25"  # Plain data
 image = { version = "0.25", default-features = false, features = ["ico", "png"] }  # Icons
 parking_lot = "0.13"
 semver = "1.0"
@@ -66,17 +67,13 @@ tracing.workspace = true
 uuid.workspace = true
 
 [target.'cfg(windows)'.dependencies]
+easyhdr-win32 = { path = "crates/win32" }  # All `unsafe` code
 windows = { workspace = true, features = [
     "Data_Xml_Dom",                   # Content of notifications
     "UI_Notifications",
-    "Win32_Foundation",
-    "Win32_Graphics_Dwm",             # Color of the title bar
-    "Win32_UI_Controls",              # Title bar without icon and text
-    "Win32_UI_WindowsAndMessaging",
 ] }
 # Slint's feature gives out the native window, through the types of raw-window-handle
 slint = { version = "1.19.1", features = ["raw-window-handle-06"] }
-raw-window-handle = "0.6"
 tray-icon = "0.29"
 rfd = "0.18"  # File dialogs
 winreg.workspace = true  # Name and icon for notifications
@@ -119,6 +116,9 @@ opt-level = 3
 [profile.ci.package.easyhdr-core]
 opt-level = 3
 
+[profile.ci.package.easyhdr-win32]
+opt-level = 3
+
 [profile.dev]
 opt-level = 1       # Some optimization for dev builds
 debug = "line-tables-only"  # Faster dev builds, useful backtraces
@@ -133,6 +133,9 @@ opt-level = 0
 [profile.test.package.easyhdr-core]
 opt-level = 0
 
+[profile.test.package.easyhdr-win32]
+opt-level = 0
+
 [profile.profiling]
 inherits = "release"
 debug = 2           # Full debug info with line tables for accurate profiling
@@ -143,7 +146,9 @@ lto = "thin"        # Thin LTO for faster builds while keeping good performance
 # For tests: RUSTFLAGS="-C force-frame-pointers=yes" cargo build --profile profiling --tests
 
 [workspace.lints.rust]
-unsafe_code = "warn"
+# Belongs in crates/win32, which has lints of its own. The core forbids it, but the app cannot: the
+# code that Slint generates allows it for itself.
+unsafe_code = "deny"
 missing_docs = "warn"
 
 [workspace.lints.clippy]

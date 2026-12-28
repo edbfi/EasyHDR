@@ -1422,10 +1422,10 @@ version = "0.3.0"
 dependencies = [
  "anyhow",
  "easyhdr-core",
+ "easyhdr-win32",
  "i-slint-backend-testing",
  "image",
  "open",
- "raw-window-handle",
  "rfd",
  "semver",
  "slint",
@@ -1446,6 +1446,7 @@ dependencies = [
  "bytemuck",
  "criterion",
  "dhat",
+ "easyhdr-win32",
  "image",
  "object 0.41.1",
  "parking_lot 0.13.0",
@@ -1474,6 +1475,16 @@ dependencies = [
  "easyhdr-core",
  "libfuzzer-sys",
  "serde_json",
+]
+
+[[package]]
+name = "easyhdr-win32"
+version = "0.0.0"
+dependencies = [
+ "bytemuck",
+ "raw-window-handle",
+ "windows 0.101.0",
+ "windows-result 0.101.0",
 ]
 
 [[package]]

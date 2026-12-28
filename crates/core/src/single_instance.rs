@@ -1,6 +1,7 @@
 //! Single instance enforcement through a named mutex.
 
 use thiserror::Error;
+use win32::{ERROR_ACCESS_DENIED, NamedMutex};
 
 /// Why this instance must not start
 #[derive(Debug, Error)]
@@ -10,21 +11,18 @@ pub enum SingleInstanceError {
     AlreadyRunning,
 
     /// Windows does not tell whether there is another one
-    #[cfg(windows)]
     #[error(transparent)]
-    Windows(#[from] windows::core::Error),
+    Windows(#[from] win32::Error),
 }
 
 /// Keeps other instances from starting until it is dropped
 #[must_use = "other instances can start as soon as the guard is dropped"]
 pub struct SingleInstanceGuard {
-    #[cfg(windows)]
-    _mutex: windows::core::Owned<windows::Win32::Foundation::HANDLE>,
+    _mutex: NamedMutex,
 }
 
 impl SingleInstanceGuard {
     /// Create the guard, or fail if another instance is running.
-    #[cfg(windows)]
     pub fn new() -> Result<Self, SingleInstanceError> {
         let (guard, is_first) = Self::open()?;
         if is_first {
@@ -36,47 +34,22 @@ impl SingleInstanceGuard {
 
     /// Take over from the instance that started this one, and that is about to end. Until both of
     /// them are gone, no other instance can start.
-    #[cfg(windows)]
     pub fn join() -> Result<Self, SingleInstanceError> {
         Self::open().map(|(guard, _)| guard)
     }
 
     /// Create the guard, and tell whether it is the only one.
-    #[cfg(windows)]
-    #[expect(unsafe_code, reason = "Windows FFI for mutex creation")]
     fn open() -> Result<(Self, bool), SingleInstanceError> {
-        use windows::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_ALREADY_EXISTS, WIN32_ERROR};
-        use windows::Win32::System::Threading::CreateMutexW;
-        use windows::core::{Owned, w};
-
-        // SAFETY: the name is null-terminated, and nothing else closes the new handle.
-        let mutex = unsafe {
-            CreateMutexW(None, true, w!("Global\\EasyHDR_SingleInstance_Mutex"))
-                .map(|mutex| Owned::new(mutex))
-        }
-        .map_err(|e| {
-            // The mutex belongs to an administrator or another user
-            if e.code() == ERROR_ACCESS_DENIED.to_hresult() {
-                SingleInstanceError::AlreadyRunning
-            } else {
-                e.into()
-            }
-        })?;
-        // For an existing mutex, `CreateMutexW` succeeds and sets this error.
-        let is_first = WIN32_ERROR::from_thread() != ERROR_ALREADY_EXISTS;
+        let (mutex, is_first) = NamedMutex::create("Global\\EasyHDR_SingleInstance_Mutex")
+            .map_err(|e| {
+                // The mutex belongs to an administrator or another user
+                if e.code() == ERROR_ACCESS_DENIED.to_hresult() {
+                    SingleInstanceError::AlreadyRunning
+                } else {
+                    e.into()
+                }
+            })?;
         Ok((Self { _mutex: mutex }, is_first))
-    }
-
-    /// Always succeeds: only Windows runs the app.
-    #[cfg(not(windows))]
-    pub fn new() -> Result<Self, SingleInstanceError> {
-        Ok(Self {})
-    }
-
-    /// Always succeeds: only Windows runs the app.
-    #[cfg(not(windows))]
-    pub fn join() -> Result<Self, SingleInstanceError> {
-        Ok(Self {})
     }
 }
 

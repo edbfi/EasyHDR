@@ -43,21 +43,14 @@ rayon = "1.11"  # Parallel iterator processing for icon cache loading
 image.workspace = true
 object = { version = "0.41", default-features = false, features = ["pe", "read_core", "std"] }  # Finds the icons in executables
 tempfile.workspace = true  # Atomic writes
+bytemuck.workspace = true  # Reads the bytes of process lists
+easyhdr-win32 = { path = "../win32" }  # All `unsafe` code, and stand-ins for other platforms
 
 [target.'cfg(windows)'.dependencies]
 windows = { workspace = true, features = [
-    "Wdk_System_SystemInformation",   # NtQuerySystemInformation
-    "Win32_Devices_Display",          # DisplayConfig API
     "Win32_Foundation",
-    "Win32_Graphics_Gdi",             # Types of the display and window APIs
-    "Win32_Security",
-    "Win32_UI_WindowsAndMessaging",
-    "Win32_Storage_FileSystem",
-    "Win32_System_Diagnostics_Debug",  # Error mode
-    "Win32_System_Threading",
     "Win32_System_WindowsProgramming",  # SYSTEM_PROCESS_INFORMATION
     # UWP application support
-    "Win32_Storage_Packaging_Appx",  # GetPackageFamilyName API
     "Management_Deployment",          # PackageManager (WinRT)
     "ApplicationModel",               # Package types
     "ApplicationModel_Core",          # Core app model (AppListEntry)
@@ -66,7 +59,6 @@ windows = { workspace = true, features = [
     "System_Diagnostics",             # Memory usage, and CPU time of the tests
     "Foundation",                     # Size type for GetLogo
 ] }
-bytemuck = { version = "1.25", features = ["derive"] }  # Plain data that Windows reads and writes
 windows-version = "0.1.7"
 winreg.workspace = true
 
