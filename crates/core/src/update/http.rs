@@ -4,6 +4,7 @@ use super::error::UpdateError;
 use reqwest::StatusCode;
 use reqwest::blocking::{Client, Response};
 use reqwest::header::{HeaderMap, RETRY_AFTER};
+use semver::Version;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// How long a connection may take, or stay silent
@@ -13,8 +14,9 @@ const MIN_WAIT: Duration = Duration::from_mins(1);
 /// GitHub counts by the hour. Anything much longer is a mistake, or a wrong clock.
 const MAX_WAIT: Duration = Duration::from_hours(24);
 
-/// Only talks HTTPS, except to the servers of tests.
-pub(super) fn client(version: &str) -> reqwest::Result<Client> {
+/// Made for each use, because hours pass between two of them. Only talks HTTPS, except to the servers
+/// of tests.
+pub(super) fn client(version: &Version) -> reqwest::Result<Client> {
     Client::builder()
         .timeout(TIMEOUT)
         .https_only(!cfg!(any(test, feature = "update-source-override")))

@@ -5,8 +5,9 @@ use super::error::UpdateError;
 use super::http;
 use super::release::Package;
 use reqwest::StatusCode;
-use reqwest::blocking::{Client, Response};
+use reqwest::blocking::Response;
 use reqwest::header::RANGE;
+use semver::Version;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::Path;
@@ -18,14 +19,15 @@ use tracing::{debug, info, warn};
 const ATTEMPTS: u32 = 5;
 
 pub(super) struct Downloader {
-    client: Client,
+    /// The one that asks
+    version: Version,
     /// Before the first reconnect. Doubles with every further one.
     pause: Duration,
 }
 
 impl Downloader {
-    pub fn new(client: Client, pause: Duration) -> Self {
-        Self { client, pause }
+    pub fn new(version: Version, pause: Duration) -> Self {
+        Self { version, pause }
     }
 
     /// Download a package, and make sure that it is complete and safely on the disk.
@@ -89,7 +91,8 @@ impl Downloader {
             return Ok(());
         }
 
-        let mut request = self.client.get(&package.url);
+        let client = http::client(&self.version).map_err(http::connection_error)?;
+        let mut request = client.get(&package.url);
         if stored > 0 {
             info!("Continuing the download at {stored} of {size} bytes");
             request = request.header(RANGE, format!("bytes={stored}-"));
@@ -205,7 +208,7 @@ mod tests {
                 url: self.server.url("/exe"),
                 fingerprint: fingerprint(CONTENT),
             };
-            Downloader::new(http::client("0.0.0").unwrap(), Duration::ZERO).download(
+            Downloader::new(Version::new(0, 2, 0), Duration::ZERO).download(
                 &package,
                 &self.path,
                 &mut |received| self.progress.push(received),

@@ -3,7 +3,7 @@
 use super::digest::Fingerprint;
 use super::error::UpdateError;
 use super::http;
-use reqwest::blocking::{Client, Response};
+use reqwest::blocking::Response;
 use reqwest::header::ACCEPT;
 use semver::Version;
 use serde::Deserialize;
@@ -40,7 +40,8 @@ pub(super) struct Answer {
 
 /// Where new versions are announced
 pub struct ReleaseFeed {
-    client: Client,
+    /// The one that asks
+    version: Version,
     url: String,
 }
 
@@ -64,7 +65,7 @@ struct GitHubAsset {
 impl ReleaseFeed {
     /// The releases of `EasyHDR`. Nothing can change that in a release build: only the feature for
     /// testing updates reads another address from the environment.
-    pub fn of_easyhdr(version: &Version) -> Result<Self, UpdateError> {
+    pub fn of_easyhdr(version: &Version) -> Self {
         #[cfg(feature = "update-source-override")]
         if let Ok(url) = std::env::var("EASYHDR_TEST_RELEASE_URL") {
             tracing::warn!("This is a test build that updates from {url}");
@@ -73,27 +74,24 @@ impl ReleaseFeed {
         Self::new(LATEST_RELEASE, version)
     }
 
-    pub(super) fn new(url: impl Into<String>, version: &Version) -> Result<Self, UpdateError> {
-        Ok(Self {
-            client: http::client(&version.to_string()).map_err(http::connection_error)?,
+    pub(super) fn new(url: impl Into<String>, version: &Version) -> Self {
+        Self {
+            version: version.clone(),
             url: url.into(),
-        })
-    }
-
-    pub(super) fn client(&self) -> &Client {
-        &self.client
+        }
     }
 
     /// Ask for the latest release. This counts towards the 60 requests that GitHub allows per hour
     /// and address, even if nothing has changed: `ETag`s only help those who log in.
     pub(super) fn latest(&self) -> Answer {
         debug!("Checking for updates at {}", self.url);
-        let response = self
-            .client
-            .get(&self.url)
-            .header(ACCEPT, "application/vnd.github+json")
-            .header("X-GitHub-Api-Version", "2022-11-28")
-            .send();
+        let response = http::client(&self.version).and_then(|client| {
+            client
+                .get(&self.url)
+                .header(ACCEPT, "application/vnd.github+json")
+                .header("X-GitHub-Api-Version", "2022-11-28")
+                .send()
+        });
         let wait = response.as_ref().ok().and_then(|response| {
             // Even if the rest of the answer gets lost
             http::requested_wait(response.headers(), SystemTime::now())
@@ -163,9 +161,7 @@ mod tests {
 
     fn latest(reply: Reply) -> Answer {
         let server = TestServer::start(move |_| reply.clone());
-        ReleaseFeed::new(server.url("/latest"), &Version::new(0, 2, 0))
-            .unwrap()
-            .latest()
+        ReleaseFeed::new(server.url("/latest"), &Version::new(0, 2, 0)).latest()
     }
 
     fn parse(json: &str) -> Result<Release, UpdateError> {
@@ -249,7 +245,7 @@ mod tests {
 
     #[test]
     fn an_unreachable_server_is_a_connection_error() {
-        let feed = ReleaseFeed::new("http://127.0.0.1:1/", &Version::new(0, 2, 0)).unwrap();
+        let feed = ReleaseFeed::new("http://127.0.0.1:1/", &Version::new(0, 2, 0));
         assert_matches!(feed.latest().release, Err(UpdateError::Connection(_)));
     }
 }

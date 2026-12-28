@@ -109,6 +109,15 @@ impl UpdateView {
             updates.set_state(state);
         };
 
+        // Whatever else comes after "installing" means that nothing was replaced
+        if !matches!(
+            status,
+            UpdateStatus::Installing { .. } | UpdateStatus::Installed
+        ) && self.exit.installation_ended()
+        {
+            return;
+        }
+
         match status {
             UpdateStatus::Idle => set(UpdateState::Idle, ""),
             UpdateStatus::Checking => set(UpdateState::Checking, ""),
@@ -134,11 +143,7 @@ impl UpdateView {
                 updates.set_total_mb(progress.total_mb);
                 set(UpdateState::Downloading, &version.to_string());
             }
-            UpdateStatus::Ready { version } => {
-                set(UpdateState::Ready, &version.to_string());
-                // Also if an installation was put off
-                self.exit.installation_ended();
-            }
+            UpdateStatus::Ready { version } => set(UpdateState::Ready, &version.to_string()),
             UpdateStatus::Installing { version } => {
                 set(UpdateState::Installing, &version.to_string());
                 self.exit.installation_began(window);
@@ -158,7 +163,7 @@ impl UpdateView {
                 updates.set_problem(describe(&error, &version).into());
                 updates.set_needs_download_page(needs_download_page(&error));
                 set(UpdateState::Failed, &version);
-                if self.exit.installation_ended() || is_answer {
+                if is_answer {
                     return;
                 }
                 match error {

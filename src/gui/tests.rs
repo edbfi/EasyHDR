@@ -946,7 +946,12 @@ fn a_failed_download_changes_the_question() {
 
 #[test]
 fn exiting_during_the_installation_waits_for_it_and_does_not_restart() {
-    for result in [UpdateStatus::Installed, failed(offline()), ready()] {
+    for result in [
+        UpdateStatus::Installed,
+        failed(offline()),
+        ready(),
+        UpdateStatus::Checking,
+    ] {
         let mut test = TestApp::new(vec![]);
         test.update(installing());
         close(&mut test);

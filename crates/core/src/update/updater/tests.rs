@@ -89,7 +89,7 @@ impl Fixture {
         let mut updater = Updater::new(
             version.clone(),
             Arc::new(library),
-            ReleaseFeed::new(server.url("/latest"), &version).unwrap(),
+            ReleaseFeed::new(server.url("/latest"), &version),
             Installation::at(exe.clone()),
             start,
             move |status| sender.send(status).unwrap(),

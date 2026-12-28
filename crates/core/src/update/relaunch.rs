@@ -37,6 +37,8 @@ const POLL_INTERVAL: Duration = Duration::from_millis(50);
 const PROBE_POLLS: u32 = 600;
 /// A minute, until the window or the tray icon has been there for a few seconds
 const START_POLLS: u32 = 1200;
+/// The exit code of a program that Windows ends because the user signs out or shuts down
+const SIGNED_OUT: i32 = 0x4001_0004;
 /// How often a new version may fail to start before it is given up. One failure can also be a PC
 /// that was switched off.
 const MAX_STARTS: u32 = 2;
@@ -179,7 +181,7 @@ impl Launch {
         if found.to == version {
             return self.begin_new_version(found);
         }
-        if found.from == version && found.rolled_back {
+        if found.rolled_back {
             warn!(
                 "Version {} did not start, version {version} is back",
                 found.to
@@ -221,31 +223,28 @@ impl Launch {
 /// Start the version that was installed, and wait until it runs. If it does not, put this version
 /// back and start it again. The process has to end afterwards.
 pub fn hand_over(installation: &Installation, shows_window: bool) {
+    // Known from now on, whatever happens to the file
+    let record = patiently(|| installation.record().read())
+        .ok()
+        .flatten()
+        .unwrap_or_else(|| Record::lost("unknown"));
     let problem = match start(installation, Some(shows_window)) {
         Ok(mut new) => match supervise(&mut new, installation, START_POLLS) {
             Ok(()) => return,
             Err(problem) => {
-                // If that fails, the log stays with the new version
-                if end(&mut new).is_ok() {
-                    logging::resume();
+                if end(&mut new).is_err() {
+                    // Two versions at a time would be worse. The next start sorts it out.
+                    return;
                 }
                 problem
             }
         },
-        Err(e) => {
-            logging::resume();
-            e.to_string()
-        }
+        Err(e) => e.to_string(),
     };
 
+    logging::resume();
     error!("The new version does not run: {problem}");
-    let record = patiently(|| installation.record().read()).unwrap_or_else(|e| {
-        warn!("Failed to read the record of the update: {e}");
-        Some(Record::lost("unknown"))
-    });
-    if let Some(record) = record {
-        start_old_version(installation, record, Some(shows_window));
-    }
+    start_old_version(installation, record, Some(shows_window));
 }
 
 /// Wait until the other version has deleted the record, which means that it runs and keeps other
@@ -256,6 +255,10 @@ fn supervise(other: &mut Child, installation: &Installation, polls: u32) -> Resu
             return Ok(());
         }
         if let Ok(Some(status)) = other.try_wait() {
+            if status.code() == Some(SIGNED_OUT) {
+                // That says nothing about the version. The next start continues with the record.
+                return Ok(());
+            }
             if !status.success() {
                 return Err(format!("it ended with {status}"));
             }
@@ -453,6 +456,8 @@ mod tests {
         }
         test.begin(&NEW);
         assert_eq!(test.installed(), "old");
+        let failed = NEW.to_string();
+        assert_eq!(test.begin(&OLD), Start::RolledBack { failed });
     }
 
     #[test]

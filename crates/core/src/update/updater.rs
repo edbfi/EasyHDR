@@ -21,7 +21,7 @@ use tracing::{debug, error, info, warn};
 /// to start again, or the user about to open the window again.
 const QUIET_PERIOD: Duration = Duration::from_secs(30);
 /// How often to try to confirm a new version, for as long as the old one waits
-const CONFIRM_ATTEMPTS: u32 = 15;
+const CONFIRM_ATTEMPTS: u32 = 40;
 /// Before the first attempt to continue an interrupted download
 const RECONNECT_PAUSE: Duration = Duration::from_secs(2);
 /// Often enough for a smooth display
@@ -163,9 +163,9 @@ impl Updater {
         let last_check = library.read(|config| config.preferences.last_update_check_time);
         let first_check = Schedule::after_startup(last_check, schedule::timestamp());
         Self {
+            downloader: Downloader::new(version.clone(), RECONNECT_PAUSE),
             version,
             library,
-            downloader: Downloader::new(feed.client().clone(), RECONNECT_PAUSE),
             feed,
             installation,
             probe: relaunch::probe,
@@ -297,7 +297,7 @@ impl Updater {
     fn check(&mut self, by_user: bool) {
         if let Some(wait) = self.requested_wait() {
             debug!("Not checking for updates, GitHub wants to be left alone for {wait:?}");
-            self.next_check = Instant::now() + wait;
+            self.next_check = self.next_check.max(Instant::now() + wait);
             if by_user {
                 self.report_failed_check(UpdateError::RateLimited { wait });
             }
@@ -397,7 +397,7 @@ impl Updater {
             .no_download_before
             .and_then(|end| end.checked_duration_since(Instant::now()));
         if let Some(wait) = wait {
-            self.next_check = Instant::now() + wait;
+            self.next_check = self.next_check.max(Instant::now() + wait);
             self.report_failure(&version, UpdateError::RateLimited { wait });
             return;
         }
