@@ -124,7 +124,7 @@ fn rows_keep_working_after_the_list_changed() {
 fn removed_apps_can_be_restored_for_a_few_seconds() {
     let apps = vec![program("a"), store_app("b"), program("c")];
     let mut test = TestApp::new(apps.clone());
-    test.library.icons.add(&apps[1], Some(icon(7)));
+    test.give_icon(&apps[1], &icon(7));
 
     test.click("Remove a");
     assert_eq!(notice(&test), "Removed a");

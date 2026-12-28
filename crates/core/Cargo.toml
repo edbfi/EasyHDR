@@ -41,20 +41,19 @@ parking_lot.workspace = true
 rayon = "1.11"  # Parallel iterator processing for icon cache loading
 
 image.workspace = true
-tempfile.workspace = true  # Atomic writes in the icon cache
+object = { version = "0.41", default-features = false, features = ["pe", "read_core", "std"] }  # Finds the icons in executables
+tempfile.workspace = true  # Atomic writes
 
 [target.'cfg(windows)'.dependencies]
 windows = { workspace = true, features = [
     "Wdk_System_SystemInformation",   # NtQuerySystemInformation
     "Win32_Devices_Display",          # DisplayConfig API
     "Win32_Foundation",
-    "Win32_Graphics_Gdi",
+    "Win32_Graphics_Gdi",             # Types of the display and window APIs
     "Win32_Security",
-    "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
     "Win32_Storage_FileSystem",
     "Win32_System_Diagnostics_Debug",  # Error mode
-    "Win32_System_ProcessStatus",
     "Win32_System_Threading",
     "Win32_System_WindowsProgramming",  # SYSTEM_PROCESS_INFORMATION
     # UWP application support
@@ -64,6 +63,7 @@ windows = { workspace = true, features = [
     "ApplicationModel_Core",          # Core app model (AppListEntry)
     "Storage",                        # Package storage access
     "Storage_Streams",                # RandomAccessStreamReference, DataReader
+    "System_Diagnostics",             # Memory usage, and CPU time of the tests
     "Foundation",                     # Size type for GetLogo
 ] }
 bytemuck = { version = "1.25", features = ["derive"] }  # Plain data that Windows reads and writes
@@ -75,9 +75,6 @@ proptest = "1.10"
 criterion = "0.8"
 # Allocation profiling (Rust port of DHAT, works on Windows)
 dhat = "0.3"
-
-[target.'cfg(windows)'.dev-dependencies]
-windows = { workspace = true, features = ["System_Diagnostics"] }  # CPU time of the tests
 
 [[bench]]
 name = "config"

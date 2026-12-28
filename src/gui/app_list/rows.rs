@@ -35,7 +35,7 @@ pub(super) fn items(
 ) -> Vec<AppListItem> {
     let mut items: Vec<_> = library.read(|config| {
         let apps = config.monitored_apps.iter();
-        apps.map(|app| item(app, is_running(app), library.icons.get(app.id()).as_ref()))
+        apps.map(|app| item(app, is_running(app), library.icon(app.id()).as_ref()))
             .collect()
     });
     items.sort_by_cached_key(|item| item.display_name.to_lowercase());

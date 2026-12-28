@@ -2,10 +2,11 @@
 
 use crate::config::{AppConfig, ConfigStore, MonitoredApp, UserPreferences, WindowState};
 use crate::error::Result;
-use crate::icons::{Icon, IconStore};
+use crate::icons::{Icon, IconStore, IconUsage};
 use crate::monitor::WatchList;
 use crate::update::{Memory, UpdateSettings};
 use semver::Version;
+use std::collections::HashMap;
 use std::sync::Arc;
 use tracing::{info, warn};
 use uuid::Uuid;
@@ -17,8 +18,8 @@ use uuid::Uuid;
 pub struct AppLibrary {
     /// Private, so that nobody changes the list of applications without watching them
     config: ConfigStore,
-    /// Icons of the applications in the list
-    pub icons: IconStore,
+    /// Private, because the icons follow the list of applications
+    icons: IconStore,
     watch_list: Arc<WatchList>,
 }
 
@@ -59,10 +60,29 @@ impl AppLibrary {
         self.config.update(|config| config.window_state = state)
     }
 
+    /// The icon of an application, if it is loaded
+    pub fn icon(&self, id: Uuid) -> Option<Icon> {
+        self.icons.get(id)
+    }
+
+    /// How much the loaded icons take
+    pub fn icon_usage(&self) -> IconUsage {
+        self.icons.usage()
+    }
+
     /// Load the icons of all applications that are not loaded, see [`IconStore::load`].
     pub fn load_icons(&self) {
-        let apps = self.read(|config| config.monitored_apps.clone());
-        self.icons.load(&apps);
+        self.icons.load(&self.apps());
+    }
+
+    /// Free the memory of all icons until [`Self::load_icons`].
+    pub fn release_icons(&self) {
+        self.icons.release();
+    }
+
+    /// Replace the icons on the disk without loading them, see [`IconStore::renew`].
+    pub fn renew_icons(&self, store_icons: &HashMap<String, Icon>) -> Result<()> {
+        self.icons.renew(&self.apps(), store_icons)
     }
 
     /// Add an application and watch it. Without an `icon`, it gets the one of its executable.
@@ -97,6 +117,10 @@ impl AppLibrary {
             let mut apps = config.monitored_apps.iter();
             apps.find(|app| app.id() == id).cloned()
         })
+    }
+
+    fn apps(&self) -> Vec<MonitoredApp> {
+        self.read(|config| config.monitored_apps.clone())
     }
 
     fn change_apps(&self, change: impl FnOnce(&mut Vec<MonitoredApp>)) -> Result<()> {
@@ -303,10 +327,10 @@ mod tests {
         let id = app.id();
         let icon = Icon::from_rgba(&[7; Icon::BYTES]).unwrap();
         test.library.add_app(app, Some(icon.clone())).unwrap();
-        assert_eq!(test.library.icons.get(id), Some(icon));
+        assert_eq!(test.library.icon(id), Some(icon));
 
         test.library.remove_app(id).unwrap();
-        assert_eq!(test.library.icons.get(id), None);
+        assert_eq!(test.library.icon(id), None);
         let files = std::fs::read_dir(test.dirs.icon_cache()).unwrap();
         assert_eq!(files.count(), 0);
     }

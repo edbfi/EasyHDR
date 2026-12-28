@@ -14,15 +14,21 @@
 //! It tells both the monitor and the controller which applications to watch.
 
 pub mod app_dirs;
+mod atomic_file;
+pub mod autostart;
 pub mod config;
 pub mod controller;
 pub mod error;
+mod failure_log;
 pub mod hdr;
 pub mod icons;
 pub mod library;
+pub mod logging;
+pub mod memory;
 pub mod monitor;
+pub mod program;
+pub mod single_instance;
 pub mod update;
-pub mod utils;
 
 #[cfg(windows)]
 pub mod uwp;

@@ -1,8 +1,8 @@
 //! Brings the displays into the wanted HDR state, now or later.
 
 use crate::error::{EasyHdrError, Result};
+use crate::failure_log::FailureLog;
 use crate::hdr::{DisplayState, HdrActivity, HdrControl, on_or_off};
-use crate::utils::FailureLog;
 use std::time::{Duration, Instant};
 use tracing::{debug, error, info, warn};
 

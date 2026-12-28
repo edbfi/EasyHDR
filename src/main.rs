@@ -14,70 +14,48 @@
     reason = "Slint-generated code from include_modules! uses .unwrap() extensively"
 )]
 
-// GUI module is only in the binary, not the library
+mod components;
+mod error_dialog;
 mod gui;
+mod requirements;
+mod startup_profiler;
 
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result};
+use components::{PendingUpdates, initialize_components};
 use easyhdr::{
     app_dirs::AppDirs,
+    autostart,
     config::{ConfigFile, ConfigStore},
-    controller::{AppController, ControllerHandle},
     error::EasyHdrError,
-    hdr::{DisplayState, Displays, HdrController, WindowsVersion, version},
     icons::IconStore,
-    library::AppLibrary,
-    monitor::{HdrStateMonitor, ProcessMonitor, WatchList},
-    update::{self, Installation, Launch, ReleaseFeed, Start, Updater, UpdaterHandle},
-    utils::{
-        self, autostart, memory_profiler,
-        startup_profiler::{StartupPhase, StartupProfiler},
-    },
+    logging, memory,
+    single_instance::SingleInstanceGuard,
+    update::{self, Installation, Launch, ReleaseFeed, Start},
 };
-use gui::{Ending, GuiController};
+use gui::Ending;
+use requirements::{MIN_WINDOWS_BUILD, verify_windows_version};
 use semver::Version;
-use std::sync::{Arc, mpsc};
-use tracing::{debug, error, info, warn};
+use startup_profiler::StartupProfiler;
+use tracing::{error, info, warn};
 
 // Include Slint-generated code
 slint::include_modules!();
 
-/// Minimum supported Windows build number (Windows 10 21H2)
-const MIN_WINDOWS_BUILD: u32 = 19044;
-
 /// Initializes `EasyHDR` and runs the application event loop.
+///
+/// The order matters: until this is the only instance, nothing may touch what a running one uses.
 fn main() -> Result<()> {
     // Before anything that a running instance would notice, such as a new log file
     update::answer_probe(env!("CARGO_PKG_VERSION"));
 
     let mut profiler = StartupProfiler::start();
-
-    let installation = Installation::of_this_process().unwrap_or_else(|e| {
-        show_error_and_exit(&format!(
-            "Failed to find the program file of EasyHDR:\n\n{e}"
-        ))
-    });
-    let launch = Launch::of_this_process(installation);
-
+    let launch = find_launch();
     // Before anything else that a second instance could interfere with, such as the log
-    let _single_instance_guard = if launch.is_handed_over() {
-        utils::SingleInstanceGuard::join()
-    } else {
-        utils::SingleInstanceGuard::new()
-    }
-    .unwrap_or_else(|e| {
-        show_error_and_exit(&match e {
-            EasyHdrError::AlreadyRunning => format!(
-                "{e}.\n\n\
-                 Please close the existing instance before starting a new one.\n\n\
-                 Check the system tray for the EasyHDR icon."
-            ),
-            _ => format!("Failed to start EasyHDR:\n\n{}", e.startup_advice()),
-        })
-    });
+    let _single_instance_guard = keep_others_out(&launch);
 
     let dirs = AppDirs::of_user();
-    utils::init_logging(dirs.root());
-    profiler.record_phase(StartupPhase::LoggingInit);
+    logging::init(dirs.root());
+    profiler.record_phase("Logging Initialization");
     info!(
         "EasyHDR v{} ({}) starting",
         env!("CARGO_PKG_VERSION"),
@@ -86,6 +64,35 @@ fn main() -> Result<()> {
 
     // Without a console, nobody sees what `main` returns
     run(&dirs, &launch, profiler).inspect_err(|e| error!("EasyHDR ends because of an error: {e:#}"))
+}
+
+/// Finds out how this process was started.
+fn find_launch() -> Launch {
+    let installation = Installation::of_this_process().unwrap_or_else(|e| {
+        error_dialog::show_and_exit(&format!(
+            "Failed to find the program file of EasyHDR:\n\n{e}"
+        ))
+    });
+    Launch::of_this_process(installation)
+}
+
+/// Makes sure that this is the only instance, other than the one that hands over to it.
+fn keep_others_out(launch: &Launch) -> SingleInstanceGuard {
+    let guard = if launch.is_handed_over() {
+        SingleInstanceGuard::join()
+    } else {
+        SingleInstanceGuard::new()
+    };
+    guard.unwrap_or_else(|e| {
+        error_dialog::show_and_exit(&match e {
+            EasyHdrError::AlreadyRunning => format!(
+                "{e}.\n\n\
+                 Please close the existing instance before starting a new one.\n\n\
+                 Check the system tray for the EasyHDR icon."
+            ),
+            _ => format!("Failed to start EasyHDR:\n\n{}", e.startup_advice()),
+        })
+    })
 }
 
 /// Runs the application until the user exits or another version takes over.
@@ -100,7 +107,7 @@ fn run(dirs: &AppDirs, launch: &Launch, mut profiler: StartupProfiler) -> Result
         if is_supervised {
             std::process::exit(1);
         }
-        show_error_and_exit(message)
+        error_dialog::show_and_exit(message)
     };
 
     if let Err(e) = verify_windows_version() {
@@ -111,19 +118,10 @@ fn run(dirs: &AppDirs, launch: &Launch, mut profiler: StartupProfiler) -> Result
              Please update Windows to continue."
         ));
     }
-    profiler.record_phase(StartupPhase::VersionDetection);
+    profiler.record_phase("Version Detection");
 
-    let config_file = dirs.config_file();
-    let config = ConfigStore::open(ConfigFile::new(&config_file))
-        .with_context(|| format!("Failed to read {}", config_file.display()))?;
-    let icons = IconStore::new(dirs.icon_cache());
-    config.read(|config| {
-        let apps = &config.monitored_apps;
-        icons.load(apps);
-        #[cfg(windows)]
-        icons.load_from_packages(apps);
-    });
-    profiler.record_phase(StartupPhase::ConfigLoad);
+    let (config, icons) = load_library(dirs)?;
+    profiler.record_phase("Configuration Load");
 
     // The executable may have moved since the entry was written
     if config.read(|config| config.preferences.auto_start)
@@ -146,10 +144,10 @@ fn run(dirs: &AppDirs, launch: &Launch, mut profiler: StartupProfiler) -> Result
             .map_or_else(|| format!("{e:#}"), EasyHdrError::startup_advice);
         show_error_and_exit(&format!("Failed to initialize EasyHDR:\n\n{message}"))
     });
-    memory_profiler::log_usage(library.icons.usage());
+    memory::log_usage(library.icon_usage());
 
     process_monitor.start();
-    profiler.record_phase(StartupPhase::AppReady);
+    profiler.record_phase("Application Ready");
     profiler.log_total();
 
     // scripts/smoke-windows.ps1 waits for this message
@@ -158,7 +156,7 @@ fn run(dirs: &AppDirs, launch: &Launch, mut profiler: StartupProfiler) -> Result
         .run(launch.shows_window())
         .context("GUI event loop terminated with error")?;
 
-    memory_profiler::log_usage(library.icons.usage());
+    memory::log_usage(library.icon_usage());
     info!("EasyHDR shutting down");
     if let Ending::Restart { shows_window } = ending {
         // Has to be the last thing, because the log and the settings belong to the new version now
@@ -167,110 +165,12 @@ fn run(dirs: &AppDirs, launch: &Launch, mut profiler: StartupProfiler) -> Result
     Ok(())
 }
 
-/// Verifies that this is Windows 10 21H2 or later.
-fn verify_windows_version() -> Result<()> {
-    ensure!(cfg!(windows), "EasyHDR is a Windows-only application");
-
-    let build = version::build_number().context("Failed to detect the Windows version")?;
-    info!(
-        "Windows build {build}, treated as {:?}",
-        WindowsVersion::from_build_number(build)
-    );
-    ensure!(
-        build >= MIN_WINDOWS_BUILD,
-        "Windows build {build} is too old. Minimum required: {MIN_WINDOWS_BUILD}"
-    );
-    Ok(())
-}
-
-/// What the updater needs to know about this start
-struct PendingUpdates {
-    version: Version,
-    feed: ReleaseFeed,
-    installation: Installation,
-    start: Start,
-}
-
-/// Creates and connects all components, and starts the background threads other than the process
-/// monitor.
-fn initialize_components(
-    dirs: &AppDirs,
-    config: ConfigStore,
-    icons: IconStore,
-    updates: PendingUpdates,
-    profiler: &mut StartupProfiler,
-) -> Result<(ProcessMonitor, Arc<AppLibrary>, GuiController)> {
-    let hdr = HdrController::new().context("Failed to create HDR controller")?;
-    profiler.record_phase(StartupPhase::HdrControllerInit);
-    log_displays(&hdr.states());
-
-    // Everything that the controller reacts to
-    let (event_sender, events) = mpsc::channel();
-    let controller = ControllerHandle::new(event_sender);
-
-    let watch_list = Arc::new(WatchList::new(controller.reporter()));
-    let process_monitor = ProcessMonitor::new(Arc::clone(&watch_list), controller.reporter());
-    profiler.record_phase(StartupPhase::ProcessMonitorInit);
-
-    let hdr_state_monitor = HdrStateMonitor::new(Box::new(hdr.clone()), controller.reporter());
-    profiler.record_phase(StartupPhase::HdrMonitorInit);
-
-    let library = Arc::new(AppLibrary::new(config, icons, watch_list));
-    let (command_sender, commands) = mpsc::channel();
-    let (gui_controller, sinks) = GuiController::new(
-        Arc::clone(&library),
-        controller,
-        UpdaterHandle::new(command_sender),
-        dirs,
-    )
-    .context("Failed to create GUI controller")?;
-    profiler.record_phase(StartupPhase::GuiControllerInit);
-
-    AppController::new(Box::new(hdr), sinks.state).spawn(events);
-    profiler.record_phase(StartupPhase::AppControllerInit);
-    hdr_state_monitor.start();
-    Updater::new(
-        updates.version,
-        Arc::<AppLibrary>::clone(&library),
-        updates.feed,
-        updates.installation,
-        // Windows hides the displays from a session that is not in front, for example after the
-        // user has switched to another one
-        || HdrController::new().is_ok(),
-        sinks.update_status,
-    )
-    .spawn(updates.start, commands);
-
-    Ok((process_monitor, library, gui_controller))
-}
-
-/// Logs the displays and their HDR state, for diagnosing problems from a log file.
-fn log_displays(displays: &[DisplayState]) {
-    for state in displays {
-        if state.supports_hdr && state.hdr_on.is_none() {
-            warn!("Failed to read the HDR state of {}", state.name);
-        }
-        info!("{state}");
-        debug!("{} is {}", state.name, state.id);
-    }
-    if !displays.iter().any(|display| display.supports_hdr) {
-        warn!("HDR cannot be switched until a display that supports it is connected");
-    }
-}
-
-/// Shows an error dialog and exits the application.
-fn show_error_and_exit(message: &str) -> ! {
-    cfg_select! {
-        windows => {
-            rfd::MessageDialog::new()
-                .set_title("EasyHDR - Error")
-                .set_description(message)
-                .set_buttons(rfd::MessageButtons::Ok)
-                .set_level(rfd::MessageLevel::Error)
-                .show();
-        }
-        _ => { eprintln!("ERROR: {message}"); }
-    }
-
-    std::process::exit(1)
+/// Loads the configuration, and the icons of the applications in it.
+fn load_library(dirs: &AppDirs) -> Result<(ConfigStore, IconStore)> {
+    let config_file = dirs.config_file();
+    let config = ConfigStore::open(ConfigFile::new(&config_file))
+        .with_context(|| format!("Failed to read {}", config_file.display()))?;
+    let icons = IconStore::new(dirs.icon_cache());
+    config.read(|config| icons.load_all(&config.monitored_apps));
+    Ok((config, icons))
 }

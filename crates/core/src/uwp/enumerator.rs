@@ -1,6 +1,8 @@
 //! Enumeration of the UWP packages that are installed for the current user.
 
+use super::icon;
 use crate::error::{EasyHdrError, Result};
+use crate::icons::Icon;
 use tracing::{debug, warn};
 use windows::ApplicationModel::Core::AppListEntry;
 use windows::ApplicationModel::Package;
@@ -21,7 +23,14 @@ pub struct UwpPackageInfo {
     /// Publisher display name (e.g., "Microsoft Corporation")
     pub publisher_display_name: String,
     /// Logo, if the package has one
-    pub logo_stream: Option<RandomAccessStreamReference>,
+    logo_stream: Option<RandomAccessStreamReference>,
+}
+
+impl UwpPackageInfo {
+    /// Load the logo, or `None` if there is none that can be read.
+    pub fn load_logo(&self) -> Option<Icon> {
+        icon::load_logo(self.logo_stream.as_ref()?)
+    }
 }
 
 /// List the applications among the packages of the current user.

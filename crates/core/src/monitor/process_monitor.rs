@@ -9,7 +9,7 @@ use super::process_list::ProcessList;
 use super::process_records::Process;
 use super::{AppIdentifier, WatchList, WatchedApps};
 use crate::error::Result;
-use crate::utils::FailureLog;
+use crate::failure_log::FailureLog;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread::{self, JoinHandle};

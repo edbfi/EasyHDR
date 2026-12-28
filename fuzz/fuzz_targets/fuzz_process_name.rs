@@ -1,6 +1,6 @@
 #![no_main]
 
-use easyhdr::config::models::process_name;
+use easyhdr::program::process_name;
 use libfuzzer_sys::fuzz_target;
 use std::path::Path;
 

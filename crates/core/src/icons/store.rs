@@ -1,6 +1,6 @@
 //! The icons that are in use, together with their copies on disk.
 
-use super::{Icon, IconCache, executable};
+use super::{Icon, IconCache, source};
 use crate::config::MonitoredApp;
 use crate::error::Result;
 use parking_lot::Mutex;
@@ -74,7 +74,7 @@ impl IconStore {
     /// Load the icons that are not loaded, from the disk if possible and else from the
     /// executables.
     ///
-    /// The icons of Store apps are only on the disk. See [`Self::load_from_packages`].
+    /// The icons of Store apps are only on the disk. See [`Self::load_all`].
     pub fn load(&self, apps: &[MonitoredApp]) {
         let missing = self.missing(apps);
         let restored: Vec<_> = missing
@@ -91,11 +91,12 @@ impl IconStore {
         }
     }
 
-    /// Ask Windows for the icons of Store apps that are still missing.
+    /// Like [`Self::load`], but also ask Windows for the icons of Store apps that are not on the
+    /// disk.
     ///
     /// Takes hundreds of milliseconds, unless there are none.
-    #[cfg(windows)]
-    pub fn load_from_packages(&self, apps: &[MonitoredApp]) {
+    pub fn load_all(&self, apps: &[MonitoredApp]) {
+        self.load(apps);
         let missing: Vec<_> = self
             .missing(apps)
             .into_iter()
@@ -104,23 +105,8 @@ impl IconStore {
                 MonitoredApp::Win32(_) => None,
             })
             .collect();
-        if missing.is_empty() {
-            return;
-        }
-        let packages = crate::uwp::enumerate_packages().unwrap_or_else(|e| {
-            warn!("The icons of Store apps are missing: {e}");
-            Vec::new()
-        });
-        for app in missing {
-            let logo = packages
-                .iter()
-                .find(|package| package.package_family_name == app.package_family_name)
-                .and_then(|package| crate::uwp::load_logo(package.logo_stream.as_ref()?));
-            if let Some(logo) = logo {
-                self.keep(app.id, logo);
-            } else {
-                debug!("No icon found for {}", app.display_name);
-            }
+        for (id, icon) in source::of_store_apps(&missing) {
+            self.keep(id, icon);
         }
     }
 
@@ -157,10 +143,12 @@ impl IconStore {
             MonitoredApp::Win32(app) => Some(app.exe_path.as_path()),
             MonitoredApp::Uwp(_) => None,
         };
-        self.cache.load_icon(app.id(), source).unwrap_or_else(|e| {
+        let icon = self.cache.load_icon(app.id(), source).unwrap_or_else(|e| {
             warn!("Failed to load the cached icon of {app}: {e}");
             None
-        })
+        });
+        // Up to version 0.3.0, icons without an alpha channel were saved as invisible ones
+        icon.filter(Icon::is_visible)
     }
 
     /// Keep an icon in memory and on the disk.
@@ -175,7 +163,7 @@ impl IconStore {
 /// The icon from the executable of an application, if it has one
 fn extract(app: &MonitoredApp) -> Option<Icon> {
     match app {
-        MonitoredApp::Win32(app) => executable::extract_icon(&app.exe_path),
+        MonitoredApp::Win32(app) => source::of_program(&app.exe_path),
         MonitoredApp::Uwp(_) => None,
     }
 }
@@ -218,6 +206,18 @@ mod tests {
         let store = IconStore::new(dir.path());
         store.load(&apps);
         assert_eq!(store.usage(), one);
+    }
+
+    #[test]
+    fn invisible_icons_on_the_disk_are_not_used() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = store_app("Photos");
+        IconCache::new(dir.path())
+            .save_icon(app.id(), &icon(0))
+            .unwrap();
+        let store = IconStore::new(dir.path());
+        store.load(std::slice::from_ref(&app));
+        assert_eq!(store.get(app.id()), None);
     }
 
     #[test]

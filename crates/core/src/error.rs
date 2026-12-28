@@ -1,61 +1,11 @@
 //! Error types, and what to tell the user about them.
 
+use crate::icons::IconCacheError;
 use std::error::Error;
-use std::path::PathBuf;
 use thiserror::Error;
-use uuid::Uuid;
 
 /// Any cause of an error. Made from a message with `.into()`.
 pub type BoxError = Box<dyn Error + Send + Sync>;
-
-/// Icon cache errors
-#[derive(Debug, Error)]
-#[non_exhaustive]
-#[expect(missing_docs, reason = "the fields are self-explanatory")]
-pub enum IconCacheError {
-    /// Failed to read cached icon file
-    #[error("Failed to read cached icon for app {app_id} from {path}")]
-    CacheReadError {
-        app_id: Uuid,
-        path: PathBuf,
-        #[source]
-        source: std::io::Error,
-    },
-
-    /// Failed to write cached icon file
-    #[error("Failed to write cached icon for app {app_id} to {path}")]
-    CacheWriteError {
-        app_id: Uuid,
-        path: PathBuf,
-        #[source]
-        source: std::io::Error,
-    },
-
-    /// PNG encoding failed
-    #[error("Failed to encode icon to PNG for app {app_id}")]
-    PngEncodingError {
-        app_id: Uuid,
-        #[source]
-        source: image::ImageError,
-    },
-
-    /// PNG decoding failed
-    #[error("Failed to decode PNG icon for app {app_id}")]
-    PngDecodingError {
-        app_id: Uuid,
-        #[source]
-        source: image::ImageError,
-    },
-
-    /// Failed to remove cached icon
-    #[error("Failed to remove cached icon for app {app_id} at {path}")]
-    IconRemovalFailed {
-        app_id: Uuid,
-        path: PathBuf,
-        #[source]
-        source: std::io::Error,
-    },
-}
 
 /// Main error type for `EasyHDR` application
 ///
@@ -112,7 +62,7 @@ pub enum EasyHdrError {
     #[error("UWP process detection failed: {0}")]
     UwpDetection(#[source] BoxError),
 
-    /// Icon cache error
+    /// Failed to use the file of a cached icon
     #[error("Icon cache error: {0}")]
     IconCache(#[from] IconCacheError),
 }

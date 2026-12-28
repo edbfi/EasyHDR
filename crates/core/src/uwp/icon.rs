@@ -11,7 +11,7 @@ use windows::Storage::Streams::{DataReader, RandomAccessStreamReference};
 const MAX_LOGO_BYTES: u64 = 10_000_000;
 
 /// Load a logo from a package, or `None` if it cannot be read.
-pub fn load_logo(stream_ref: &RandomAccessStreamReference) -> Option<Icon> {
+pub(super) fn load_logo(stream_ref: &RandomAccessStreamReference) -> Option<Icon> {
     read(stream_ref)
         .and_then(|logo| decode(&logo))
         .inspect_err(|e| debug!("Failed to read a package logo: {e}"))
