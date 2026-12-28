@@ -144,7 +144,8 @@ impl Fixture {
     /// Whatever has happened, nobody has been disturbed for long enough.
     fn has_long_been_quiet(&mut self) {
         let long_ago = Instant::now().checked_sub(Duration::from_mins(1)).unwrap();
-        self.updater.plan.postpone_installation(long_ago);
+        self.updater.plan.set_quiet(false, long_ago);
+        self.updater.plan.set_quiet(true, long_ago);
     }
 
     fn command(&mut self, command: Command) -> Vec<&'static str> {
@@ -290,6 +291,8 @@ fn only_a_check_by_the_user_reports_that_there_is_nothing() {
     test.offer.lock().refusal = Some(Reply::status(500));
     assert_eq!(test.scheduled_check(), NOTHING);
     assert_eq!(test.command(Command::Check), ["checking", "check failed"]);
+    // Nothing newer is known
+    assert_eq!(test.memory().latest_version, Some(Version::new(0, 9, 0)));
 }
 
 #[test]

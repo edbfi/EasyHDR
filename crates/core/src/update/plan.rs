@@ -69,7 +69,7 @@ impl Plan {
     /// When the update installs itself, if nothing gets in between
     fn install_at(&self) -> Option<Instant> {
         self.ready()?;
-        self.is_automatic()
+        self.is_offer_automatic()
             .then_some(self.quiet_since? + QUIET_PERIOD)
     }
 
@@ -110,7 +110,7 @@ impl Plan {
     }
 
     /// Whether the newer version can be downloaded and installed without a click
-    fn is_automatic(&self) -> bool {
+    fn is_offer_automatic(&self) -> bool {
         self.offer
             .as_ref()
             .is_some_and(|offer| offer.package().is_some())
@@ -160,7 +160,7 @@ impl Plan {
         }
 
         if self.ready().is_none() {
-            if self.is_automatic() {
+            if self.is_offer_automatic() {
                 return self.download(now);
             }
             if is_news && (was_shown || !self.is_offer_broken()) {
@@ -203,7 +203,7 @@ impl Plan {
 
     /// Download the newer version if that takes no click any more.
     pub fn preferences_changed(&mut self, now: Instant) -> Option<Step> {
-        if self.ready().is_none() && self.is_automatic() {
+        if self.ready().is_none() && self.is_offer_automatic() {
             self.download(now)
         } else {
             None

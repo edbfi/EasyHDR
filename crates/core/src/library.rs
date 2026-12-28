@@ -282,6 +282,22 @@ mod tests {
         assert_eq!(test.saved().preferences, UserPreferences::default());
     }
 
+    /// An update whose record is lost leaves "unknown" behind.
+    #[test]
+    fn text_that_is_no_version_is_forgotten() {
+        let test = Fixture::new(vec![]);
+        let spoil = |preferences: &mut UserPreferences| {
+            preferences.cached_latest_version = "unknown".to_string();
+            preferences.broken_update = "unknown".to_string();
+        };
+        test.library.update_preferences(spoil).unwrap();
+
+        let memory = test.library.memory();
+        assert_eq!(memory, Memory::default());
+        test.library.remember(&memory).unwrap();
+        assert_eq!(test.saved().preferences, UserPreferences::default());
+    }
+
     #[test]
     fn icons_come_and_go_with_their_app() {
         let test = Fixture::new(vec![]);

@@ -149,14 +149,14 @@ impl Updater {
                 // The check does not download a broken version, although the user wants that
                 if was_known || self.plan.is_offer_broken() {
                     let step = self.plan.download(Instant::now());
-                    self.take(step);
+                    self.carry_out(step);
                 }
             }
             Command::Install => return self.install(None),
             Command::SetQuiet(is_quiet) => self.plan.set_quiet(is_quiet, Instant::now()),
             Command::PreferencesChanged => {
                 let step = self.plan.preferences_changed(Instant::now());
-                self.take(step);
+                self.carry_out(step);
             }
             // Only matters after an update
             Command::ConfirmStart => {}
@@ -164,7 +164,7 @@ impl Updater {
         ControlFlow::Continue(())
     }
 
-    fn take(&mut self, step: Option<Step>) {
+    fn carry_out(&mut self, step: Option<Step>) {
         match step {
             Some(Step::Report(status)) => self.report(status),
             Some(Step::Download(version, package)) => {
@@ -207,7 +207,7 @@ impl Updater {
             }
             Err(error) => self.plan.check_failed(error, by_user, now.instant),
         };
-        self.take(step);
+        self.carry_out(step);
     }
 
     fn fetch(&self, version: &Version, package: &Package) -> Result<PathBuf, UpdateError> {

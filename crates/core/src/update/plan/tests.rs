@@ -109,3 +109,21 @@ fn a_download_that_does_not_start_stays_on_offer() {
     assert_matches!(plan.preferences_changed(now), None);
     assert_matches!(plan.download(now), Some(Step::Download(..)));
 }
+
+/// The user knows of the version, so they hear of its new executable, although it needs a click.
+#[test]
+fn a_new_executable_of_a_broken_version_is_offered() {
+    let (mut plan, _, now) = plan(Memory::default());
+    download(&mut plan, now, Ok("new.exe".into()));
+    let download = plan.ready().cloned().unwrap();
+    let error = UpdateError::DoesNotStart("crashed".to_string());
+    plan.installation_failed(download, error, now);
+    assert_matches!(plan.consider(release(), false, now), None);
+
+    let mut repaired = release();
+    repaired.package.as_mut().unwrap().fingerprint = fingerprint(b"repaired");
+    assert_matches!(
+        plan.consider(repaired, false, now),
+        Some(Step::Report(UpdateStatus::Available { version })) if version == NEW
+    );
+}
