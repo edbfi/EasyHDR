@@ -46,9 +46,10 @@ pub(super) fn file_description(path: &Path) -> Option<String> {
             let key = format!("\\StringFileInfo\\{language:04X}{code_page:04X}\\FileDescription");
             let (text, _) = query(&info, &key, size_of::<u16>())?.as_chunks::<2>();
             let text = text.split(|unit| *unit == [0, 0]).next()?;
-            String::from_utf16le(text.as_flattened())
-                .ok()
-                .filter(|text| !text.is_empty())
+            let text = String::from_utf16le(text.as_flattened()).ok()?;
+            // Some programs have a description of nothing but spaces, or pad it with them
+            let text = text.trim();
+            (!text.is_empty()).then(|| text.to_string())
         })
 }
 
