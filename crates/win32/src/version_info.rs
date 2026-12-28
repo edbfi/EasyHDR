@@ -10,7 +10,9 @@ use windows::core::HSTRING;
 ///
 /// Not made from other bytes, because Windows trusts the lengths in it. Reading needs `&mut`,
 /// because Windows converts the text of 16-bit programs in the spare room of the block.
-pub struct VersionInfo(Vec<u8>);
+///
+/// Made of `u32`, because Windows expects the block to be aligned like that.
+pub struct VersionInfo(Vec<u32>);
 
 impl VersionInfo {
     /// Read the version information of a file, if it has any.
@@ -21,8 +23,9 @@ impl VersionInfo {
         if size == 0 {
             return None;
         }
-        let mut info = vec![0u8; size as usize];
-        // SAFETY: `path` is null-terminated, and `info` has room for `size` bytes.
+        let mut info = vec![0; (size as usize).div_ceil(size_of::<u32>())];
+        // SAFETY: `path` is null-terminated, and `info` has room for `size` bytes. Windows writes
+        // no more, even if the file has more to say by now.
         unsafe { GetFileVersionInfoW(&path, None, size, info.as_mut_ptr().cast()) }.ok()?;
         Some(Self(info))
     }
@@ -51,8 +54,10 @@ impl VersionInfo {
         let Self(info) = self;
         let mut value = std::ptr::null_mut();
         let mut length = 0;
-        // SAFETY: `info` holds complete version information, which nothing else borrows while Windows
-        // may write to it, and `key` becomes null-terminated.
+        // SAFETY: Windows wrote `info` itself. If the file was replaced meanwhile, the end is missing,
+        // but the length at the start is the one of what is there. Whatever else a malformed file
+        // says is for Windows to check. Nothing else borrows `info` while Windows may write to it,
+        // and `key` becomes null-terminated.
         let found = unsafe {
             VerQueryValueW(
                 info.as_mut_ptr().cast_const().cast(),
@@ -68,6 +73,6 @@ impl VersionInfo {
         // `value` points into `info`. A malformed file can make it too long, so it only serves as an
         // offset.
         let start = value.addr().checked_sub(info.as_ptr().addr())?;
-        info.get(start..start.checked_add(length as usize * unit_size)?)
+        bytemuck::cast_slice(info).get(start..start.checked_add(length as usize * unit_size)?)
     }
 }
