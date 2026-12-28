@@ -43,6 +43,13 @@ The application uses Windows Display Configuration APIs to control HDR state, wi
 - Windows 11: 21H2 (Build 22000) or later
 - HDR-capable display
 
+To check a download before you run it, get `easyhdr.exe.mldsa87.sig` from the same release (0.3.0 and later) and the
+[release public key](keys/release-mldsa87.pub.pem). With OpenSSL 3.5 or newer, replace `X.Y.Z` and run:
+
+```sh
+openssl pkeyutl -verify -rawin -pubin -inkey release-mldsa87.pub.pem -pkeyopt context-string:edbfi/EasyHDR/X.Y.Z/easyhdr.exe -in easyhdr.exe -sigfile easyhdr.exe.mldsa87.sig
+```
+
 **Steps:**
 1. Download `easyhdr.exe` from the latest release on the [Releases](https://github.com/edbfi/EasyHDR/releases) page
 2. Move it to a folder of your choice that you can write to, such as `C:\Apps\EasyHDR`, so that EasyHDR can update itself there
@@ -102,7 +109,7 @@ With `trace` instead of `debug`, the log also has every check of the running pro
 </p>
 
 <p align="center">
-  <sub>Passing the SmartScreen warning, which appears because the app is not signed</sub>
+  <sub>Passing the SmartScreen warning, which appears because the app has no Windows code signature</sub>
 </p>
 
 ## Dependencies
