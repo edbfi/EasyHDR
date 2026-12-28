@@ -134,15 +134,16 @@ mod tests {
         unsafe {
             SendMessageW(window, WM_SETTINGCHANGE, None, None);
             SendMessageW(window, WM_DISPLAYCHANGE, None, None);
-            // Ends the message loop
-            PostMessageW(Some(window), WM_CLOSE, WPARAM(0), LPARAM(0)).unwrap();
         }
-        handle_messages();
-
+        // Checked before the message loop runs, which would let in what Windows announces itself
         let broadcasts: Vec<_> = broadcasts.try_iter().collect();
         assert_eq!(
             broadcasts,
             [Broadcast::SettingChange, Broadcast::DisplayChange]
         );
+
+        // SAFETY: as above. This ends the message loop.
+        unsafe { PostMessageW(Some(window), WM_CLOSE, WPARAM(0), LPARAM(0)) }.unwrap();
+        handle_messages();
     }
 }
