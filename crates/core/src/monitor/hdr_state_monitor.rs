@@ -53,6 +53,8 @@ pub struct HdrStateMonitor {
     /// All displays as the user last saw them
     display_states: Vec<DisplayState>,
     last_refresh: Option<Instant>,
+    /// Whether the last enumeration failed, to log only the first one of several failures
+    refresh_failing: bool,
     rechecks_left: u32,
 }
 
@@ -82,6 +84,7 @@ impl HdrStateMonitor {
             hdr,
             event_sender,
             last_refresh: None,
+            refresh_failing: false,
             rechecks_left: 0,
         }
     }
@@ -145,8 +148,12 @@ impl HdrStateMonitor {
         {
             return None;
         }
-        if let Err(e) = self.hdr.refresh() {
-            warn!("Failed to enumerate displays: {e}");
+        let result = self.hdr.refresh();
+        let failed_before = std::mem::replace(&mut self.refresh_failing, result.is_err());
+        if let Err(e) = result {
+            if !failed_before {
+                warn!("Failed to enumerate displays: {e}");
+            }
             return None;
         }
         self.last_refresh = Some(now);

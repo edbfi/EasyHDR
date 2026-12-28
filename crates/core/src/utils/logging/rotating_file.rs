@@ -67,8 +67,9 @@ impl RotatingFile {
             fs::copy(&current, &full)?;
             File::create(&current)?;
         }
-        for age in (0..MAX_OLD_LOGS).rev() {
-            // Also fails for logs that do not exist yet
+        // One that another program holds on to leaves a gap, and those behind it have to stay
+        let gap = (1..MAX_OLD_LOGS).find(|&age| !self.old_path(age).exists());
+        for age in (0..gap.unwrap_or(MAX_OLD_LOGS)).rev() {
             let _ = fs::rename(self.old_path(age), self.old_path(age + 1));
         }
         self.open()

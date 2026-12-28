@@ -67,7 +67,10 @@ impl HdrSwitch {
     pub fn record_state(&mut self, is_on: bool) {
         // Also reported for our own switches, which already updated the state
         if self.is_on != is_on {
-            info!("HDR was switched {} outside of EasyHDR", on_or_off(is_on));
+            info!(
+                "HDR is now {}, but not because of EasyHDR",
+                on_or_off(is_on)
+            );
             self.is_on = is_on;
         }
     }
@@ -212,7 +215,7 @@ impl HdrSwitch {
         let connected = self.hdr.hdr_capable_count();
         if connected < self.enabled_displays {
             let missing = self.enabled_displays - connected;
-            info!("Switching HDR off on {missing} disconnected display(s) once they return");
+            info!("HDR is still on for {missing} disconnected display(s)");
             self.retry(false, SWITCH_RETRIES, Some(connected));
         } else {
             self.enabled_displays = 0;
