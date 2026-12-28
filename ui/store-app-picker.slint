@@ -1,105 +1,9 @@
-import { LineEdit, ListView } from "std-widgets.slint";
+import { LineEdit } from "std-widgets.slint";
 import { Theme } from "theme.slint";
-import { ActionButton, AppIcon, ButtonKind, FocusRing } from "controls.slint";
+import { ActionButton, ButtonKind } from "controls.slint";
 import { DialogFrame } from "dialog.slint";
-import { StoreApp, StoreAppPicker } from "state.slint";
-
-component CheckMark inherits Rectangle {
-    in property <bool> checked;
-
-    width: 20px;
-    height: 20px;
-    border-radius: Theme.radius;
-    border-width: root.checked ? 0 : 1px;
-    border-color: Theme.text-quiet;
-    background: root.checked ? Theme.accent : transparent;
-
-    if root.checked: Image {
-        source: @image-url("../assets/ui/check.svg");
-        colorize: Theme.on-accent;
-        width: 16px;
-        height: 16px;
-        accessible-role: none;
-    }
-}
-
-component StoreAppRow inherits Rectangle {
-    in property <StoreApp> app;
-    in property <bool> focused;
-    callback toggle();
-
-    height: 48px;
-    border-radius: Theme.radius;
-    background: root.app.in-list ? transparent
-        : touch.pressed ? Theme.pressed
-        : touch.has-hover ? Theme.hover
-        : transparent;
-    animate background { duration: Theme.feedback; }
-
-    accessible-role: checkbox;
-    accessible-label: root.app.display-name;
-    accessible-description: root.app.in-list ? "Already in your list" : root.app.publisher;
-    accessible-enabled: !root.app.in-list;
-    accessible-checkable: true;
-    accessible-checked: root.app.selected;
-    accessible-action-default => {
-        if !root.app.in-list {
-            root.toggle();
-        }
-    }
-
-    touch := TouchArea {
-        enabled: !root.app.in-list;
-        clicked => { root.toggle(); }
-    }
-
-    HorizontalLayout {
-        padding-left: Theme.space-m;
-        padding-right: Theme.space-l;
-        spacing: Theme.space-l;
-
-        VerticalLayout {
-            alignment: center;
-
-            CheckMark {
-                checked: root.app.selected;
-                visible: !root.app.in-list;
-            }
-        }
-
-        VerticalLayout {
-            alignment: center;
-
-            AppIcon {
-                icon: root.app.icon;
-                opacity: root.app.in-list ? 0.45 : 1;
-            }
-        }
-
-        VerticalLayout {
-            alignment: center;
-            horizontal-stretch: 1;
-
-            Text {
-                text: root.app.display-name;
-                color: root.app.in-list ? Theme.text-quiet : Theme.text;
-                font-size: Theme.text-body;
-                overflow: elide;
-                accessible-role: none;
-            }
-
-            Text {
-                text: root.app.in-list ? "Already in your list" : root.app.publisher;
-                color: Theme.text-quiet;
-                font-size: Theme.text-small;
-                overflow: elide;
-                accessible-role: none;
-            }
-        }
-    }
-
-    if root.focused: FocusRing { }
-}
+import { StoreAppList } from "store-app-list.slint";
+import { StoreAppPicker } from "state.slint";
 
 component Message inherits VerticalLayout {
     in property <string> text;
@@ -138,7 +42,6 @@ export component StoreAppPickerDialog inherits DialogFrame {
     callback close();
 
     property <bool> loaded: !StoreAppPicker.loading && StoreAppPicker.error == "";
-    property <int> current-row: 0;
 
     title: "Add Store app";
 
@@ -153,10 +56,10 @@ export component StoreAppPickerDialog inherits DialogFrame {
             accessible-label: "Search";
             text <=> StoreAppPicker.query;
             edited => {
-                root.current-row = 0;
+                list.current-row = 0;
                 StoreAppPicker.search();
             }
-            accepted => { list-keys.focus(); }
+            accepted => { list.focus(); }
             init => { self.focus(); }
         }
     }
@@ -187,62 +90,8 @@ export component StoreAppPickerDialog inherits DialogFrame {
             detail: "Use “Add program” for everything that is not from the Store.";
         }
 
-        // One Tab stop: the arrow keys move through the rows that can be chosen, and Space selects
-        list-keys := FocusScope {
-            enabled: root.loaded && StoreAppPicker.choosable-count > 0;
-            focus-on-click: false;
-            // Tells screen readers which row the keys are on
-            accessible-role: AccessibleRole.list;
-            accessible-label: "Installed apps";
-            accessible-item-count: StoreAppPicker.shown.length;
-            accessible-delegate-focus: root.current-row;
-
-            function go-to(row: int) {
-                root.current-row = max(0, min(StoreAppPicker.choosable-count - 1, row));
-                list.ensure-row-visible(root.current-row, ScrollBehavior.instant);
-            }
-
-            // The mouse wheel may have moved the row out of sight
-            focus-gained => { self.go-to(root.current-row); }
-
-            key-pressed(event) => {
-                if event.text == Key.DownArrow {
-                    self.go-to(root.current-row + 1);
-                } else if event.text == Key.UpArrow {
-                    self.go-to(root.current-row - 1);
-                } else if event.text == Key.PageDown {
-                    self.go-to(root.current-row + 8);
-                } else if event.text == Key.PageUp {
-                    self.go-to(root.current-row - 8);
-                } else if event.text == Key.Home {
-                    self.go-to(0);
-                } else if event.text == Key.End {
-                    self.go-to(StoreAppPicker.choosable-count - 1);
-                } else if event.text == Key.Space {
-                    self.go-to(root.current-row);
-                    StoreAppPicker.toggle(StoreAppPicker.shown[root.current-row].package-family-name);
-                } else {
-                    return reject;
-                }
-                accept
-            }
-
-            list := ListView {
-                x: Theme.margin - Theme.space-m;
-                width: parent.width - 2 * self.x;
-                visible: root.loaded;
-                accessible-role: none;
-
-                for app[index] in StoreAppPicker.shown: StoreAppRow {
-                    app: app;
-                    focused: list-keys.has-focus && index == root.current-row;
-                    accessible-item-index: index;
-                    toggle => {
-                        root.current-row = index;
-                        StoreAppPicker.toggle(app.package-family-name);
-                    }
-                }
-            }
+        list := StoreAppList {
+            loaded: root.loaded;
         }
     }
 

@@ -1,4 +1,4 @@
-import { ActionRow, RowText, SwitchRow } from "controls.slint";
+import { ActionRow, RowText, SwitchRow } from "settings-rows.slint";
 import { Theme } from "theme.slint";
 import { Preferences, Updates, UpdateState } from "state.slint";
 
@@ -95,6 +95,5 @@ export component UpdatesPage inherits VerticalLayout {
         text: "Install updates automatically";
         hint: "When no app is running and the window is hidden in the tray";
         checked <=> Preferences.values.automatic-updates;
-        toggled => { Preferences.apply(); }
     }
 }

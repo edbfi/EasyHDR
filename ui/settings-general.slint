@@ -1,4 +1,4 @@
-import { ActionRow, SwitchRow } from "controls.slint";
+import { ActionRow, SwitchRow } from "settings-rows.slint";
 import { Theme } from "theme.slint";
 import { IconReload, Icons, Preferences } from "state.slint";
 
@@ -10,25 +10,21 @@ export component GeneralPage inherits VerticalLayout {
         SwitchRow {
             text: "Start when I sign in to Windows";
             checked <=> Preferences.values.auto-start;
-            toggled => { Preferences.apply(); }
         }
 
         SwitchRow {
             text: "Start hidden in the tray";
             checked <=> Preferences.values.start-minimized-to-tray;
-            toggled => { Preferences.apply(); }
         }
 
         SwitchRow {
             text: "Minimize to the tray";
             checked <=> Preferences.values.minimize-to-tray-on-minimize;
-            toggled => { Preferences.apply(); }
         }
 
         SwitchRow {
             text: "Keep running in the tray when I close the window";
             checked <=> Preferences.values.minimize-to-tray-on-close;
-            toggled => { Preferences.apply(); }
         }
     }
 

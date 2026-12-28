@@ -42,6 +42,22 @@ export component AppIcon inherits Image {
     accessible-role: none;
 }
 
+// The keyboard's side of something that can be clicked
+component ActivationKeys inherits FocusScope {
+    callback activated();
+
+    x: 0;
+    width: 0; // Clicks are for the TouchArea
+
+    key-pressed(event) => {
+        if event.text == Key.Space || event.text == Key.Return {
+            root.activated();
+            return accept;
+        }
+        reject
+    }
+}
+
 export enum ButtonKind {
     normal,
     // The most likely next step
@@ -122,18 +138,9 @@ export component ActionButton {
         clicked => { root.clicked(); }
     }
 
-    keys := FocusScope {
-        x: 0;
-        width: 0; // Clicks are for the TouchArea
+    keys := ActivationKeys {
         enabled: root.enabled;
-
-        key-pressed(event) => {
-            if event.text == Key.Space || event.text == Key.Return {
-                root.clicked();
-                return accept;
-            }
-            reject
-        }
+        activated => { root.clicked(); }
     }
 
     @children
@@ -202,18 +209,9 @@ export component Toggle {
         clicked => { root.toggle(); }
     }
 
-    keys := FocusScope {
-        x: 0;
-        width: 0; // Clicks are for the TouchArea
+    keys := ActivationKeys {
         enabled: root.enabled;
-
-        key-pressed(event) => {
-            if event.text == Key.Space || event.text == Key.Return {
-                root.toggle();
-                return accept;
-            }
-            reject
-        }
+        activated => { root.toggle(); }
     }
 
     if root.has-focus: FocusRing {
@@ -222,115 +220,5 @@ export component Toggle {
         width: root.width + 6px;
         height: rail.height + 6px;
         border-radius: self.height / 2;
-    }
-}
-
-// What a row of the settings is about, with an optional second line
-export component RowText inherits VerticalLayout {
-    in property <string> text;
-    in property <string> hint;
-    in property <bool> hint-is-live: true;
-    in property <bool> enabled: true;
-
-    padding-top: 6px;
-    padding-bottom: 6px;
-    alignment: center;
-    horizontal-stretch: 1;
-
-    Text {
-        text: root.text;
-        color: root.enabled ? Theme.text : Theme.text-disabled;
-        font-size: Theme.text-body;
-        wrap: word-wrap;
-    }
-
-    if root.hint != "": Text {
-        text: root.hint;
-        color: root.enabled ? Theme.text-quiet : Theme.text-disabled;
-        font-size: Theme.text-small;
-        wrap: word-wrap;
-        accessible-live-region: root.hint-is-live ? polite : off;
-    }
-}
-
-// A setting that is on or off. The whole row switches it.
-export component SwitchRow {
-    in property <string> text;
-    in property <string> hint;
-    in property <bool> enabled: true;
-    in property <length> indent;
-    in-out property <bool> checked;
-    callback toggled;
-
-    min-height: max(40px, content.min-height);
-    vertical-stretch: 0;
-
-    Rectangle {
-        border-radius: Theme.radius;
-        background: !root.enabled ? transparent
-            : touch.pressed ? Theme.pressed
-            : touch.has-hover ? Theme.hover
-            : transparent;
-        animate background { duration: Theme.feedback; }
-    }
-
-    touch := TouchArea {
-        enabled: root.enabled;
-        clicked => {
-            root.checked = !root.checked;
-            root.toggled();
-        }
-    }
-
-    content := HorizontalLayout {
-        padding-left: Theme.space-m + root.indent;
-        padding-right: Theme.space-m;
-        spacing: Theme.space-l;
-
-        RowText {
-            text: root.text;
-            hint: root.hint;
-            // It explains the setting, and never changes
-            hint-is-live: false;
-            enabled: root.enabled;
-        }
-
-        Toggle {
-            enabled: root.enabled;
-            checked <=> root.checked;
-            label: root.text;
-            toggled => { root.toggled(); }
-        }
-    }
-}
-
-// Something that can be done, with the result below its name
-export component ActionRow inherits HorizontalLayout {
-    in property <string> text;
-    in property <string> hint;
-    in property <bool> hint-is-live: true;
-    in property <string> action;
-    in property <bool> enabled: true;
-    callback clicked;
-
-    min-height: 40px;
-    padding-left: Theme.space-m;
-    padding-right: Theme.space-m;
-    spacing: Theme.space-l;
-
-    RowText {
-        text: root.text;
-        hint: root.hint;
-        hint-is-live: root.hint-is-live;
-    }
-
-    VerticalLayout {
-        alignment: center;
-
-        ActionButton {
-            text: root.action;
-            enabled: root.enabled;
-            clicked => { root.clicked(); }
-        }
     }
 }

@@ -1,4 +1,4 @@
-import { SwitchRow } from "controls.slint";
+import { SwitchRow } from "settings-rows.slint";
 import { Preferences } from "state.slint";
 
 // What Windows notifications the app sends
@@ -6,12 +6,10 @@ export component NotificationsPage inherits VerticalLayout {
     SwitchRow {
         text: "Notify me when HDR switches on or off";
         checked <=> Preferences.values.show-tray-notifications;
-        toggled => { Preferences.apply(); }
     }
 
     SwitchRow {
         text: "Notify me about updates";
         checked <=> Preferences.values.show-update-notifications;
-        toggled => { Preferences.apply(); }
     }
 }
