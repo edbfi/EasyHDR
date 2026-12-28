@@ -262,3 +262,28 @@ fn a_notification_comes_back_when_it_is_true_again() {
     }
     assert_eq!(announced().len(), 4);
 }
+
+/// The new version did not start before the installation, or only after it.
+#[test]
+fn a_version_that_does_not_start_looks_the_same_whenever_that_turns_out() {
+    let shown = |status| {
+        let mut test = TestApp::new(vec![]);
+        hide(&mut test);
+        platform::reset();
+        test.update(status);
+        let updates = test.global::<Updates>();
+        (
+            updates.get_state(),
+            updates.get_latest_version(),
+            updates.get_problem(),
+            updates.get_needs_download_page(),
+            platform::notifications(),
+        )
+    };
+    let before = shown(failed(UpdateError::DoesNotStart(String::new())));
+    let after = shown(UpdateStatus::RolledBack {
+        failed: version().to_string(),
+    });
+    assert_eq!(before.4[0].text, before.2.as_str());
+    assert_eq!(before, after);
+}
