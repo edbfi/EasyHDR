@@ -144,6 +144,7 @@ pub struct Updater {
     next_check: Instant,
     /// The newer version
     found: Option<Release>,
+    found_at: Instant,
     /// Its executable, once that is downloaded
     ready: Option<Download>,
     /// Set if the server of the downloads wants to be left alone
@@ -178,6 +179,7 @@ impl Updater {
             schedule: Schedule::default(),
             next_check: Instant::now() + first_check,
             found: None,
+            found_at: Instant::now(),
             ready: None,
             no_download_before: None,
             quiet_since: None,
@@ -352,6 +354,7 @@ impl Updater {
         if is_news {
             info!("Version {version} is available");
             self.ready = None;
+            self.found_at = Instant::now();
             self.schedule.forget_failures();
         }
         let has_package = release.package.is_some();
@@ -361,7 +364,7 @@ impl Updater {
             + if has_package {
                 Schedule::usual()
             } else {
-                self.schedule.until_package()
+                Schedule::until_package(self.found_at.elapsed())
             };
 
         if self.ready.is_some() {

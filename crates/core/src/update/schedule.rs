@@ -8,8 +8,7 @@ const STARTUP_DELAY: Duration = Duration::from_secs(2);
 const MIN_INTERVAL: Duration = Duration::from_mins(1);
 /// Between checks while the application runs, often for weeks
 const INTERVAL: Duration = Duration::from_hours(6);
-/// The executable of a release usually follows within a quarter of an hour. Doubles as well, in case
-/// it never does.
+/// The executable of a release usually follows within a quarter of an hour
 const PACKAGE_INTERVAL: Duration = Duration::from_mins(15);
 /// After the first failure. Doubles with every further one, up to the usual interval.
 const RETRY_INTERVAL: Duration = Duration::from_hours(1);
@@ -34,8 +33,10 @@ impl Schedule {
         INTERVAL
     }
 
-    pub fn until_package(&mut self) -> Duration {
-        self.longer_each_time(PACKAGE_INTERVAL)
+    /// While a release has no executable. The longer it has been missing, the longer it may take, up
+    /// to forever.
+    pub fn until_package(missing_for: Duration) -> Duration {
+        missing_for.clamp(PACKAGE_INTERVAL, INTERVAL)
     }
 
     /// Start over, because the next failure has nothing to do with the last one.
@@ -44,13 +45,9 @@ impl Schedule {
     }
 
     pub fn after_failure(&mut self) -> Duration {
-        self.longer_each_time(RETRY_INTERVAL)
-    }
-
-    fn longer_each_time(&mut self, first: Duration) -> Duration {
         let factor = 2_u32.saturating_pow(self.failures);
         self.failures = self.failures.saturating_add(1);
-        first.saturating_mul(factor).min(INTERVAL)
+        RETRY_INTERVAL.saturating_mul(factor).min(INTERVAL)
     }
 }
 
@@ -76,6 +73,16 @@ mod tests {
             Duration::from_secs(40)
         );
         assert_eq!(Schedule::after_startup(now + 9999, now), STARTUP_DELAY);
+    }
+
+    #[test]
+    fn a_missing_executable_is_awaited_with_less_and_less_hope() {
+        for (missing_for, wait) in [(0, 15), (15, 15), (60, 60), (10_000, 360)] {
+            assert_eq!(
+                Schedule::until_package(Duration::from_mins(missing_for)),
+                Duration::from_mins(wait)
+            );
+        }
     }
 
     #[test]
