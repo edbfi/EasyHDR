@@ -7,7 +7,6 @@ pub(super) struct HdrStatus {
     pub enabled: bool,
 }
 
-#[cfg(any(windows, test))]
 impl HdrStatus {
     /// Interpret the flags of `DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO` (before Windows 11 24H2).
     ///

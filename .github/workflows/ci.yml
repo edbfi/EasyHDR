@@ -70,7 +70,7 @@ jobs:
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
           foreach ($cargoProfile in "dev", "ci", "release") {
-            cargo clean --locked -p easyhdr -p easyhdr-core --profile $cargoProfile
+            cargo clean --locked -p easyhdr -p easyhdr-core -p easyhdr-win32 --profile $cargoProfile
           }
       - &save
         if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'

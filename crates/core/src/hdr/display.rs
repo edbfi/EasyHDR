@@ -2,28 +2,7 @@
 
 use std::fmt;
 
-/// Identifies a display to Windows.
-///
-/// Only valid until the displays change: a restarted driver or a reconnected display gets new IDs.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct DisplayId {
-    /// Low part of the adapter LUID
-    pub adapter_low: u32,
-    /// High part of the adapter LUID
-    pub adapter_high: i32,
-    /// Target ID on that adapter
-    pub target: u32,
-}
-
-impl fmt::Display for DisplayId {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "display (adapter={:#x}:{:#x}, target={})",
-            self.adapter_low, self.adapter_high, self.target
-        )
-    }
-}
+pub use win32::DisplayId;
 
 /// Size in pixels, as the user sees it
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

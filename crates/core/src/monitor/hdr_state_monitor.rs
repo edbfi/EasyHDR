@@ -5,14 +5,13 @@
 //! ten more times, 500 ms after the end of the last look. It does so even after it found a change,
 //! because a display may return, or its HDR mode be restored, a moment later.
 
-#[cfg(windows)]
-mod window;
-
 use crate::failure_log::FailureLog;
 use crate::hdr::{DisplayId, DisplayState, Displays, HdrActivity};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread;
 use std::time::{Duration, Instant};
+use tracing::error;
+use win32::Broadcast;
 
 /// Number of rechecks after an announcement
 const MAX_RECHECKS: u32 = 10;
@@ -55,10 +54,6 @@ pub struct HdrStateMonitor {
 
 /// Why the monitor looks at the displays
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(
-    not(any(windows, test)),
-    expect(dead_code, reason = "Only Windows announces display changes")
-)]
 enum Trigger {
     DisplayChange,
     SettingChange,
@@ -91,18 +86,24 @@ impl HdrStateMonitor {
         let (trigger_sender, triggers) = mpsc::channel();
         thread::spawn(move || self.run(&triggers));
 
-        cfg_select! {
-            windows => {
-                thread::spawn(move || match window::run(trigger_sender) {
-                    Ok(()) => tracing::error!("HDR state monitor stopped"),
-                    Err(e) => tracing::error!("HDR state monitor failed: {e}"),
-                });
+        thread::spawn(move || {
+            let result = win32::receive_broadcasts(
+                "EasyHDR_HdrStateMonitor",
+                "EasyHDR HDR State Monitor",
+                move |broadcast| {
+                    let trigger = match broadcast {
+                        Broadcast::DisplayChange => Trigger::DisplayChange,
+                        Broadcast::SettingChange => Trigger::SettingChange,
+                    };
+                    // Without the monitor, nobody is interested any more
+                    let _ = trigger_sender.send(trigger);
+                },
+            );
+            match result {
+                Ok(()) => error!("HDR state monitor stopped"),
+                Err(e) => error!("HDR state monitor failed: {e}"),
             }
-            _ => {
-                drop(trigger_sender);
-                tracing::debug!("HDR state monitoring is only supported on Windows");
-            }
-        }
+        });
     }
 
     /// Look at the displays whenever something is announced, and several times after that, until

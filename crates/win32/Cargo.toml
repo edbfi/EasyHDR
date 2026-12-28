@@ -1,0 +1,47 @@
+[package]
+name = "easyhdr-win32"
+description = "Safe wrappers around the functions of Windows that EasyHDR needs"
+publish = false
+version = "0.0.0"  # Only the app has a version
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[lib]
+name = "win32"
+bench = false  # Disable libtest benchmark harness to allow Criterion args (--save-baseline, etc.)
+
+[dependencies]
+bytemuck = { workspace = true, features = ["derive"] }  # Plain data that Windows reads and writes
+
+[target.'cfg(windows)'.dependencies]
+windows = { workspace = true, features = [
+    "Wdk_System_SystemInformation",   # NtQuerySystemInformation
+    "Win32_Devices_Display",          # DisplayConfig API
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",             # Types of the display and window APIs
+    "Win32_Security",                 # Type of a parameter of CreateMutexW
+    "Win32_Storage_FileSystem",       # Version information
+    "Win32_Storage_Packaging_Appx",   # GetPackageFamilyName
+    "Win32_System_Diagnostics_Debug", # Error mode
+    "Win32_System_Threading",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[target.'cfg(not(windows))'.dependencies]
+windows-result = "0.101"  # The errors of the windows crate, which is empty there
+
+# As in the workspace, but `unsafe` is what this crate is for. Cargo cannot override single lints.
+[lints.rust]
+missing_docs = "warn"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+module_name_repetitions = "allow"
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+must_use_candidate = "allow"
+unwrap_used = "warn"
+undocumented_unsafe_blocks = "warn"

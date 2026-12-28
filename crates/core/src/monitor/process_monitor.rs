@@ -368,20 +368,8 @@ mod tests {
     /// Every poll used to leak one handle per running process.
     #[test]
     #[cfg(windows)]
-    #[expect(
-        unsafe_code,
-        reason = "Windows FFI for counting this process's handles"
-    )]
     fn polling_does_not_leak_handles() {
         use crate::config::UwpApp;
-        use windows::Win32::System::Threading::{GetCurrentProcess, GetProcessHandleCount};
-
-        fn handle_count() -> u32 {
-            let mut count = 0;
-            // SAFETY: the pseudo handle is always valid, and `count` is a live local variable.
-            unsafe { GetProcessHandleCount(GetCurrentProcess(), &raw mut count) }.unwrap();
-            count
-        }
 
         let Fixture {
             mut monitor,
@@ -393,7 +381,7 @@ mod tests {
         watch_list.set_apps(&[MonitoredApp::Uwp(uwp_app)]);
         monitor.poll().unwrap();
 
-        let before = handle_count();
+        let before = win32::own_handle_count().unwrap();
         for _ in 0..100 {
             // Look every process up again
             monitor.tracker = AppTracker::default();
@@ -401,7 +389,7 @@ mod tests {
         }
         // A leak is one handle for each process and poll, so thousands of them. Tests running in
         // parallel open some hundreds of their own.
-        let leaked = handle_count().saturating_sub(before);
+        let leaked = win32::own_handle_count().unwrap().saturating_sub(before);
         assert!(leaked < 1000, "{leaked} handles leaked in 100 polls");
     }
 

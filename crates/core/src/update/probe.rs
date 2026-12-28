@@ -34,7 +34,7 @@ pub fn answer_probe(version: &str) {
 pub(super) fn probe(exe: &Path, version: &Version) -> Result<(), UpdateError> {
     let failed = |e: io::Error| UpdateError::DoesNotStart(e.to_string());
     let mut child = patiently(|| {
-        without_error_dialogs(|| command(exe).arg(PROBE).arg(version.to_string()).spawn())
+        win32::without_error_dialogs(|| command(exe).arg(PROBE).arg(version.to_string()).spawn())
     })
     .map_err(failed)?;
     for _ in 0..PROBE_POLLS {
@@ -55,28 +55,6 @@ pub(super) fn probe(exe: &Path, version: &Version) -> Result<(), UpdateError> {
         warn!("Failed to end the new version: {e}");
     }
     Err(UpdateError::DoesNotStart("it does not answer".to_string()))
-}
-
-/// Windows tells the user about a program that cannot start, and waits for an answer. A new process
-/// inherits whether that is wanted.
-#[cfg(windows)]
-#[expect(unsafe_code, reason = "Windows FFI for the error mode")]
-fn without_error_dialogs<T>(start: impl FnOnce() -> T) -> T {
-    use windows::Win32::System::Diagnostics::Debug::{
-        SEM_FAILCRITICALERRORS, SEM_NOGPFAULTERRORBOX, SetErrorMode,
-    };
-
-    // SAFETY: the call takes no pointers and has no preconditions.
-    let previous = unsafe { SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX) };
-    let result = start();
-    // SAFETY: as above.
-    unsafe { SetErrorMode(previous) };
-    result
-}
-
-#[cfg(not(windows))]
-fn without_error_dialogs<T>(start: impl FnOnce() -> T) -> T {
-    start()
 }
 
 #[cfg(test)]

@@ -3,7 +3,6 @@
 mod control;
 mod controller;
 mod display;
-#[cfg_attr(not(windows), path = "display_config_unsupported.rs")]
 mod display_config;
 mod error;
 #[cfg(test)]

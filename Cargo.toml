@@ -9,10 +9,10 @@ license.workspace = true
 
 # fuzz/ shares this workspace and its Cargo.lock, so a dependency bump re-locks the fuzz
 # crate too: Dependabot never re-locks a separate lockfile behind a path dependency
-# (dependabot-core#11500). Plain `cargo` commands at the root select the app and its library.
+# (dependabot-core#11500). Plain `cargo` commands at the root select the app and its libraries.
 [workspace]
-members = ["crates/core", "fuzz", "compat/chrono", "compat/spin_on"]
-default-members = [".", "crates/core"]
+members = ["crates/core", "crates/win32", "fuzz", "compat/chrono", "compat/spin_on"]
+default-members = [".", "crates/core", "crates/win32"]
 
 [workspace.package]
 edition = "2024"
@@ -21,6 +21,7 @@ authors = ["engels74"]
 license = "AGPL-3.0-or-later"
 
 [workspace.dependencies]
+bytemuck = "1.25"  # Plain data
 image = { version = "0.25", default-features = false, features = ["ico", "png"] }  # Icons
 parking_lot = "0.13"
 semver = "1.0"
@@ -119,6 +120,9 @@ opt-level = 3
 [profile.ci.package.easyhdr-core]
 opt-level = 3
 
+[profile.ci.package.easyhdr-win32]
+opt-level = 3
+
 [profile.dev]
 opt-level = 1       # Some optimization for dev builds
 debug = "line-tables-only"  # Faster dev builds, useful backtraces
@@ -131,6 +135,9 @@ debug = false       # Skip debug info for dependencies, faster incremental build
 opt-level = 0
 
 [profile.test.package.easyhdr-core]
+opt-level = 0
+
+[profile.test.package.easyhdr-win32]
 opt-level = 0
 
 [profile.profiling]

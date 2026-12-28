@@ -5,14 +5,7 @@ use super::process_records::{Layout, Process, parse};
 use crate::BoxError;
 use std::time::Duration;
 use tracing::{debug, info};
-use windows::Wdk::System::SystemInformation::{
-    NtQuerySystemInformation, SYSTEM_INFORMATION_CLASS, SystemProcessInformation,
-};
-use windows::Win32::Foundation::STATUS_INFO_LENGTH_MISMATCH;
-
-/// Not in the `windows` crate yet
-#[expect(non_upper_case_globals, reason = "Named like the constants of Windows")]
-const SystemBasicProcessInformation: SYSTEM_INFORMATION_CLASS = SYSTEM_INFORMATION_CLASS(252);
+use win32::{Listing, ProcessListKind as ListKind};
 
 /// How often to try again with a larger buffer. More processes may start between two attempts.
 const MAX_ATTEMPTS: usize = 5;
@@ -24,28 +17,10 @@ const MAX_BUFFER_SIZE: usize = 64 << 20;
 /// failure may be due to a lack of resources.
 const MAX_FAILURES: u32 = 3;
 
-/// The kind of list to ask Windows for
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ListKind {
-    /// Only names and IDs. Takes 0.04 ms, but needs Windows 11 build 26100.4770.
-    Basic,
-    /// Also resource usage and all threads. Takes 0.7 ms, and works on every Windows version.
-    Full,
-}
-
-impl ListKind {
-    fn class(self) -> SYSTEM_INFORMATION_CLASS {
-        match self {
-            Self::Basic => SystemBasicProcessInformation,
-            Self::Full => SystemProcessInformation,
-        }
-    }
-
-    fn layout(self) -> Layout {
-        match self {
-            Self::Basic => Layout::BASIC,
-            Self::Full => Layout::FULL,
-        }
+fn layout(kind: ListKind) -> Layout {
+    match kind {
+        ListKind::Basic => Layout::BASIC,
+        ListKind::Full => Layout::FULL,
     }
 }
 
@@ -111,7 +86,7 @@ impl ProcessSource for ProcessList {
 
         // `query` makes sure that the list is not longer than the buffer
         let list = &bytemuck::cast_slice(&self.buffer)[..length];
-        let processes = parse(list, list.as_ptr().addr(), kind.layout());
+        let processes = parse(list, list.as_ptr().addr(), layout(kind));
         self.preference.record(kind, &processes);
         processes
     }
@@ -126,29 +101,16 @@ impl ProcessSource for ProcessList {
 
 impl ProcessList {
     /// Fill the buffer with the list of processes, and return the length of the list in bytes.
-    #[expect(unsafe_code, reason = "Windows FFI for listing processes")]
     fn query(&mut self, kind: ListKind) -> Result<usize, BoxError> {
         for _ in 0..MAX_ATTEMPTS {
             let size = size_of_val(self.buffer.as_slice());
-            let mut length = 0;
-            // SAFETY: the buffer is writable for `size` bytes, and `length` is a live local
-            // variable.
-            let status = unsafe {
-                NtQuerySystemInformation(
-                    kind.class(),
-                    self.buffer.as_mut_ptr().cast(),
-                    u32::try_from(size).unwrap_or(u32::MAX),
-                    &raw mut length,
-                )
-            };
-            let length = length as usize;
-            if status != STATUS_INFO_LENGTH_MISMATCH {
-                status.ok()?;
-                if length > size {
+            let length = match win32::list_processes(kind, &mut self.buffer)? {
+                Listing::Written(length) if length > size => {
                     return Err("The list of processes is longer than the buffer".into());
                 }
-                return Ok(length);
-            }
+                Listing::Written(length) => return Ok(length),
+                Listing::DoesNotFit(length) => length,
+            };
 
             // Leave room for processes that start in the meantime
             let new_size = (length + length / 4).max(2 * size);
@@ -198,6 +160,7 @@ mod tests {
 
     /// Where Windows has no basic list, this checks the fallback instead.
     #[test]
+    #[cfg(windows)]
     fn own_process_is_listed() {
         let own_path = std::env::current_exe().unwrap();
         let own_name = own_path.file_stem().unwrap().to_str().unwrap();
@@ -223,6 +186,7 @@ mod tests {
 
     /// Other processes have other instance numbers, so they can tell reused PIDs apart.
     #[test]
+    #[cfg(windows)]
     fn instances_differ_between_processes() {
         for kind in [ListKind::Basic, ListKind::Full] {
             let mut list = list(kind);
