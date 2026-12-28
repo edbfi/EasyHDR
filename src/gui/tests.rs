@@ -1019,6 +1019,25 @@ fn an_update_that_waits_is_announced_while_the_window_is_hidden() {
 }
 
 #[test]
+fn a_notification_comes_back_when_it_is_true_again() {
+    let mut test = TestApp::new(vec![]);
+    hide(&mut test);
+    prefer(&test, |preferences| preferences.automatic_updates = false);
+    // Whatever goes wrong with an installation, but not with a download in the background
+    let problem = || failed(UpdateError::Corrupt(String::new()));
+    for _ in 0..2 {
+        test.update(downloading(10));
+        test.update(problem());
+        test.update(ready());
+        test.update(installing());
+        test.update(problem());
+        assert_eq!(platform::standing_notifications(), [Subject::Update]);
+    }
+    let once = ["Update ready", "Update failed"];
+    assert_eq!(announced(), [once, once].concat());
+}
+
+#[test]
 fn a_click_on_a_notification_does_the_same_as_in_the_window() {
     let mut test = TestApp::new(vec![]);
     let click = |test: &mut TestApp, button| {

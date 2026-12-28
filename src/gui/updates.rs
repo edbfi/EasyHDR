@@ -112,7 +112,7 @@ struct UpdateView {
     exit: Rc<Exit>,
     notifier: Rc<Notifier>,
     quiet: Rc<Quiet>,
-    /// The last notification: one is enough for each version
+    /// The last notification, for as long as it is true. One is enough.
     announced: RefCell<Option<Notification>>,
 }
 
@@ -121,6 +121,7 @@ impl UpdateView {
         let updates = window.global::<Updates>();
         // Only a check by the user shows that, and the window then has the answer
         let is_answer = updates.get_state() == UpdateState::Checking;
+        let was_installing = updates.get_state() == UpdateState::Installing;
         let set = |state, version: &str| {
             if updates.get_latest_version() != version && state != UpdateState::Downloading {
                 updates.set_percent(0);
@@ -128,6 +129,8 @@ impl UpdateView {
             if updates.get_state() != state || updates.get_latest_version() != version {
                 // A click on it would do something else than it says
                 self.notifier.take_back(Subject::Update);
+                // It may become true again
+                self.announced.take();
             }
             updates.set_latest_version(version.into());
             updates.set_state(state);
@@ -193,12 +196,14 @@ impl UpdateView {
                 if is_answer {
                     return;
                 }
+                let is_hidden = !window.window().is_visible();
                 match error {
                     UpdateError::NotWritable(_) => {
                         self.announce(Notification::update_to_download_by_hand(&version));
                     }
-                    UpdateError::DoesNotStart(_) | UpdateError::Replace(_)
-                        if !window.window().is_visible() =>
+                    // Others are only about a download, which is tried again
+                    _ if is_hidden
+                        && (was_installing || matches!(error, UpdateError::DoesNotStart(_))) =>
                     {
                         self.announce(Notification::update_failed(describe(&error, &version)));
                     }
