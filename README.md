@@ -67,7 +67,7 @@ During an update, there is a folder named `easyhdr.exe.update` next to `easyhdr.
 
 ## Notifications
 
-EasyHDR can tell you when HDR switches on or off, and about updates. Both can be switched off in the settings. The notifications make no sound, replace earlier ones about the same thing, and disappear when EasyHDR exits.
+EasyHDR can tell you when HDR switches on or off, and about updates. Both can be switched off in the settings. With both off, it does not tell you either whether an HDR display is connected. The notifications make no sound, replace earlier ones about the same thing, and disappear when EasyHDR exits.
 
 Windows only shows the name and the icon of an app that it knows. So EasyHDR writes these before its first notification, and nothing before that:
 

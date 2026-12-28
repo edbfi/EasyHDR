@@ -112,7 +112,7 @@ struct UpdateView {
     exit: Rc<Exit>,
     notifier: Rc<Notifier>,
     quiet: Rc<Quiet>,
-    /// The last notification, for as long as it is true. One is enough.
+    /// The last notification, unless it may be repeated
     announced: RefCell<Option<Notification>>,
 }
 
@@ -129,8 +129,10 @@ impl UpdateView {
             if updates.get_state() != state || updates.get_latest_version() != version {
                 // A click on it would do something else than it says
                 self.notifier.take_back(Subject::Update);
-                // It may become true again
-                self.announced.take();
+                // An offer may stand again, but a problem that repeats is no news
+                self.announced
+                    .borrow_mut()
+                    .take_if(|last| last.button.is_some());
             }
             updates.set_latest_version(version.into());
             updates.set_state(state);
@@ -179,6 +181,8 @@ impl UpdateView {
             }
             UpdateStatus::Installing { version } => {
                 set(UpdateState::Installing, &version.to_string());
+                // The window may have said so before the updater
+                self.notifier.take_back(Subject::Update);
                 self.exit.installation_began(window);
             }
             UpdateStatus::Installed => self.exit.installed(),

@@ -27,9 +27,9 @@ semver = "1.0"
 serde_json = "1.0"
 tempfile = "3.23"
 tracing = "0.1"
-winreg = "0.56"
 uuid = { version = "1.18", features = ["v4", "serde"] }
 windows = "0.101"
+winreg = "0.56"
 
 [patch.crates-io]
 # Remove when i-slint-core drops chrono (RUSTSEC-2026-0543). Cargo needs the

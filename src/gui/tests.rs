@@ -1035,6 +1035,15 @@ fn a_notification_comes_back_when_it_is_true_again() {
     }
     let once = ["Update ready", "Update failed"];
     assert_eq!(announced(), [once, once].concat());
+
+    // Nobody has asked for the next attempts, which fail in the same way
+    prefer(&test, |preferences| preferences.automatic_updates = true);
+    for _ in 0..3 {
+        test.update(ready());
+        test.update(installing());
+        test.update(problem());
+    }
+    assert_eq!(announced().len(), 4);
 }
 
 #[test]

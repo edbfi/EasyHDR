@@ -122,8 +122,12 @@ impl Notifier {
         // Borrowed only now, because Windows can pass on other messages in the meantime, such as
         // one that ends the app
         let mut shown = self.shown.borrow_mut();
-        shown.retain(|other| other.subject != toast.subject);
+        let replaced: Vec<_> = shown
+            .extract_if(.., |other| other.subject == toast.subject)
+            .collect();
         shown.push(toast);
+        drop(shown);
+        drop(replaced);
         Ok(())
     }
 
@@ -198,7 +202,7 @@ fn xml(notification: &Notification, picture: Option<&Path>) -> String {
 /// The names of apps can have any characters, even those that XML has no way to write.
 fn escape(text: &str) -> String {
     let mut escaped = String::with_capacity(text.len());
-    for character in text.chars().filter(|character| !character.is_control()) {
+    for character in text.chars().filter(|&character| is_in_xml(character)) {
         match character {
             '&' => escaped += "&amp;",
             '<' => escaped += "&lt;",
@@ -208,6 +212,10 @@ fn escape(text: &str) -> String {
         }
     }
     escaped
+}
+
+fn is_in_xml(character: char) -> bool {
+    !character.is_control() && !matches!(character, '\u{FFFE}' | '\u{FFFF}')
 }
 
 /// Only what has another meaning in a URL has to be replaced.
@@ -238,15 +246,26 @@ mod tests {
     #[test]
     fn notifications_are_valid_for_any_name_and_path() {
         let picture = Path::new(r"C:\Users\Æ & Ø #1\100 %\日本\sun.png");
-        for apps in ["", "Tom & Jerry's <\"Best\"> 100%", "a\u{0}b\u{1f}c"] {
+        for apps in [
+            "",
+            "Tom & Jerry's <\"Best\"> 100%",
+            "a\u{0}b\u{1f}c\u{FFFF}",
+        ] {
             let notification = Notification::hdr(true, apps);
             let xml = HSTRING::from(xml(&notification, Some(picture)));
             let document = XmlDocument::new().unwrap();
             document.LoadXml(&xml).unwrap();
             let shown = document.InnerText().unwrap().to_string_lossy();
-            let readable: String = apps.chars().filter(|c| !c.is_control()).collect();
+            let readable: String = apps
+                .chars()
+                .filter(|&character| is_in_xml(character))
+                .collect();
             assert_eq!(shown, format!("HDR on{readable}"));
         }
+        let document = XmlDocument::new().unwrap();
+        let with_button = xml(&Notification::update_ready("1.2.3"), None);
+        document.LoadXml(&HSTRING::from(with_button)).unwrap();
+
         assert_eq!(
             file_url(picture),
             "file:///C:/Users/Æ & Ø %231/100 %25/日本/sun.png"

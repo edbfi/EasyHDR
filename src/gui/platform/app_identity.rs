@@ -104,15 +104,16 @@ mod tests {
         impl Drop for TestKey {
             fn drop(&mut self) {
                 let keys = RegKey::predef(HKEY_CURRENT_USER).open_subkey(KEYS).unwrap();
-                keys.delete_subkey_all(ID).unwrap();
+                // It may not exist yet
+                let _ = keys.delete_subkey_all(ID);
             }
         }
 
         let dir = tempfile::tempdir().unwrap();
         let identity = AppIdentity::new(dir.path().join("notifications"));
 
-        identity.register_as(ID).unwrap();
         let _test_key = TestKey;
+        identity.register_as(ID).unwrap();
         let (key, _) = RegKey::predef(HKEY_CURRENT_USER)
             .create_subkey(format!(r"{KEYS}\{ID}"))
             .unwrap();
