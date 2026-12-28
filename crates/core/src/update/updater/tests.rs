@@ -170,7 +170,8 @@ fn name(status: &UpdateStatus) -> &'static str {
         UpdateStatus::Installing { .. } => "installing",
         UpdateStatus::Installed => "installed",
         UpdateStatus::Updated => "updated",
-        UpdateStatus::Failed { version: None, .. } => "check failed",
+        UpdateStatus::RolledBack { .. } => "rolled back",
+        UpdateStatus::CheckFailed { .. } => "check failed",
         UpdateStatus::Failed { error, .. } => match error {
             UpdateError::Corrupt(_) => "corrupt",
             UpdateError::DoesNotStart(_) => "does not start",
@@ -359,7 +360,7 @@ fn a_version_that_does_not_start_is_only_installed_again_by_a_click() {
 fn a_version_that_was_rolled_back_is_remembered() {
     let failed = "2.0.0".to_string();
     let mut test = Fixture::started(Start::RolledBack { failed });
-    assert_eq!(test.seen(), ["does not start"]);
+    assert_eq!(test.seen(), ["rolled back"]);
     assert_eq!(test.preferences().broken_update, "2.0.0");
     // What went wrong stays visible, but the user can try again
     assert_eq!(test.scheduled_check(), NOTHING);

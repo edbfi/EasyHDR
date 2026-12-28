@@ -787,7 +787,7 @@ fn installing() -> UpdateStatus {
 
 fn failed(error: UpdateError) -> UpdateStatus {
     UpdateStatus::Failed {
-        version: Some(version().to_string()),
+        version: version(),
         error,
     }
 }
@@ -983,7 +983,9 @@ fn notifications_only_tell_what_the_window_does_not() {
     test.update(ready());
     assert_eq!(announced().len(), 1);
     test.update(UpdateStatus::Updated);
-    test.update(failed(UpdateError::DoesNotStart(String::new())));
+    test.update(UpdateStatus::RolledBack {
+        failed: version().to_string(),
+    });
     assert_eq!(announced()[1..], ["Update installed", "Update failed"]);
 
     prefer(&test, |preferences| {
@@ -1106,10 +1108,7 @@ fn hdr_notifications_name_the_apps_and_are_gone_after_the_exit() {
 #[test]
 fn the_answer_to_an_update_check_is_gone_the_next_time() {
     let mut test = TestApp::new(vec![]);
-    let no_connection = || UpdateStatus::Failed {
-        version: None,
-        error: offline(),
-    };
+    let no_connection = || UpdateStatus::CheckFailed { error: offline() };
     for (answer, text) in [
         (UpdateStatus::UpToDate, "This is the latest version"),
         (

@@ -4,6 +4,7 @@ use super::download::Downloader;
 use super::error::UpdateError;
 use super::installation::Installation;
 use super::launch::Start;
+use super::messages::{Command, UpdateStatus};
 use super::probe::probe;
 use super::release::{Answer, Package, Release, ReleaseFeed};
 use super::schedule::{self, Schedule};
@@ -28,94 +29,6 @@ const CONFIRM_ATTEMPTS: u32 = 40;
 const RECONNECT_PAUSE: Duration = Duration::from_secs(2);
 /// Often enough for a smooth display
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(100);
-
-/// What the updater can be told to do
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Command {
-    /// Look for a new version now, and answer in any case
-    Check,
-    /// Download the version that was found, or look for one if there is none
-    Download,
-    /// Install the version that was downloaded
-    Install,
-    /// Whether an installation would disturb nobody now
-    SetQuiet(bool),
-    /// The user may want updates to install themselves now, or no longer
-    PreferencesChanged,
-    /// This version has started and works
-    ConfirmStart,
-}
-
-/// What the user can be told about updates
-#[derive(Debug)]
-pub enum UpdateStatus {
-    /// The version that was found has been withdrawn
-    Idle,
-    /// Looking for a new version, because the user wants to know
-    Checking,
-    /// There is no newer version
-    UpToDate,
-    /// There is a newer version, but its executable is not there yet
-    Announced {
-        /// The newer version
-        version: Version,
-    },
-    /// There is a newer version, which the user can download
-    Available {
-        /// The newer version
-        version: Version,
-    },
-    /// The newer version is on its way
-    Downloading {
-        /// The newer version
-        version: Version,
-        /// Number of bytes that are there
-        received: u64,
-        /// Number of bytes of the complete download
-        total: u64,
-    },
-    /// The newer version only has to be installed
-    Ready {
-        /// The newer version
-        version: Version,
-    },
-    /// The executable is being replaced
-    Installing {
-        /// The newer version
-        version: Version,
-    },
-    /// The newer version is in place. The process has to end, see [`super::hand_over`].
-    Installed,
-    /// This is the first start after an update
-    Updated,
-    /// That did not work
-    Failed {
-        /// The newer version, unless looking for one is what failed
-        version: Option<String>,
-        /// What went wrong
-        error: UpdateError,
-    },
-}
-
-/// Tells the updater what to do, from any thread
-#[derive(Debug, Clone)]
-pub struct UpdaterHandle {
-    commands: mpsc::Sender<Command>,
-}
-
-impl UpdaterHandle {
-    /// Create a handle for the updater that receives from the channel of `commands`.
-    pub fn new(commands: mpsc::Sender<Command>) -> Self {
-        Self { commands }
-    }
-
-    /// Never waits for the updater, which can be busy for a while.
-    pub fn send(&self, command: Command) {
-        if self.commands.send(command).is_err() {
-            debug!("The updater has finished, ignoring {command:?}");
-        }
-    }
-}
 
 /// An executable that only has to be installed
 #[derive(Clone, PartialEq, Eq)]
@@ -271,13 +184,10 @@ impl Updater {
                 }
             }
             Start::RolledBack { failed } => {
-                let version = failed.clone();
-                self.remember_broken(&version);
+                let failed = failed.clone();
+                self.remember_broken(&failed);
                 self.finish_update();
-                self.report(UpdateStatus::Failed {
-                    version: Some(version),
-                    error: UpdateError::DoesNotStart("the old version is back".to_string()),
-                });
+                self.report(UpdateStatus::RolledBack { failed });
             }
             Start::Updated => {}
         }
@@ -583,15 +493,12 @@ impl Updater {
                 UpdateStatus::Available { version }
             });
         }
-        self.report(UpdateStatus::Failed {
-            version: None,
-            error,
-        });
+        self.report(UpdateStatus::CheckFailed { error });
     }
 
     fn report_failure(&self, version: &Version, error: UpdateError) {
         self.report(UpdateStatus::Failed {
-            version: Some(version.to_string()),
+            version: version.clone(),
             error,
         });
     }
