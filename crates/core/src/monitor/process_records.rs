@@ -4,7 +4,7 @@
 //! the name of the process, which is stored in the same buffer. Neither is trusted: both only
 //! serve as offsets into the buffer that are checked before use.
 
-use crate::error::BoxError;
+use crate::BoxError;
 use std::mem::offset_of;
 
 /// A running process

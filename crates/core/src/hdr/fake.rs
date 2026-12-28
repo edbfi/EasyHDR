@@ -1,7 +1,6 @@
 //! Displays for tests of the code that depends on `Displays` or `HdrControl`.
 
-use super::{DisplayId, DisplayState, Displays, HdrControl};
-use crate::error::{EasyHdrError, Result};
+use super::{DisplayId, DisplayState, Displays, HdrControl, HdrError};
 use parking_lot::Mutex;
 use std::sync::Arc;
 
@@ -36,7 +35,7 @@ impl FakeHdr {
 }
 
 impl Displays for FakeHdr {
-    fn refresh(&mut self) -> Result<()> {
+    fn refresh(&mut self) -> Result<(), HdrError> {
         Ok(())
     }
 
@@ -59,7 +58,7 @@ impl Displays for FakeHdr {
 }
 
 impl HdrControl for FakeHdr {
-    fn set_hdr(&mut self, enable: bool) -> Result<()> {
+    fn set_hdr(&mut self, enable: bool) -> Result<(), HdrError> {
         let mut result = Ok(());
         for display in self.0.lock().iter_mut().filter(|d| !d.disconnected) {
             if display.failing || display.unreadable {
@@ -72,6 +71,6 @@ impl HdrControl for FakeHdr {
     }
 }
 
-fn rejected() -> EasyHdrError {
-    EasyHdrError::HdrControl("rejected".into())
+fn rejected() -> HdrError {
+    HdrError::Refused("rejected".into())
 }

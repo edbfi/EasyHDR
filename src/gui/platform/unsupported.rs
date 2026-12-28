@@ -1,16 +1,15 @@
 use super::InstalledStoreApp;
 use crate::MainWindow;
 use crate::gui::notifications::{Notification, Subject};
-use easyhdr::error::{EasyHdrError, Result};
-use slint::Color;
+use slint::{Color, PlatformError};
 use std::io;
 use std::path::PathBuf;
 
 pub struct TrayIcon;
 
 impl TrayIcon {
-    pub fn new(_window: &MainWindow) -> Result<Self> {
-        Err(EasyHdrError::Gui(unsupported().into()))
+    pub fn new(_window: &MainWindow) -> Result<Self, PlatformError> {
+        Err(unsupported().to_string().into())
     }
 
     pub fn show_status(&self, _hdr_enabled: bool, _status: &str) {}

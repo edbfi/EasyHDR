@@ -12,13 +12,16 @@
 //!
 //! The GUI works with the [`library::AppLibrary`]: the applications, their icons and the settings.
 //! It tells both the monitor and the controller which applications to watch.
+//!
+//! Every part has an error of its own, unless the one of the standard library or of Windows says it
+//! all. A message includes its cause, so that it can be shown and logged as it is. In return, the
+//! cause is not the `source` as well, or `anyhow` would print it twice.
 
 pub mod app_dirs;
 mod atomic_file;
 pub mod autostart;
 pub mod config;
 pub mod controller;
-pub mod error;
 mod failure_log;
 pub mod hdr;
 pub mod icons;
@@ -33,4 +36,5 @@ pub mod update;
 #[cfg(windows)]
 pub mod uwp;
 
-pub use error::{EasyHdrError, Result};
+/// Any cause of an error, for where nobody tells them apart. Made from a message with `.into()`.
+pub type BoxError = Box<dyn std::error::Error + Send + Sync>;

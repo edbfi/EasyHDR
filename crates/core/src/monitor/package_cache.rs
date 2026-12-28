@@ -1,7 +1,7 @@
 //! Remembers which package each process belongs to, so that a process is not opened for every scan.
 
 use super::process_records::Process;
-use crate::error::BoxError;
+use crate::BoxError;
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 use tracing::trace;

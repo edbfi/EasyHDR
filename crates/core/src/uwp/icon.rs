@@ -2,7 +2,7 @@
 //!
 //! Package directories are protected, so icons that cannot be read are normal.
 
-use crate::error::BoxError;
+use crate::BoxError;
 use crate::icons::Icon;
 use image::{RgbaImage, imageops};
 use tracing::debug;

@@ -226,6 +226,7 @@ fn hdr_displays(states: &[DisplayState]) -> Vec<DisplayId> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::hdr::HdrError;
     use crate::hdr::fake::FakeHdr;
 
     fn monitor(hdr: &FakeHdr) -> (HdrStateMonitor, mpsc::Receiver<HdrStateEvent>) {
@@ -368,7 +369,7 @@ mod tests {
     struct SlowDisplays(mpsc::Sender<(Instant, Instant)>);
 
     impl Displays for SlowDisplays {
-        fn refresh(&mut self) -> crate::Result<()> {
+        fn refresh(&mut self) -> Result<(), HdrError> {
             Ok(())
         }
 

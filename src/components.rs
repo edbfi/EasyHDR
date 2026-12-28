@@ -2,7 +2,6 @@
 
 use crate::gui::GuiController;
 use crate::startup_profiler::StartupProfiler;
-use anyhow::{Context, Result};
 use easyhdr::{
     app_dirs::AppDirs,
     config::ConfigStore,
@@ -14,6 +13,7 @@ use easyhdr::{
     update::{Installation, ReleaseFeed, Start, Updater, UpdaterHandle},
 };
 use semver::Version;
+use slint::PlatformError;
 use std::sync::{Arc, mpsc};
 use tracing::{debug, info, warn};
 
@@ -29,13 +29,12 @@ pub struct PendingUpdates {
 /// monitor.
 pub fn initialize_components(
     dirs: &AppDirs,
+    hdr: HdrController,
     config: ConfigStore,
     icons: IconStore,
     updates: PendingUpdates,
     profiler: &mut StartupProfiler,
-) -> Result<(ProcessMonitor, Arc<AppLibrary>, GuiController)> {
-    let hdr = HdrController::new().context("Failed to create HDR controller")?;
-    profiler.record_phase("HDR Controller Init");
+) -> Result<(ProcessMonitor, Arc<AppLibrary>, GuiController), PlatformError> {
     log_displays(&hdr.states());
 
     // Everything that the controller reacts to
@@ -56,8 +55,7 @@ pub fn initialize_components(
         controller,
         UpdaterHandle::new(command_sender),
         dirs,
-    )
-    .context("Failed to create GUI controller")?;
+    )?;
     profiler.record_phase("GUI Controller Init");
 
     AppController::new(Box::new(hdr), sinks.state).spawn(events);

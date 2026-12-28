@@ -1,6 +1,6 @@
 //! Tells which package a process belongs to.
 
-use crate::error::BoxError;
+use crate::BoxError;
 
 /// Package family name of a process, or `None` if it has no package identity.
 ///

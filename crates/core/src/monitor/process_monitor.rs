@@ -8,7 +8,7 @@ use super::package_identity::package_family_name;
 use super::process_list::ProcessList;
 use super::process_records::Process;
 use super::{AppIdentifier, WatchList, WatchedApps};
-use crate::error::BoxError;
+use crate::BoxError;
 use crate::failure_log::FailureLog;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};

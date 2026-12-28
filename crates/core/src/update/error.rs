@@ -1,6 +1,6 @@
 //! What can go wrong with an update.
 
-use crate::error::BoxError;
+use crate::BoxError;
 use std::io;
 use std::time::Duration;
 use thiserror::Error;

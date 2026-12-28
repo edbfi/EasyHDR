@@ -1,6 +1,6 @@
 //! Windows version detection, which decides the HDR API to use.
 
-use crate::error::Result;
+use super::HdrError;
 
 /// Windows versions that differ in how HDR is controlled
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -15,7 +15,7 @@ pub enum WindowsVersion {
 
 impl WindowsVersion {
     /// Detect the version of the running system.
-    pub fn detect() -> Result<Self> {
+    pub fn detect() -> Result<Self, HdrError> {
         build_number().map(Self::from_build_number)
     }
 
@@ -40,13 +40,12 @@ impl WindowsVersion {
 ///
 /// This is the real version, whereas `GetVersionExW` depends on the application manifest.
 #[cfg(windows)]
-pub fn build_number() -> Result<u32> {
-    use windows::Win32::Foundation::E_FAIL;
-    use windows::core::Error;
-
+pub fn build_number() -> Result<u32, HdrError> {
     match windows_version::OsVersion::current().build {
         // What remains if Windows fails to fill in the version
-        0 => Err(Error::new(E_FAIL, "Windows did not report its version").into()),
+        0 => Err(HdrError::Refused(
+            "Windows did not report its version".into(),
+        )),
         build => Ok(build),
     }
 }
@@ -54,7 +53,7 @@ pub fn build_number() -> Result<u32> {
 /// Pretends to be Windows 11 23H2, so that code depending on the version can be tested.
 #[cfg(not(windows))]
 #[expect(clippy::unnecessary_wraps, reason = "Fails on Windows")]
-pub fn build_number() -> Result<u32> {
+pub fn build_number() -> Result<u32, HdrError> {
     Ok(22631)
 }
 

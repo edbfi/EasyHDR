@@ -4,9 +4,8 @@ use super::InstalledStoreApp;
 use crate::MainWindow;
 use crate::gui::notifications::{Notification, Subject};
 use anyhow::Context;
-use easyhdr::error::Result;
 use easyhdr::icons::Icon;
-use slint::Color;
+use slint::{Color, PlatformError};
 use std::cell::RefCell;
 use std::io;
 use std::path::PathBuf;
@@ -102,7 +101,7 @@ impl TrayIcon {
         clippy::unnecessary_wraps,
         reason = "creating a real tray icon can fail"
     )]
-    pub fn new(_window: &MainWindow) -> Result<Self> {
+    pub fn new(_window: &MainWindow) -> Result<Self, PlatformError> {
         Ok(Self)
     }
 

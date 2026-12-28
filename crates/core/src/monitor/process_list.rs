@@ -2,7 +2,7 @@
 
 use super::process_monitor::ProcessSource;
 use super::process_records::{Layout, Process, parse};
-use crate::error::BoxError;
+use crate::BoxError;
 use std::time::Duration;
 use tracing::{debug, info};
 use windows::Wdk::System::SystemInformation::{

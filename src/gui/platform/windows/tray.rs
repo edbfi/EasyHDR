@@ -1,9 +1,8 @@
 //! System tray icon, showing the HDR state and giving access to the main window
 
 use crate::MainWindow;
-use easyhdr::error::{EasyHdrError, Result};
 use image::ImageFormat;
-use slint::{ComponentHandle, Weak};
+use slint::{ComponentHandle, PlatformError, Weak};
 use std::cell::RefCell;
 use std::fmt::Display;
 use std::sync::Arc;
@@ -43,7 +42,7 @@ pub struct TrayIcon {
 }
 
 impl TrayIcon {
-    pub fn new(window: &MainWindow) -> Result<Self> {
+    pub fn new(window: &MainWindow) -> Result<Self, PlatformError> {
         let open_item = MenuItem::new("Open", true, None);
         let status_item = MenuItem::new("HDR is off", false, None);
         let exit_item = MenuItem::new("Exit", true, None);
@@ -148,7 +147,7 @@ fn fit(mut tooltip: String) -> String {
     tooltip
 }
 
-fn load_icon(hdr_enabled: bool) -> Result<Icon> {
+fn load_icon(hdr_enabled: bool) -> Result<Icon, PlatformError> {
     let artwork = artwork_for(small_icon_size());
     let png = if hdr_enabled { artwork.on } else { artwork.off };
     let image = image::load_from_memory_with_format(png, ImageFormat::Png)
@@ -174,8 +173,8 @@ fn small_icon_size() -> i32 {
     unsafe { GetSystemMetrics(SM_CXSMICON) }
 }
 
-fn tray_error<E: Display>(action: &str) -> impl FnOnce(E) -> EasyHdrError {
-    move |e| EasyHdrError::Gui(format!("Failed to {action}: {e}").into())
+fn tray_error<E: Display>(action: &str) -> impl FnOnce(E) -> PlatformError {
+    move |e| format!("Failed to {action}: {e}").into()
 }
 
 #[cfg(test)]

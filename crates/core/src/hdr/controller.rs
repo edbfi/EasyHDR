@@ -2,8 +2,7 @@
 
 use super::display::on_or_off;
 use super::display_config;
-use super::{DisplayId, DisplayState, Displays, HdrControl, WindowsVersion};
-use crate::error::{EasyHdrError, Result};
+use super::{DisplayId, DisplayState, Displays, HdrControl, HdrError, WindowsVersion};
 use std::time::Duration;
 use tracing::{debug, info, trace, warn};
 
@@ -22,7 +21,7 @@ pub struct HdrController {
 
 impl HdrController {
     /// Create a controller and enumerate the displays.
-    pub fn new() -> Result<Self> {
+    pub fn new() -> Result<Self, HdrError> {
         let mut controller = Self {
             windows_version: WindowsVersion::detect()?,
             displays: Vec::new(),
@@ -36,7 +35,7 @@ impl HdrController {
     }
 
     /// Read whether HDR is on for one display.
-    fn is_hdr_enabled(&self, id: DisplayId) -> Result<bool> {
+    fn is_hdr_enabled(&self, id: DisplayId) -> Result<bool, HdrError> {
         display_config::hdr_status(self.windows_version, id).map(|status| status.enabled)
     }
 
@@ -70,7 +69,7 @@ impl HdrController {
         )
     }
 
-    fn switch(&self, id: DisplayId, enable: bool) -> Result<()> {
+    fn switch(&self, id: DisplayId, enable: bool) -> Result<(), HdrError> {
         display_config::set_hdr(self.windows_version, id, enable)?;
         std::thread::sleep(SWITCH_SETTLE_TIME);
         Ok(())
@@ -78,7 +77,7 @@ impl HdrController {
 }
 
 impl Displays for HdrController {
-    fn refresh(&mut self) -> Result<()> {
+    fn refresh(&mut self) -> Result<(), HdrError> {
         self.displays = display_config::active_displays()?
             .into_iter()
             .enumerate()
@@ -115,7 +114,7 @@ impl Displays for HdrController {
 }
 
 impl HdrControl for HdrController {
-    fn set_hdr(&mut self, enable: bool) -> Result<()> {
+    fn set_hdr(&mut self, enable: bool) -> Result<(), HdrError> {
         let state = on_or_off(enable);
         // Try every display, even if one of them fails
         let results = self
@@ -138,9 +137,9 @@ fn display_name(id: DisplayId, index: usize) -> String {
 }
 
 /// Combine the results of switching each display, as described at [`HdrControl::set_hdr`].
-fn overall_result(results: Vec<Result<()>>) -> Result<()> {
+fn overall_result(results: Vec<Result<(), HdrError>>) -> Result<(), HdrError> {
     if results.is_empty() {
-        return Err(EasyHdrError::HdrNotSupported);
+        return Err(HdrError::NotSupported);
     }
     results.into_iter().collect()
 }
@@ -152,7 +151,7 @@ mod tests {
 
     #[test]
     fn switching_fails_if_any_display_rejects_it() {
-        let rejected = || EasyHdrError::HdrControl("rejected".into());
+        let rejected = || HdrError::Refused("rejected".into());
 
         assert!(overall_result(vec![Ok(()), Ok(())]).is_ok());
         assert!(overall_result(vec![Ok(()), Err(rejected())]).is_err());
@@ -161,10 +160,7 @@ mod tests {
 
     #[test]
     fn switching_without_hdr_displays_is_not_supported() {
-        assert_matches!(
-            overall_result(Vec::new()),
-            Err(EasyHdrError::HdrNotSupported)
-        );
+        assert_matches!(overall_result(Vec::new()), Err(HdrError::NotSupported));
     }
 
     /// Tests that use the real displays of the machine

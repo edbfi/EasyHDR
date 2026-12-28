@@ -2,7 +2,7 @@
 
 use super::process_monitor::ProcessSource;
 use super::process_records::Process;
-use crate::error::BoxError;
+use crate::BoxError;
 use std::time::Duration;
 
 #[derive(Default)]

@@ -8,7 +8,7 @@
 use super::package_cache::PackageCache;
 use super::process_records::{ImageName, Process};
 use super::{AppIdentifier, ProcessEvent, WatchedApps};
-use crate::error::BoxError;
+use crate::BoxError;
 use std::collections::HashSet;
 use std::time::Instant;
 use tracing::trace;
