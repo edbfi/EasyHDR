@@ -97,7 +97,7 @@ jobs:
       - *prepare
       - *restore
       - *toolchain
-      - uses: taiki-e/install-action@fa9a24974447b01f323a039fb99616ba813a2037 # v2.91.10
+      - uses: taiki-e/install-action@b36b4e6350e00acc48a8ae693c5e5a637a0b4786 # v2.91.11
         with: { tool: cargo-nextest, fallback: none }
       # Some runner VMs start without HKCU\...\CurrentVersion\Run, which every Windows profile
       # normally has; the autostart test opens it rather than create it.
@@ -131,7 +131,7 @@ jobs:
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with: { cache-bin: false, save-if: "${{ github.ref == 'refs/heads/main' }}" }
-      - uses: taiki-e/install-action@fa9a24974447b01f323a039fb99616ba813a2037 # v2.91.10
+      - uses: taiki-e/install-action@b36b4e6350e00acc48a8ae693c5e5a637a0b4786 # v2.91.11
         with: { tool: cargo-deny, fallback: none }
       # --workspace: without it cargo-deny roots the graph at easyhdr alone and skips fuzz/.
       # Advisories run off-PR (audit job): a new RustSec advisory must not turn unrelated PRs red.
@@ -181,6 +181,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
       - run: rustup toolchain install
-      - uses: taiki-e/install-action@fa9a24974447b01f323a039fb99616ba813a2037 # v2.91.10
+      - uses: taiki-e/install-action@b36b4e6350e00acc48a8ae693c5e5a637a0b4786 # v2.91.11
         with: { tool: cargo-deny, fallback: none }
       - run: cargo deny --locked --workspace check advisories
