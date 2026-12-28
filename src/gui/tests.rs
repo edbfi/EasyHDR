@@ -1064,6 +1064,8 @@ fn a_click_on_a_notification_does_the_same_as_in_the_window() {
     assert_eq!(platform::standing_notifications(), []);
     test.update(ready());
     click(&mut test, Some(Button::Restart));
+    test.update(installing());
+    assert_eq!(platform::standing_notifications(), []);
     assert_eq!(test.commands(), [Command::Download, Command::Install]);
     click(&mut test, Some(Button::OpenDownloadPage));
     assert_eq!(platform::opened_urls().len(), 1);
