@@ -6,7 +6,6 @@
 mod app_tracker;
 mod hdr_state_monitor;
 mod package_cache;
-mod package_identity;
 mod process_list;
 mod process_monitor;
 #[doc(hidden)] // Public for the fuzz target

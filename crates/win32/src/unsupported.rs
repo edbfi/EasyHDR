@@ -72,19 +72,9 @@ pub fn without_error_dialogs<T>(start: impl FnOnce() -> T) -> T {
     start()
 }
 
-/// Does not exist
-pub enum Process {}
-
-impl Process {
-    /// Always fails.
-    pub fn open(_pid: u32) -> Result<Self> {
-        unsupported()
-    }
-
-    /// Cannot be called.
-    pub fn package_family_name(&self) -> Result<Option<String>> {
-        match *self {}
-    }
+/// Always fails.
+pub fn package_family_name(_pid: u32) -> Result<Option<String>> {
+    unsupported()
 }
 
 /// Does not exist

@@ -51,45 +51,39 @@ pub fn list_processes(kind: ProcessListKind, buffer: &mut [u64]) -> Result<Listi
     Ok(Listing::Written(length))
 }
 
-/// An open process
-pub struct Process(OwnedHandle);
+/// Package family name of a process, or `None` if it has no package identity.
+///
+/// Fails for protected processes and for processes that have exited. That says nothing about the
+/// package.
+pub fn package_family_name(pid: u32) -> Result<Option<String>> {
+    // SAFETY: `OpenProcess` takes no pointers. If it succeeds, the handle is valid, and nothing else
+    // owns it.
+    let process = unsafe {
+        OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
+            .map(|process| OwnedHandle::from_raw_handle(process.0))
+    }?;
 
-impl Process {
-    /// Open a process to ask for its package. Fails for protected processes and for processes that
-    /// have exited.
-    pub fn open(pid: u32) -> Result<Self> {
-        // SAFETY: `OpenProcess` takes no pointers. If it succeeds, the handle is valid, and nothing
-        // else owns it.
-        unsafe {
-            OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
-                .map(|process| Self(OwnedHandle::from_raw_handle(process.0)))
-        }
+    // One more for the null terminator
+    let mut name = [0; PACKAGE_FAMILY_NAME_MAX_LENGTH as usize + 1];
+    let mut length = PACKAGE_FAMILY_NAME_MAX_LENGTH + 1;
+    // SAFETY: the handle is open, and `name` has room for `length` units.
+    let result = unsafe {
+        GetPackageFamilyName(
+            HANDLE(process.as_raw_handle()),
+            &raw mut length,
+            Some(PWSTR(name.as_mut_ptr())),
+        )
+    };
+    if result == APPMODEL_ERROR_NO_PACKAGE {
+        return Ok(None);
     }
+    result.ok()?;
 
-    /// Family name of its package, or `None` if it has no package identity
-    pub fn package_family_name(&self) -> Result<Option<String>> {
-        // One more for the null terminator
-        let mut name = [0; PACKAGE_FAMILY_NAME_MAX_LENGTH as usize + 1];
-        let mut length = PACKAGE_FAMILY_NAME_MAX_LENGTH + 1;
-        // SAFETY: the handle is open, and `name` has room for `length` units.
-        let result = unsafe {
-            GetPackageFamilyName(
-                HANDLE(self.0.as_raw_handle()),
-                &raw mut length,
-                Some(PWSTR(name.as_mut_ptr())),
-            )
-        };
-        if result == APPMODEL_ERROR_NO_PACKAGE {
-            return Ok(None);
-        }
-        result.ok()?;
-
-        let name = name.split(|&unit| unit == 0).next().unwrap_or_default();
-        Ok(Some(String::from_utf16(name)?))
-    }
+    let name = name.split(|&unit| unit == 0).next().unwrap_or_default();
+    Ok(Some(String::from_utf16(name)?))
 }
 
-/// Number of handles that this process has open
+/// Number of handles that this process has open. Only for tests that look for leaks.
 pub fn own_handle_count() -> Result<u32> {
     let mut count = 0;
     // SAFETY: the pseudo handle is always valid, and `count` is a live local variable.
@@ -111,4 +105,16 @@ pub fn without_error_dialogs<T>(start: impl FnOnce() -> T) -> T {
         unsafe { SetErrorMode(previous) };
     });
     start()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_process_without_a_package_is_not_an_error() {
+        assert_eq!(package_family_name(std::process::id()), Ok(None));
+        // The idle process cannot be opened
+        assert!(package_family_name(0).is_err());
+    }
 }

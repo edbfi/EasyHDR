@@ -4,7 +4,6 @@
 //! several times a second.
 
 use super::app_tracker::AppTracker;
-use super::package_identity::package_family_name;
 use super::process_list::ProcessList;
 use super::process_records::Process;
 use super::{AppIdentifier, WatchList, WatchedApps};
@@ -122,7 +121,9 @@ impl ProcessMonitor {
         let processes = self.source.scan()?;
         let events = self
             .tracker
-            .update(watched, &processes, Instant::now(), package_family_name);
+            .update(watched, &processes, Instant::now(), |pid| {
+                Ok(win32::package_family_name(pid)?)
+            });
         for event in events {
             (self.on_report)(ProcessReport {
                 event,

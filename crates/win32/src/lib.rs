@@ -26,7 +26,9 @@ cfg_select! {
             set_hdr_state, target_name,
         };
         pub use named_mutex::NamedMutex;
-        pub use process::{Process, list_processes, own_handle_count, without_error_dialogs};
+        pub use process::{
+            list_processes, own_handle_count, package_family_name, without_error_dialogs,
+        };
         pub use version_info::VersionInfo;
         pub use window::{Window, small_icon_width};
         pub use windows::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_INSUFFICIENT_BUFFER};
