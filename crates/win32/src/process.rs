@@ -1,6 +1,7 @@
 //! Processes: this one, and what others are running.
 
 use crate::{Listing, ProcessListKind, Result};
+use std::mem::DropGuard;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use windows::Wdk::System::SystemInformation::{
     NtQuerySystemInformation, SYSTEM_INFORMATION_CLASS, SystemProcessInformation,
@@ -98,11 +99,16 @@ pub fn own_handle_count() -> Result<u32> {
 
 /// Call `start`, which starts a program. If that cannot run, Windows does not tell the user about it
 /// and wait for an answer: a new process inherits whether that is wanted.
+///
+/// The setting belongs to the whole process, so calls at the same time get in each other's way: it
+/// can end up as the other one had changed it.
 pub fn without_error_dialogs<T>(start: impl FnOnce() -> T) -> T {
     // SAFETY: the call takes no pointers and has no preconditions.
     let previous = unsafe { SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX) };
-    let result = start();
-    // SAFETY: as above.
-    unsafe { SetErrorMode(previous) };
-    result
+    // Also if `start` panics
+    let _restore = DropGuard::new(previous, |previous| {
+        // SAFETY: as above.
+        unsafe { SetErrorMode(previous) };
+    });
+    start()
 }
