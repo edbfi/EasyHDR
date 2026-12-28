@@ -231,13 +231,15 @@ fn initialize_components(
     hdr_state_monitor.start();
     Updater::new(
         updates.version,
-        Arc::clone(&library),
+        Arc::<AppLibrary>::clone(&library),
         updates.feed,
         updates.installation,
-        updates.start,
+        // Windows hides the displays from a session that is not in front, for example after the
+        // user has switched to another one
+        || HdrController::new().is_ok(),
         sinks.update_status,
     )
-    .spawn(commands);
+    .spawn(updates.start, commands);
 
     Ok((process_monitor, library, gui_controller))
 }

@@ -4,6 +4,8 @@ use crate::config::{AppConfig, ConfigStore, MonitoredApp, UserPreferences, Windo
 use crate::error::Result;
 use crate::icons::{Icon, IconStore};
 use crate::monitor::WatchList;
+use crate::update::{Memory, UpdateSettings};
+use semver::Version;
 use std::sync::Arc;
 use tracing::{info, warn};
 use uuid::Uuid;
@@ -109,6 +111,36 @@ impl AppLibrary {
     fn watch_apps(&self) {
         self.config
             .read(|config| self.watch_list.set_apps(&config.monitored_apps));
+    }
+}
+
+/// The file has a place for each part of the updater's memory, between the preferences. Versions
+/// are strings there, which are empty if there is none.
+impl UpdateSettings for AppLibrary {
+    fn is_automatic(&self) -> bool {
+        self.read(|config| config.preferences.automatic_updates)
+    }
+
+    fn memory(&self) -> Memory {
+        self.read(|config| {
+            let preferences = &config.preferences;
+            Memory {
+                last_check: preferences.last_update_check_time,
+                latest_version: preferences.cached_latest_version.parse().ok(),
+                no_check_before: preferences.no_update_check_before,
+                broken_version: preferences.broken_update.parse().ok(),
+            }
+        })
+    }
+
+    fn remember(&self, memory: &Memory) -> Result<()> {
+        let text = |version: &Option<Version>| version.as_ref().map_or_default(Version::to_string);
+        self.update_preferences(|preferences| {
+            preferences.last_update_check_time = memory.last_check;
+            preferences.cached_latest_version = text(&memory.latest_version);
+            preferences.no_update_check_before = memory.no_check_before;
+            preferences.broken_update = text(&memory.broken_version);
+        })
     }
 }
 
@@ -223,6 +255,31 @@ mod tests {
         assert!(test.library.set_app_enabled(id, false).is_err());
         assert!(!test.library.app(id).unwrap().is_enabled());
         assert_eq!(test.watched(), HashSet::new());
+    }
+
+    #[test]
+    fn the_memory_of_the_updater_lasts_and_leaves_the_preferences_alone() {
+        let test = Fixture::new(vec![]);
+        assert_eq!(test.library.memory(), Memory::default());
+        let memory = Memory {
+            last_check: 1,
+            latest_version: Some(Version::new(2, 0, 1)),
+            no_check_before: 3,
+            broken_version: Some(Version::new(2, 0, 0)),
+        };
+        test.library.remember(&memory).unwrap();
+        assert_eq!(test.library.memory(), memory);
+
+        let expected = UserPreferences {
+            last_update_check_time: 1,
+            cached_latest_version: "2.0.1".to_string(),
+            no_update_check_before: 3,
+            broken_update: "2.0.0".to_string(),
+            ..UserPreferences::default()
+        };
+        assert_eq!(test.saved().preferences, expected);
+        test.library.remember(&Memory::default()).unwrap();
+        assert_eq!(test.saved().preferences, UserPreferences::default());
     }
 
     #[test]
