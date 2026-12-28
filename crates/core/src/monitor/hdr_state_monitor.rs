@@ -18,7 +18,7 @@ use crate::hdr::{DisplayId, DisplayState, HdrControl};
 use std::sync::mpsc;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
-use tracing::{debug, warn};
+use tracing::{debug, info, warn};
 
 /// Number of rechecks after an announcement, 500 ms apart
 const MAX_RECHECKS: u32 = 10;
@@ -155,6 +155,9 @@ impl HdrStateMonitor {
                 warn!("Failed to enumerate displays: {e}");
             }
             return None;
+        }
+        if failed_before {
+            info!("The displays can be enumerated again");
         }
         self.last_refresh = Some(now);
 

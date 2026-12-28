@@ -4,7 +4,7 @@ use super::{SharedLibrary, not_saved, platform, with_window};
 use crate::{IconReload, MainWindow, PreferenceValues, Preferences, UpdateState, Updates};
 use easyhdr::config::UserPreferences;
 use slint::ComponentHandle;
-use tracing::{info, warn};
+use tracing::{debug, info, warn};
 
 pub(super) fn connect(window: &MainWindow, library: &SharedLibrary) {
     let preferences = window.global::<Preferences>();
@@ -55,7 +55,8 @@ fn apply(window: &MainWindow, library: &SharedLibrary) {
         return;
     }
 
-    info!("Saving settings: {values:?}");
+    info!("Saving the settings");
+    debug!("New settings: {values:?}");
     if let Err(e) = library.update_preferences(|preferences| store(&values, preferences)) {
         warn!("Failed to save settings: {e}");
         // Windows would remember this one, unlike EasyHDR, so take it back

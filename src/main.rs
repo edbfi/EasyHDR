@@ -48,11 +48,14 @@ fn main() -> Result<()> {
 
     // Before anything else that a second instance could interfere with, such as the log
     let _single_instance_guard = utils::SingleInstanceGuard::new().unwrap_or_else(|e| {
-        show_error_and_exit(&format!(
-            "{e}.\n\n\
-             Please close the existing instance before starting a new one.\n\n\
-             Check the system tray for the EasyHDR icon."
-        ))
+        show_error_and_exit(&match e {
+            EasyHdrError::AlreadyRunning => format!(
+                "{e}.\n\n\
+                 Please close the existing instance before starting a new one.\n\n\
+                 Check the system tray for the EasyHDR icon."
+            ),
+            _ => format!("Failed to start EasyHDR:\n\n{}", e.startup_advice()),
+        })
     });
 
     let dirs = AppDirs::of_user();

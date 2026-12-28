@@ -67,10 +67,18 @@ impl RotatingFile {
             fs::copy(&current, &full)?;
             File::create(&current)?;
         }
-        // One that another program holds on to leaves a gap, and those behind it have to stay
-        let gap = (1..MAX_OLD_LOGS).find(|&age| !self.old_path(age).exists());
-        for age in (0..gap.unwrap_or(MAX_OLD_LOGS)).rev() {
-            let _ = fs::rename(self.old_path(age), self.old_path(age + 1));
+        // Each one takes the place of the next older one. A log that another program holds stays
+        // where it is, and the others move past it, so that only the oldest gets lost.
+        let mut free = None;
+        for age in (0..=MAX_OLD_LOGS).rev() {
+            let log = self.old_path(age);
+            let moved = match free {
+                Some(free) => fs::rename(&log, self.old_path(free)),
+                None => fs::remove_file(&log),
+            };
+            if moved.is_ok() || !log.exists() {
+                free = Some(age);
+            }
         }
         self.open()
     }
@@ -180,25 +188,56 @@ mod tests {
         assert_eq!(read(dir.path(), "app.log"), "line 003\nline 004\n");
     }
 
-    /// As some editors and `Get-Content -Wait` do
+    /// Open a log so that it cannot be renamed, as some editors and `Get-Content -Wait` do
+    #[cfg(windows)]
+    fn hold(directory: &Path, name: &str) -> File {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_SHARE_READ_WRITE: u32 = 3;
+        OpenOptions::new()
+            .read(true)
+            .share_mode(FILE_SHARE_READ_WRITE)
+            .open(directory.join(name))
+            .unwrap()
+    }
+
     #[test]
     #[cfg(windows)]
     fn a_log_that_cannot_be_renamed_is_copied() {
-        use std::os::windows::fs::OpenOptionsExt;
-        const FILE_SHARE_READ_WRITE: u32 = 3;
-
         let dir = tempfile::tempdir().unwrap();
         let mut log = small_log(dir.path());
         write_line(&mut log, 1).unwrap();
         write_line(&mut log, 2).unwrap();
-        let _reader = OpenOptions::new()
-            .read(true)
-            .share_mode(FILE_SHARE_READ_WRITE)
-            .open(dir.path().join("app.log"))
-            .unwrap();
+        let _reader = hold(dir.path(), "app.log");
         write_line(&mut log, 3).unwrap();
 
         assert_eq!(read(dir.path(), "app.log.1"), "line 001\nline 002\n");
         assert_eq!(read(dir.path(), "app.log"), "line 003\n");
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn an_old_log_that_is_held_costs_none_of_the_newer_ones() {
+        for held in 1..=MAX_OLD_LOGS {
+            let dir = tempfile::tempdir().unwrap();
+            let mut log = small_log(dir.path());
+            for number in 1..=25 {
+                write_line(&mut log, number).unwrap();
+            }
+            let _reader = hold(dir.path(), &format!("app.log.{held}"));
+            // Three rotations, with two lines in each log
+            for number in 26..=31 {
+                write_line(&mut log, number).unwrap();
+            }
+
+            let logs: String = fs::read_dir(dir.path())
+                .unwrap()
+                .map(|log| fs::read_to_string(log.unwrap().path()).unwrap())
+                .collect();
+            for number in 15..=31 {
+                let line = format!("line {number:03}\n");
+                assert_eq!(logs.matches(&line).count(), 1, "{line} with {held} held");
+            }
+            assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 10);
+        }
     }
 }

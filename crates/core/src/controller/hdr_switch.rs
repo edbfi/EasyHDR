@@ -235,10 +235,12 @@ impl HdrSwitch {
     pub fn refresh_displays(&mut self) {
         let result = self.hdr.refresh();
         let failed_before = std::mem::replace(&mut self.refresh_failing, result.is_err());
-        if let Err(e) = result
-            && !failed_before
-        {
-            warn!("Failed to refresh displays, using the last known ones: {e}");
+        match result {
+            Err(e) if !failed_before => {
+                warn!("Failed to refresh displays, using the last known ones: {e}");
+            }
+            Ok(()) if failed_before => info!("The displays can be refreshed again"),
+            _ => {}
         }
     }
 }
