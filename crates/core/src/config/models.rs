@@ -1,10 +1,8 @@
 //! Configuration data models, as stored in `config.json`.
 
-use crate::error::{EasyHdrError, Result};
-use crate::utils::extract_display_name_from_exe;
 use serde::{Deserialize, Deserializer, Serialize};
 use std::fmt;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use tracing::warn;
 use uuid::Uuid;
 
@@ -77,38 +75,6 @@ impl fmt::Display for MonitoredApp {
     }
 }
 
-impl Win32App {
-    /// Create an enabled entry for an executable, named after its version information.
-    pub fn from_exe_path(exe_path: impl Into<PathBuf>) -> Result<Self> {
-        let exe_path = exe_path.into();
-        let invalid = |problem: &str| {
-            EasyHdrError::InvalidProgram(format!("{problem}: {}", exe_path.display()))
-        };
-
-        if !exe_path.exists() {
-            return Err(invalid("Executable path does not exist"));
-        }
-        if !exe_path.is_file() {
-            return Err(invalid("Path is not a file"));
-        }
-        let process_name = process_name(&exe_path)
-            .ok_or_else(|| invalid("Failed to extract filename from path"))?;
-
-        Ok(Self {
-            id: Uuid::new_v4(),
-            display_name: extract_display_name_from_exe(&exe_path),
-            process_name,
-            enabled: true,
-            exe_path,
-        })
-    }
-}
-
-/// Name of the processes that run an executable: its file name in lowercase, without extension.
-pub fn process_name(exe_path: &Path) -> Option<String> {
-    Some(exe_path.file_stem()?.to_str()?.to_lowercase())
-}
-
 impl UwpApp {
     /// Create an enabled entry for an application in a package.
     pub fn new(
@@ -178,7 +144,7 @@ pub struct AppConfig {
 /// Skip the entries that cannot be read instead of rejecting the whole file.
 fn readable_apps<'de, D: Deserializer<'de>>(
     deserializer: D,
-) -> std::result::Result<Vec<MonitoredApp>, D::Error> {
+) -> Result<Vec<MonitoredApp>, D::Error> {
     let entries = Vec::<serde_json::Value>::deserialize(deserializer)?;
     let apps = entries.iter().filter_map(|entry| {
         MonitoredApp::deserialize(entry)
@@ -369,30 +335,6 @@ mod tests {
     fn default_config() {
         let json = r#"{"monitored_apps":[],"preferences":{"auto_start":false,"monitoring_interval_ms":1000,"show_tray_notifications":true,"show_update_notifications":true,"auto_open_release_page":false,"minimize_to_tray_on_minimize":true,"minimize_to_tray_on_close":false,"start_minimized_to_tray":false,"last_update_check_time":0,"cached_latest_version":"","automatic_updates":true,"no_update_check_before":0,"broken_update":""},"window_state":{"x":100,"y":100,"width":660,"height":660}}"#;
         assert_eq!(serde_json::to_string(&AppConfig::default()).unwrap(), json);
-    }
-
-    #[test]
-    fn from_exe_path_rejects_missing_files_and_directories() {
-        let missing = Win32App::from_exe_path("C:\\NonExistent\\app.exe").unwrap_err();
-        assert!(missing.to_string().contains("does not exist"));
-
-        let dir = tempfile::tempdir().unwrap();
-        let directory = Win32App::from_exe_path(dir.path()).unwrap_err();
-        assert!(directory.to_string().contains("not a file"));
-    }
-
-    #[test]
-    fn from_exe_path_names_the_process_after_the_file() {
-        let dir = tempfile::tempdir().unwrap();
-        let exe_path = dir.path().join("My Game.EXE");
-        std::fs::write(&exe_path, "").unwrap();
-
-        let app = Win32App::from_exe_path(&exe_path).unwrap();
-        assert_eq!(app.process_name, "my game");
-        assert_eq!(app.display_name, "My Game");
-        assert_eq!(app.exe_path, exe_path);
-        assert!(app.enabled);
-        assert_ne!(app.id, Win32App::from_exe_path(&exe_path).unwrap().id);
     }
 
     fn monitored_app() -> impl Strategy<Value = MonitoredApp> {

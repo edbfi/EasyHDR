@@ -1,25 +1,16 @@
-//! Display names from the version information of executables.
+//! The description in the version information of an executable.
 
 use std::path::Path;
 
-/// `FileDescription` of an executable, or its file name without extension.
-pub fn extract_display_name_from_exe(path: &Path) -> String {
-    file_description(path).unwrap_or_else(|| {
-        path.file_stem()
-            .and_then(|stem| stem.to_str())
-            .unwrap_or("Unknown Application")
-            .to_string()
-    })
-}
-
 #[cfg(not(windows))]
-fn file_description(_path: &Path) -> Option<String> {
+pub(super) fn file_description(_path: &Path) -> Option<String> {
     None
 }
 
+/// `FileDescription` of an executable, in English if there is a choice
 #[cfg(windows)]
 #[expect(unsafe_code, reason = "Windows FFI for version info extraction")]
-fn file_description(path: &Path) -> Option<String> {
+pub(super) fn file_description(path: &Path) -> Option<String> {
     use windows::Win32::Storage::FileSystem::{GetFileVersionInfoSizeW, GetFileVersionInfoW};
     use windows::core::HSTRING;
 
@@ -96,31 +87,4 @@ fn query(info: &[u8], key: &str, counted_in: Length) -> Option<Vec<u16>> {
         .get(start..start.checked_add(byte_length)?)?
         .as_chunks::<2>();
     Some(units.iter().copied().map(u16::from_ne_bytes).collect())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn files_without_version_info_are_named_after_the_file() {
-        for name in ["MyApp.exe", "MyApp"] {
-            assert_eq!(extract_display_name_from_exe(Path::new(name)), "MyApp");
-        }
-        assert_eq!(
-            extract_display_name_from_exe(Path::new("")),
-            "Unknown Application"
-        );
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn executables_are_named_after_their_description() {
-        let name = extract_display_name_from_exe(Path::new("C:\\Windows\\explorer.exe"));
-        // "Windows Explorer" in English; other languages have their own name for it
-        assert!(
-            !["explorer", "Unknown Application"].contains(&name.as_str()),
-            "{name}"
-        );
-    }
 }

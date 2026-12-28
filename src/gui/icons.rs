@@ -6,7 +6,7 @@ use easyhdr::config::MonitoredApp;
 use easyhdr::error::Result;
 use easyhdr::icons::Icon;
 use easyhdr::library::AppLibrary;
-use easyhdr::utils::memory_profiler;
+use easyhdr::memory;
 use slint::{ComponentHandle, Image, Rgba8Pixel, SharedPixelBuffer, Weak};
 use std::collections::HashMap;
 use std::thread;
@@ -42,14 +42,14 @@ pub(super) fn from_image(image: &Image) -> Option<Icon> {
 pub(super) fn release(library: &SharedLibrary) {
     library.icons.release();
     debug!("Released application icons");
-    memory_profiler::log_usage(library.icons.usage());
+    memory::log_usage(library.icons.usage());
 }
 
 /// Load the icons freed by [`release`]
 pub(super) fn load(library: &SharedLibrary) {
     library.load_icons();
     debug!("Loaded application icons");
-    memory_profiler::log_usage(library.icons.usage());
+    memory::log_usage(library.icons.usage());
 }
 
 /// Replace the saved icons with new ones from the applications, in the background

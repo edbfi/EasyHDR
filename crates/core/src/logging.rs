@@ -40,7 +40,7 @@ const DEFAULT_FILTER: &str = "error,easyhdr=info";
 /// files, the application runs all the same, but without a log.
 ///
 /// Only one process may use `log_dir` at a time, see [`pause`].
-pub fn init_logging(log_dir: &Path) {
+pub fn init(log_dir: &Path) {
     let (filter, mistake) = filter();
     // The offset tells the time zone, and which of two equal times came first when the clocks
     // are set back

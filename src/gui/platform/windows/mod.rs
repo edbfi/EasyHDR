@@ -10,8 +10,8 @@ pub use toast::Notifier;
 pub use tray::TrayIcon;
 
 use super::InstalledStoreApp;
+use easyhdr::autostart;
 use easyhdr::error::{EasyHdrError, Result};
-use easyhdr::utils::autostart;
 use easyhdr::uwp::{self, UwpPackageInfo};
 use std::path::PathBuf;
 use tracing::warn;

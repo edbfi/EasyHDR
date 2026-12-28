@@ -16,25 +16,26 @@
 
 // GUI module is only in the binary, not the library
 mod gui;
+mod startup_profiler;
 
 use anyhow::{Context, Result, ensure};
 use easyhdr::{
     app_dirs::AppDirs,
+    autostart,
     config::{ConfigFile, ConfigStore},
     controller::{AppController, ControllerHandle},
     error::EasyHdrError,
     hdr::{DisplayState, Displays, HdrController, WindowsVersion, version},
     icons::IconStore,
     library::AppLibrary,
+    logging, memory,
     monitor::{HdrStateMonitor, ProcessMonitor, WatchList},
+    single_instance::SingleInstanceGuard,
     update::{self, Installation, Launch, ReleaseFeed, Start, Updater, UpdaterHandle},
-    utils::{
-        self, autostart, memory_profiler,
-        startup_profiler::{StartupPhase, StartupProfiler},
-    },
 };
 use gui::{Ending, GuiController};
 use semver::Version;
+use startup_profiler::StartupProfiler;
 use std::sync::{Arc, mpsc};
 use tracing::{debug, error, info, warn};
 
@@ -60,9 +61,9 @@ fn main() -> Result<()> {
 
     // Before anything else that a second instance could interfere with, such as the log
     let _single_instance_guard = if launch.is_handed_over() {
-        utils::SingleInstanceGuard::join()
+        SingleInstanceGuard::join()
     } else {
-        utils::SingleInstanceGuard::new()
+        SingleInstanceGuard::new()
     }
     .unwrap_or_else(|e| {
         show_error_and_exit(&match e {
@@ -76,8 +77,8 @@ fn main() -> Result<()> {
     });
 
     let dirs = AppDirs::of_user();
-    utils::init_logging(dirs.root());
-    profiler.record_phase(StartupPhase::LoggingInit);
+    logging::init(dirs.root());
+    profiler.record_phase("Logging Initialization");
     info!(
         "EasyHDR v{} ({}) starting",
         env!("CARGO_PKG_VERSION"),
@@ -111,7 +112,7 @@ fn run(dirs: &AppDirs, launch: &Launch, mut profiler: StartupProfiler) -> Result
              Please update Windows to continue."
         ));
     }
-    profiler.record_phase(StartupPhase::VersionDetection);
+    profiler.record_phase("Version Detection");
 
     let config_file = dirs.config_file();
     let config = ConfigStore::open(ConfigFile::new(&config_file))
@@ -123,7 +124,7 @@ fn run(dirs: &AppDirs, launch: &Launch, mut profiler: StartupProfiler) -> Result
         #[cfg(windows)]
         icons.load_from_packages(apps);
     });
-    profiler.record_phase(StartupPhase::ConfigLoad);
+    profiler.record_phase("Configuration Load");
 
     // The executable may have moved since the entry was written
     if config.read(|config| config.preferences.auto_start)
@@ -146,10 +147,10 @@ fn run(dirs: &AppDirs, launch: &Launch, mut profiler: StartupProfiler) -> Result
             .map_or_else(|| format!("{e:#}"), EasyHdrError::startup_advice);
         show_error_and_exit(&format!("Failed to initialize EasyHDR:\n\n{message}"))
     });
-    memory_profiler::log_usage(library.icons.usage());
+    memory::log_usage(library.icons.usage());
 
     process_monitor.start();
-    profiler.record_phase(StartupPhase::AppReady);
+    profiler.record_phase("Application Ready");
     profiler.log_total();
 
     // scripts/smoke-windows.ps1 waits for this message
@@ -158,7 +159,7 @@ fn run(dirs: &AppDirs, launch: &Launch, mut profiler: StartupProfiler) -> Result
         .run(launch.shows_window())
         .context("GUI event loop terminated with error")?;
 
-    memory_profiler::log_usage(library.icons.usage());
+    memory::log_usage(library.icons.usage());
     info!("EasyHDR shutting down");
     if let Ending::Restart { shows_window } = ending {
         // Has to be the last thing, because the log and the settings belong to the new version now
@@ -201,7 +202,7 @@ fn initialize_components(
     profiler: &mut StartupProfiler,
 ) -> Result<(ProcessMonitor, Arc<AppLibrary>, GuiController)> {
     let hdr = HdrController::new().context("Failed to create HDR controller")?;
-    profiler.record_phase(StartupPhase::HdrControllerInit);
+    profiler.record_phase("HDR Controller Init");
     log_displays(&hdr.states());
 
     // Everything that the controller reacts to
@@ -210,10 +211,10 @@ fn initialize_components(
 
     let watch_list = Arc::new(WatchList::new(controller.reporter()));
     let process_monitor = ProcessMonitor::new(Arc::clone(&watch_list), controller.reporter());
-    profiler.record_phase(StartupPhase::ProcessMonitorInit);
+    profiler.record_phase("Process Monitor Init");
 
     let hdr_state_monitor = HdrStateMonitor::new(Box::new(hdr.clone()), controller.reporter());
-    profiler.record_phase(StartupPhase::HdrMonitorInit);
+    profiler.record_phase("HDR State Monitor Init");
 
     let library = Arc::new(AppLibrary::new(config, icons, watch_list));
     let (command_sender, commands) = mpsc::channel();
@@ -224,10 +225,10 @@ fn initialize_components(
         dirs,
     )
     .context("Failed to create GUI controller")?;
-    profiler.record_phase(StartupPhase::GuiControllerInit);
+    profiler.record_phase("GUI Controller Init");
 
     AppController::new(Box::new(hdr), sinks.state).spawn(events);
-    profiler.record_phase(StartupPhase::AppControllerInit);
+    profiler.record_phase("App Controller Init");
     hdr_state_monitor.start();
     Updater::new(
         updates.version,

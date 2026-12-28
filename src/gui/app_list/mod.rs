@@ -6,10 +6,11 @@ mod rows;
 use super::{SharedLibrary, not_saved, notice, platform, with_window};
 use crate::{AppListItem, Apps, MainWindow, Notice};
 use add_outcome::AddOutcome;
-use easyhdr::config::{MonitoredApp, Win32App};
+use easyhdr::config::MonitoredApp;
 use easyhdr::controller::AppState;
 use easyhdr::error::Result;
 use easyhdr::icons::Icon;
+use easyhdr::program;
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 use std::cell::RefCell;
 use std::collections::HashSet;
@@ -142,7 +143,7 @@ fn add_programs(window: &MainWindow, library: &SharedLibrary, paths: Vec<PathBuf
             .unwrap_or_default()
             .to_string_lossy()
             .into_owned();
-        let app = Win32App::from_exe_path(path);
+        let app = program::recognize(path);
         (name, app.map(|app| (MonitoredApp::Win32(app), None)))
     });
     add_apps(window, library, apps);

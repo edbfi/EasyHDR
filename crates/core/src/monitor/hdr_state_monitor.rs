@@ -8,8 +8,8 @@
 #[cfg(windows)]
 mod window;
 
+use crate::failure_log::FailureLog;
 use crate::hdr::{DisplayId, DisplayState, Displays, HdrActivity};
-use crate::utils::FailureLog;
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread;
 use std::time::{Duration, Instant};

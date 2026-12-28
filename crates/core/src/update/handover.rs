@@ -9,7 +9,7 @@
 use super::installation::{Installation, patiently};
 use super::process::{AFTER_UPDATE, HIDDEN, POLL_INTERVAL, SIGNED_OUT, WITH_WINDOW, command, end};
 use super::record::Record;
-use crate::utils::logging;
+use crate::logging;
 use std::io;
 use std::process::Child;
 use std::thread;
