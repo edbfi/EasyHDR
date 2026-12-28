@@ -3,7 +3,8 @@
 use super::download::Downloader;
 use super::error::UpdateError;
 use super::installation::Installation;
-use super::relaunch::{self, Start};
+use super::launch::Start;
+use super::probe::probe;
 use super::release::{Answer, Package, Release, ReleaseFeed};
 use super::schedule::{self, Schedule};
 use crate::config::UserPreferences;
@@ -173,7 +174,7 @@ impl Updater {
             library,
             feed,
             installation,
-            probe: relaunch::probe,
+            probe,
             can_restart: || HdrController::new().is_ok(),
             on_status: Box::new(on_status),
             schedule: Schedule::default(),
@@ -278,7 +279,7 @@ impl Updater {
                     error: UpdateError::DoesNotStart("the old version is back".to_string()),
                 });
             }
-            Start::Updated | Start::GivenUp => {}
+            Start::Updated => {}
         }
     }
 

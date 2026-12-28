@@ -91,10 +91,9 @@ fn main() -> Result<()> {
 /// Runs the application until the user exits or another version takes over.
 fn run(dirs: &AppDirs, launch: &Launch, mut profiler: StartupProfiler) -> Result<()> {
     let version = Version::parse(env!("CARGO_PKG_VERSION")).expect("Cargo versions are semver");
-    let start = launch.begin(&version);
-    if start == Start::GivenUp {
+    let Some(start) = launch.begin(&version) else {
         return Ok(());
-    }
+    };
     // The old version waits for this one, and comes back if it ends. A dialog would be in the way.
     let is_supervised = launch.is_handed_over() && start == Start::Updated;
     let show_error_and_exit = |message: &str| {

@@ -5,9 +5,11 @@
 //!
 //! - `release` finds the latest release, and `schedule` says when to look again.
 //! - `download` fetches its executable, and `digest` checks that it is the right one.
+//! - `probe` finds out whether it starts on this PC.
 //! - `installation` swaps the executables, and puts the old one back if it has to.
 //! - `record` remembers a swap until the new version has proved itself.
-//! - `relaunch` hands over from the old process to the new one.
+//! - `handover` leads from the old process to the new one, which finds out in `launch` what is left
+//!   to be done.
 //!
 //! The process can end at any moment without leaving the user without a working executable:
 //!
@@ -20,18 +22,25 @@
 mod digest;
 mod download;
 mod error;
+mod handover;
 mod http;
 mod installation;
+mod launch;
+mod probe;
+mod process;
 mod record;
-mod relaunch;
 mod release;
 mod schedule;
 #[cfg(test)]
 mod test_server;
+#[cfg(test)]
+mod test_swap;
 mod updater;
 
 pub use error::UpdateError;
+pub use handover::hand_over;
 pub use installation::Installation;
-pub use relaunch::{Launch, Start, answer_probe, hand_over};
+pub use launch::{Launch, Start};
+pub use probe::answer_probe;
 pub use release::ReleaseFeed;
 pub use updater::{Command, UpdateStatus, Updater, UpdaterHandle};
