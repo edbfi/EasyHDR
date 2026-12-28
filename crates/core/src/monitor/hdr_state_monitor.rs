@@ -5,21 +5,18 @@
 //! every 500 ms for 5 seconds. It does so even after it found a change, because a display may
 //! return, or its HDR mode be restored, a moment later.
 
-#![cfg_attr(
-    not(any(windows, test)),
-    allow(dead_code, reason = "Only Windows announces display changes")
-)]
-
 #[cfg(windows)]
 mod window;
 
 use crate::hdr::{DisplayId, DisplayState, Displays, HdrActivity};
 use crate::utils::FailureLog;
-use std::thread::{self, JoinHandle};
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::thread;
 use std::time::{Duration, Instant};
 
-/// Number of rechecks after an announcement, 500 ms apart
+/// Number of rechecks after an announcement
 const MAX_RECHECKS: u32 = 10;
+const RECHECK_INTERVAL: Duration = Duration::from_millis(500);
 
 /// Minimum time between enumerations of the displays, because display changes come in bursts
 const REFRESH_DEBOUNCE: Duration = Duration::from_secs(1);
@@ -58,18 +55,14 @@ pub struct HdrStateMonitor {
 
 /// Why the monitor looks at the displays
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(
+    not(any(windows, test)),
+    expect(dead_code, reason = "Only Windows announces display changes")
+)]
 enum Trigger {
     DisplayChange,
     SettingChange,
     Recheck,
-}
-
-/// What to do with the timer that triggers rechecks
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum RecheckTimer {
-    Restart,
-    Stop,
-    Keep,
 }
 
 impl HdrStateMonitor {
@@ -82,33 +75,63 @@ impl HdrStateMonitor {
         let display_states = displays.states();
         Self {
             displays,
+            on_event: Box::new(on_event),
             hdr_active: is_on(&display_states).unwrap_or(false),
             hdr_displays: hdr_displays(&display_states),
             display_states,
-            on_event: Box::new(on_event),
             last_refresh: None,
             refresh_log: FailureLog::default(),
             rechecks_left: 0,
         }
     }
 
-    /// Start monitoring in a background thread.
-    pub fn start(self) -> JoinHandle<()> {
-        thread::spawn(move || {
-            #[cfg(windows)]
-            match window::run(self) {
-                Ok(()) => tracing::error!("HDR state monitor stopped"),
-                Err(e) => tracing::error!("HDR state monitor failed: {e}"),
+    /// Start monitoring in the background: one thread waits for the announcements of Windows, and
+    /// another one looks at the displays, so that Windows never has to wait for them.
+    pub fn start(self) {
+        let (trigger_sender, triggers) = mpsc::channel();
+        thread::spawn(move || self.run(&triggers));
+
+        cfg_select! {
+            windows => {
+                thread::spawn(move || match window::run(trigger_sender) {
+                    Ok(()) => tracing::error!("HDR state monitor stopped"),
+                    Err(e) => tracing::error!("HDR state monitor failed: {e}"),
+                });
             }
-            #[cfg(not(windows))]
-            {
-                drop(self);
+            _ => {
+                drop(trigger_sender);
                 tracing::debug!("HDR state monitoring is only supported on Windows");
             }
-        })
+        }
     }
 
-    fn handle(&mut self, trigger: Trigger, now: Instant) -> RecheckTimer {
+    /// Look at the displays whenever something is announced, and several times after that, until
+    /// nothing can be announced any more.
+    fn run(mut self, announcements: &mpsc::Receiver<Trigger>) {
+        let mut next_recheck: Option<Instant> = None;
+        loop {
+            let announcement = match next_recheck {
+                None => announcements
+                    .recv()
+                    .map_err(|_| RecvTimeoutError::Disconnected),
+                Some(at) => {
+                    announcements.recv_timeout(at.saturating_duration_since(Instant::now()))
+                }
+            };
+            let trigger = match announcement {
+                Ok(trigger) => trigger,
+                Err(RecvTimeoutError::Timeout) => Trigger::Recheck,
+                Err(RecvTimeoutError::Disconnected) => return,
+            };
+            let now = Instant::now();
+            next_recheck = self.handle(trigger, now).then(|| now + RECHECK_INTERVAL);
+        }
+    }
+
+    /// Look at the displays, and report what has changed.
+    ///
+    /// Returns whether to look again after [`RECHECK_INTERVAL`].
+    fn handle(&mut self, trigger: Trigger, now: Instant) -> bool {
         let is_refreshed = trigger != Trigger::SettingChange && self.refresh_displays(now);
         // Read before sending anything, so that a change the receiver misses is found by a recheck
         let display_states = self.displays.states();
@@ -130,16 +153,12 @@ impl HdrStateMonitor {
             .flatten()
             .for_each(&self.on_event);
 
-        if trigger != Trigger::Recheck {
-            self.rechecks_left = MAX_RECHECKS;
-            return RecheckTimer::Restart;
-        }
-        self.rechecks_left = self.rechecks_left.saturating_sub(1);
-        if self.rechecks_left == 0 {
-            RecheckTimer::Stop
+        self.rechecks_left = if trigger == Trigger::Recheck {
+            self.rechecks_left.saturating_sub(1)
         } else {
-            RecheckTimer::Keep
-        }
+            MAX_RECHECKS
+        };
+        self.rechecks_left > 0
     }
 
     /// Enumerate the displays again, unless that was done a moment ago. Returns whether it was
@@ -205,7 +224,6 @@ fn hdr_displays(states: &[DisplayState]) -> Vec<DisplayId> {
 mod tests {
     use super::*;
     use crate::hdr::fake::FakeHdr;
-    use std::sync::mpsc;
 
     fn monitor(hdr: &FakeHdr) -> (HdrStateMonitor, mpsc::Receiver<HdrStateEvent>) {
         let (tx, rx) = mpsc::channel();
@@ -247,11 +265,11 @@ mod tests {
         let now = Instant::now();
 
         for trigger in [Trigger::DisplayChange, Trigger::SettingChange] {
-            assert_eq!(monitor.handle(trigger, now), RecheckTimer::Restart);
+            assert!(monitor.handle(trigger, now));
             for _ in 1..MAX_RECHECKS {
-                assert_eq!(monitor.handle(Trigger::Recheck, now), RecheckTimer::Keep);
+                assert!(monitor.handle(Trigger::Recheck, now));
             }
-            assert_eq!(monitor.handle(Trigger::Recheck, now), RecheckTimer::Stop);
+            assert!(!monitor.handle(Trigger::Recheck, now));
         }
 
         hdr.edit(|display| display.active = true);
@@ -268,9 +286,9 @@ mod tests {
 
         monitor.handle(Trigger::DisplayChange, now);
         hdr.edit(|display| display.active = true);
-        assert_eq!(monitor.handle(Trigger::Recheck, now), RecheckTimer::Keep);
+        assert!(monitor.handle(Trigger::Recheck, now));
         hdr.edit(|display| display.active = false);
-        assert_eq!(monitor.handle(Trigger::Recheck, now), RecheckTimer::Keep);
+        assert!(monitor.handle(Trigger::Recheck, now));
         assert_eq!(
             received(&events),
             [HdrStateEvent::Enabled, HdrStateEvent::Disabled]
@@ -341,5 +359,24 @@ mod tests {
 
         monitor.handle(Trigger::SettingChange, Instant::now());
         assert_eq!(received(&events), [HdrStateEvent::Enabled]);
+    }
+
+    #[test]
+    fn changes_after_an_announcement_are_found_without_another_one() {
+        let hdr = FakeHdr::default();
+        let (monitor, events) = monitor(&hdr);
+        let (announce, announcements) = mpsc::channel();
+        let monitoring = thread::spawn(move || monitor.run(&announcements));
+        let timeout = 10 * RECHECK_INTERVAL;
+
+        hdr.edit(|display| display.active = true);
+        announce.send(Trigger::SettingChange).expect("it waits");
+        assert_eq!(events.recv_timeout(timeout), Ok(HdrStateEvent::Enabled));
+        hdr.edit(|display| display.active = false);
+        assert_eq!(events.recv_timeout(timeout), Ok(HdrStateEvent::Disabled));
+
+        // The window is gone
+        drop(announce);
+        monitoring.join().expect("the monitor ends");
     }
 }
