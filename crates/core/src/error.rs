@@ -83,10 +83,6 @@ pub enum EasyHdrError {
     #[error("Auto-start error: {0}")]
     AutoStart(#[source] BoxError),
 
-    /// Failed to look for a newer version
-    #[error("Update check error: {0}")]
-    UpdateCheck(#[source] BoxError),
-
     /// Failed to show something: the window, the tray icon or a page in the browser
     #[error("User interface error: {0}")]
     Gui(#[source] BoxError),

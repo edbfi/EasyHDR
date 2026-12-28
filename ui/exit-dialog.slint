@@ -1,0 +1,79 @@
+import { Theme } from "theme.slint";
+import { ActionButton, ButtonKind } from "controls.slint";
+import { DialogFrame } from "dialog.slint";
+import { ExitQuestion, Updates, UpdateState } from "state.slint";
+
+// Asks before exiting interrupts a download, and says why exiting takes a moment while an update is
+// being installed. Follows the update while it is open. Staying is the default.
+export component ExitDialog inherits DialogFrame {
+    property <bool> is-installing: Updates.state == UpdateState.installing;
+    property <bool> is-downloading: Updates.state == UpdateState.downloading;
+    property <string> version: "Version " + Updates.latest-version;
+
+    function choose-focus() {
+        if root.is-installing {
+            root.take-focus();
+        } else {
+            stay.focus();
+        }
+    }
+
+    title: root.is-installing ? "Finishing the update" : "Exit during the update?";
+    panel-width: 400px;
+    panel-height: 172px;
+
+    init => { root.choose-focus(); }
+    changed is-installing => { root.choose-focus(); }
+
+    FocusScope {
+        vertical-stretch: 1;
+        focus-on-click: false;
+        focus-on-tab-navigation: false;
+
+        key-pressed(event) => {
+            if event.text == Key.Escape && !root.is-installing {
+                ExitQuestion.stay();
+                return accept;
+            }
+            reject
+        }
+
+        VerticalLayout {
+            padding-left: Theme.margin;
+            padding-right: Theme.margin;
+            spacing: Theme.space-l;
+
+            Text {
+                text: root.is-installing ? root.version + " is being installed. EasyHDR exits as soon as that is done."
+                    : root.is-downloading ? root.version + " is " + Updates.percent + "% downloaded. If you exit now, the download continues next time."
+                    : Updates.state == UpdateState.ready ? root.version + " is downloaded now. You can also install it next time."
+                    : "The download has stopped. EasyHDR can try again next time.";
+                color: Theme.text;
+                font-size: Theme.text-body;
+                wrap: word-wrap;
+                vertical-stretch: 1;
+                accessible-live-region: polite;
+            }
+
+            HorizontalLayout {
+                alignment: end;
+                spacing: Theme.space-m;
+
+                leave := ActionButton {
+                    visible: !root.is-installing;
+                    enabled: !root.is-installing;
+                    text: root.is-downloading ? "Exit anyway" : "Exit";
+                    clicked => { ExitQuestion.leave(); }
+                }
+
+                stay := ActionButton {
+                    visible: !root.is-installing;
+                    enabled: !root.is-installing;
+                    text: root.is-downloading ? "Keep downloading" : "Keep running";
+                    kind: ButtonKind.primary;
+                    clicked => { ExitQuestion.stay(); }
+                }
+            }
+        }
+    }
+}

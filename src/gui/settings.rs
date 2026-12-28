@@ -3,10 +3,11 @@
 use super::{SharedLibrary, not_saved, platform, with_window};
 use crate::{IconReload, MainWindow, PreferenceValues, Preferences, UpdateState, Updates};
 use easyhdr::config::UserPreferences;
+use easyhdr::update::{Command, UpdaterHandle};
 use slint::ComponentHandle;
 use tracing::{debug, info, warn};
 
-pub(super) fn connect(window: &MainWindow, library: &SharedLibrary) {
+pub(super) fn connect(window: &MainWindow, library: &SharedLibrary, updater: UpdaterHandle) {
     let preferences = window.global::<Preferences>();
 
     let shared = library.clone();
@@ -14,7 +15,12 @@ pub(super) fn connect(window: &MainWindow, library: &SharedLibrary) {
 
     let library = library.clone();
     preferences.on_apply(with_window(window, move |window| {
+        let is_automatic = || library.read(|config| config.preferences.automatic_updates);
+        let was_automatic = is_automatic();
         apply(window, &library);
+        if is_automatic() != was_automatic {
+            updater.send(Command::PreferencesChanged);
+        }
     }));
 }
 
@@ -28,10 +34,12 @@ fn show(window: &MainWindow, library: &SharedLibrary) {
     }
     // Neither is the answer to an earlier check worth repeating
     let updates = window.global::<Updates>();
-    if matches!(
-        updates.get_state(),
-        UpdateState::UpToDate | UpdateState::Failed
-    ) {
+    let has_answer = match updates.get_state() {
+        UpdateState::UpToDate => true,
+        UpdateState::Failed => !updates.get_has_failed(),
+        _ => false,
+    };
+    if has_answer {
         updates.set_state(UpdateState::Idle);
     }
 }
@@ -79,7 +87,7 @@ fn values(preferences: &UserPreferences) -> PreferenceValues {
         minimize_to_tray_on_close: preferences.minimize_to_tray_on_close,
         show_tray_notifications: preferences.show_tray_notifications,
         show_update_notifications: preferences.show_update_notifications,
-        auto_open_release_page: preferences.auto_open_release_page,
+        automatic_updates: preferences.automatic_updates,
     }
 }
 
@@ -91,7 +99,7 @@ fn store(values: &PreferenceValues, preferences: &mut UserPreferences) {
     preferences.minimize_to_tray_on_close = values.minimize_to_tray_on_close;
     preferences.show_tray_notifications = values.show_tray_notifications;
     preferences.show_update_notifications = values.show_update_notifications;
-    preferences.auto_open_release_page = values.auto_open_release_page;
+    preferences.automatic_updates = values.automatic_updates;
 }
 
 #[cfg(test)]
@@ -104,6 +112,7 @@ mod tests {
             last_update_check_time: 42,
             cached_latest_version: "1.2.3".to_string(),
             monitoring_interval_ms: 700,
+            auto_open_release_page: true,
             ..UserPreferences::default()
         };
         let changed = PreferenceValues {
@@ -113,7 +122,7 @@ mod tests {
             minimize_to_tray_on_close: true,
             show_tray_notifications: false,
             show_update_notifications: false,
-            auto_open_release_page: true,
+            automatic_updates: false,
         };
 
         store(&changed, &mut preferences);
@@ -122,5 +131,6 @@ mod tests {
         assert_eq!(preferences.last_update_check_time, 42);
         assert_eq!(preferences.cached_latest_version, "1.2.3");
         assert_eq!(preferences.monitoring_interval_ms, 700);
+        assert!(preferences.auto_open_release_page);
     }
 }

@@ -1,6 +1,6 @@
 import { Theme } from "theme.slint";
 import { ActionButton, ButtonKind } from "controls.slint";
-import { Apps, Updates, UpdateState } from "state.slint";
+import { Apps } from "state.slint";
 
 export component Footer inherits Rectangle {
     callback add-store-app();
@@ -37,24 +37,10 @@ export component Footer inherits Rectangle {
 
         Rectangle { horizontal-stretch: 1; }
 
-        settings := ActionButton {
-            property <bool> has-update: Updates.state == UpdateState.available;
-            property <string> update: self.has-update ? "Version " + Updates.latest-version + " is available" : "";
-
+        ActionButton {
             text: "Settings";
             kind: ButtonKind.quiet;
-            tooltip: self.update;
-            accessible-description: self.update;
             clicked => { root.open-settings(); }
-
-            if settings.has-update: Rectangle {
-                x: settings.width - 11px;
-                y: 6px;
-                width: 6px;
-                height: 6px;
-                border-radius: 3px;
-                background: Theme.accent;
-            }
         }
     }
 }

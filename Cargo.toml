@@ -44,6 +44,10 @@ path = "src/main.rs"
 bench = false  # Disable libtest benchmark harness to allow Criterion args (--save-baseline, etc.)
 doc = false  # The library in crates/core has the same name, and its docs would be overwritten
 
+[features]
+# Only for testing updates, see crates/core/Cargo.toml. Does not compile without debug assertions.
+update-source-override = ["easyhdr-core/update-source-override"]
+
 [dependencies]
 # Everything but the window: configuration, monitoring and HDR control. It builds without Slint,
 # so its tests, fuzz targets and Miri do too.

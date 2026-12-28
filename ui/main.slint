@@ -2,14 +2,15 @@ import { Theme } from "theme.slint";
 import { AppList } from "app-list.slint";
 import { BrandBar } from "brand-bar.slint";
 import { TooltipText } from "controls.slint";
+import { ExitDialog } from "exit-dialog.slint";
 import { Footer } from "footer.slint";
 import { Header } from "header.slint";
 import { NoticeBar } from "notice-bar.slint";
 import { SettingsDialog } from "settings-dialog.slint";
 import { StoreAppPickerDialog } from "store-app-picker.slint";
-import { Apps, HdrStatus, Notice, Preferences, StoreAppPicker, Updates } from "state.slint";
+import { Apps, ExitQuestion, HdrStatus, Notice, Preferences, StoreAppPicker, Updates } from "state.slint";
 
-export { Apps, HdrStatus, Notice, Preferences, StoreAppPicker, Updates }
+export { Apps, ExitQuestion, HdrStatus, Notice, Preferences, StoreAppPicker, Updates }
 
 export component MainWindow inherits Window {
     // Called by the tray icon and its menu
@@ -17,11 +18,25 @@ export component MainWindow inherits Window {
     callback exit();
     // Called when the controller has sent new states
     callback states-arrived();
+    // Called when the updater has sent new statuses
+    callback update-statuses-arrived();
     callback title-bar-color-changed();
 
     // The native title bar and the name below it are one strip
     out property <color> title-bar-color: Theme.page;
     changed title-bar-color => { root.title-bar-color-changed(); }
+
+    public function ask-before-exit() {
+        settings.close();
+        picker.close();
+        ExitQuestion.is-open = true;
+        exit-question.show();
+    }
+
+    public function close-exit-question() {
+        ExitQuestion.is-open = false;
+        exit-question.close();
+    }
 
     title: "EasyHDR";
     icon: @image-url("../assets/icon.ico");
@@ -106,5 +121,16 @@ export component MainWindow inherits Window {
         StoreAppPickerDialog {
             close => { picker.close(); }
         }
+    }
+
+    // Closes through its buttons, because the app has to know the answer
+    exit-question := PopupWindow {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
+        close-policy: no-auto-close;
+
+        ExitDialog { }
     }
 }

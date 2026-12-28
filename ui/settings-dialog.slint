@@ -33,6 +33,86 @@ component ActionRow inherits HorizontalLayout {
     }
 }
 
+// The version, and how far an update to the next one is
+component UpdateRow inherits VerticalLayout {
+    property <bool> is-downloading: Updates.state == UpdateState.downloading;
+    property <string> latest: "Version " + Updates.latest-version;
+
+    if !root.is-downloading: ActionRow {
+        text: "Version " + Updates.version + " (" + Updates.build-id + ")";
+        hint: Updates.state == UpdateState.checking ? "Checking for updates…"
+            : Updates.state == UpdateState.up-to-date ? "This is the latest version"
+            : Updates.state == UpdateState.announced ? root.latest + " is out. Its download follows in a few minutes."
+            : Updates.state == UpdateState.available ? root.latest + " is available"
+            : Updates.state == UpdateState.ready ? root.latest + " is ready"
+            : Updates.state == UpdateState.installing ? "Installing version " + Updates.latest-version + "…"
+            : Updates.state == UpdateState.failed ? Updates.problem
+            : "";
+        action: Updates.state == UpdateState.available ? "Download"
+            : Updates.state == UpdateState.ready || Updates.state == UpdateState.installing ? "Restart to update"
+            : !Updates.has-failed ? "Check for updates"
+            : Updates.needs-download-page ? "Open download page"
+            : "Try again";
+        enabled: Updates.state != UpdateState.checking && Updates.state != UpdateState.installing;
+        clicked => {
+            if Updates.state == UpdateState.ready {
+                Updates.install();
+            } else if Updates.has-failed && Updates.needs-download-page {
+                Updates.open-download-page();
+            } else if Updates.has-failed || Updates.state == UpdateState.available {
+                Updates.download();
+            } else {
+                Updates.check();
+            }
+        }
+    }
+
+    if root.is-downloading: HorizontalLayout {
+        min-height: 40px;
+        padding-left: Theme.space-m;
+        padding-right: Theme.space-m;
+        spacing: Theme.space-l;
+
+        RowText {
+            text: "Version " + Updates.version + " (" + Updates.build-id + ")";
+            hint: "Downloading version " + Updates.latest-version + ", " + Updates.received-mb + " of " + Updates.total-mb + " MB";
+            // Not every megabyte is worth an announcement
+            hint-is-live: false;
+        }
+
+        Text {
+            text: Updates.percent + "%";
+            color: Theme.text-quiet;
+            font-size: Theme.text-body;
+            vertical-alignment: center;
+            accessible-role: progress-indicator;
+            accessible-label: "Downloading version " + Updates.latest-version;
+            accessible-value: Updates.percent + "%";
+            accessible-value-minimum: 0;
+            accessible-value-maximum: 100;
+        }
+    }
+
+    // Keeps its place while there is nothing to show
+    HorizontalLayout {
+        padding-left: Theme.space-m;
+        padding-right: Theme.space-m;
+
+        track := Rectangle {
+            height: 4px;
+            border-radius: 2px;
+            background: root.is-downloading ? Theme.edge : transparent;
+
+            Rectangle {
+                x: 0;
+                width: track.width * Updates.percent / 100;
+                border-radius: 2px;
+                background: root.is-downloading ? Theme.accent : transparent;
+            }
+        }
+    }
+}
+
 // Lets the content fade out where it continues out of sight
 component Fade inherits Rectangle {
     in property <bool> at-bottom;
@@ -102,16 +182,15 @@ export component SettingsDialog inherits DialogFrame {
                     }
 
                     SwitchRow {
-                        text: "Notify me when an update is available";
+                        text: "Notify me about updates";
                         checked <=> Preferences.values.show-update-notifications;
                         toggled => { Preferences.apply(); }
                     }
 
                     SwitchRow {
-                        text: "Open the download page as well";
-                        indent: Theme.margin;
-                        enabled: Preferences.values.show-update-notifications;
-                        checked <=> Preferences.values.auto-open-release-page;
+                        text: "Install updates automatically";
+                        hint: "When no app is running and the window is closed";
+                        checked <=> Preferences.values.automatic-updates;
                         toggled => { Preferences.apply(); }
                     }
                 }
@@ -128,25 +207,7 @@ export component SettingsDialog inherits DialogFrame {
                         clicked => { Preferences.reload-icons(); }
                     }
 
-                    ActionRow {
-                        property <bool> has-update: Updates.state == UpdateState.available;
-
-                        text: "Version " + Updates.version + " (" + Updates.build-id + ")";
-                        hint: Updates.state == UpdateState.checking ? "Checking for updates…"
-                            : Updates.state == UpdateState.up-to-date ? "This is the latest version"
-                            : Updates.state == UpdateState.failed ? "The check failed. Is this PC online?"
-                            : self.has-update ? "Version " + Updates.latest-version + " is available"
-                            : "";
-                        action: self.has-update ? "Open download page" : "Check for updates";
-                        enabled: Updates.state != UpdateState.checking;
-                        clicked => {
-                            if self.has-update {
-                                Updates.open-download-page();
-                            } else {
-                                Updates.check();
-                            }
-                        }
-                    }
+                    UpdateRow { }
                 }
             }
         }

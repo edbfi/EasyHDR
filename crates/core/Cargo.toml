@@ -12,6 +12,11 @@ license.workspace = true
 name = "easyhdr"
 bench = false  # Disable libtest benchmark harness to allow Criterion args (--save-baseline, etc.)
 
+[features]
+# Only for testing updates: reads the address of the latest release from an environment variable, and
+# allows HTTP. Must not be part of a release.
+update-source-override = []
+
 [dependencies]
 # Serialization
 serde = { version = "1.0", features = ["derive"] }
@@ -22,8 +27,9 @@ uuid.workspace = true
 thiserror = "2.0"
 semver.workspace = true
 
-# HTTP client for update checking (blocking API, no async runtime needed)
+# HTTP client for updates (blocking API, no async runtime needed)
 reqwest = { version = "0.13", default-features = false, features = ["blocking", "json", "rustls"] }
+sha2 = "0.11"  # Checks downloaded updates
 
 # Logging
 tracing.workspace = true
@@ -47,6 +53,7 @@ windows = { workspace = true, features = [
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
     "Win32_Storage_FileSystem",
+    "Win32_System_Diagnostics_Debug",  # Error mode
     "Win32_System_ProcessStatus",
     "Win32_System_Threading",
     "Win32_System_WindowsProgramming",  # SYSTEM_PROCESS_INFORMATION

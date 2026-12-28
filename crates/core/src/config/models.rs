@@ -208,7 +208,9 @@ pub struct UserPreferences {
     pub show_tray_notifications: bool,
     /// Whether to show notifications when application updates are available
     pub show_update_notifications: bool,
-    /// Whether to automatically open the GitHub release page when updates are detected
+    /// Has no effect any more: updates install themselves, or with a click in the window.
+    ///
+    /// Still saved, so that older versions keep their setting when they read the file.
     pub auto_open_release_page: bool,
     /// Whether to minimize to tray when minimize button is clicked (true) or minimize to taskbar (false)
     pub minimize_to_tray_on_minimize: bool,
@@ -220,6 +222,12 @@ pub struct UserPreferences {
     pub last_update_check_time: u64,
     /// Cached latest version from the last update check (empty if never checked or failed)
     pub cached_latest_version: String,
+    /// Whether updates are downloaded and installed without a click
+    pub automatic_updates: bool,
+    /// When GitHub allows the next update check (Unix timestamp in seconds, 0 for at any time)
+    pub no_update_check_before: u64,
+    /// The last version that did not start on this PC, which is not installed again without a click
+    pub broken_update: String,
 }
 
 /// Window state for position and size persistence
@@ -249,6 +257,9 @@ impl Default for UserPreferences {
             start_minimized_to_tray: false,
             last_update_check_time: 0,
             cached_latest_version: String::new(),
+            automatic_updates: true,
+            no_update_check_before: 0,
+            broken_update: String::new(),
         }
     }
 }
@@ -271,7 +282,7 @@ mod tests {
     use proptest::prelude::*;
     use std::assert_matches;
 
-    /// A file as version 0.1.15 writes it. It must keep loading, and saving it must not change it.
+    /// A complete file. It must keep loading, and saving it must not change it.
     const CONFIG_FILE: &str = r#"{
   "monitored_apps": [
     {
@@ -301,7 +312,10 @@ mod tests {
     "minimize_to_tray_on_close": true,
     "start_minimized_to_tray": true,
     "last_update_check_time": 1234567890,
-    "cached_latest_version": "1.2.3"
+    "cached_latest_version": "1.2.3",
+    "automatic_updates": false,
+    "no_update_check_before": 1234567899,
+    "broken_update": "1.2.2"
   },
   "window_state": {
     "x": -200,
@@ -352,7 +366,7 @@ mod tests {
 
     #[test]
     fn default_config() {
-        let json = r#"{"monitored_apps":[],"preferences":{"auto_start":false,"monitoring_interval_ms":1000,"show_tray_notifications":true,"show_update_notifications":true,"auto_open_release_page":false,"minimize_to_tray_on_minimize":true,"minimize_to_tray_on_close":false,"start_minimized_to_tray":false,"last_update_check_time":0,"cached_latest_version":""},"window_state":{"x":100,"y":100,"width":660,"height":660}}"#;
+        let json = r#"{"monitored_apps":[],"preferences":{"auto_start":false,"monitoring_interval_ms":1000,"show_tray_notifications":true,"show_update_notifications":true,"auto_open_release_page":false,"minimize_to_tray_on_minimize":true,"minimize_to_tray_on_close":false,"start_minimized_to_tray":false,"last_update_check_time":0,"cached_latest_version":"","automatic_updates":true,"no_update_check_before":0,"broken_update":""},"window_state":{"x":100,"y":100,"width":660,"height":660}}"#;
         assert_eq!(serde_json::to_string(&AppConfig::default()).unwrap(), json);
     }
 

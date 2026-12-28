@@ -1,12 +1,14 @@
 //! Applies application state to the window and the tray icon
 
 use super::platform::{self, TrayIcon};
+use super::quiet::Quiet;
 use super::{SharedLibrary, app_list, displays, status, with_window};
 use crate::MainWindow;
 use easyhdr::config::MonitoredApp;
 use easyhdr::controller::AppState;
 use slint::ComponentHandle;
 use std::cell::Cell;
+use std::rc::Rc;
 use std::sync::mpsc;
 use tracing::{debug, warn};
 
@@ -43,11 +45,13 @@ pub(super) fn connect(
     window: &MainWindow,
     library: &SharedLibrary,
     tray_icon: TrayIcon,
+    quiet: &Rc<Quiet>,
     states: mpsc::Receiver<AppState>,
 ) {
     let sync = StateSync {
         library: library.clone(),
         tray_icon,
+        quiet: quiet.clone(),
         hdr_enabled: Cell::new(None),
     };
     window.on_states_arrived(with_window(window, move |window| {
@@ -61,6 +65,7 @@ pub(super) fn connect(
 struct StateSync {
     library: SharedLibrary,
     tray_icon: TrayIcon,
+    quiet: Rc<Quiet>,
     hdr_enabled: Cell<Option<bool>>,
 }
 
@@ -88,6 +93,7 @@ impl StateSync {
             platform::show_toast("EasyHDR", message);
         }
 
+        self.quiet.set_idle(state.active_apps.is_empty());
         self.tray_icon
             .show_status(state.hdr_enabled, &status.headline);
         displays::show(window, state, &status);

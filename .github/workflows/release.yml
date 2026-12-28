@@ -64,10 +64,14 @@ jobs:
       - id: check
         env:
           ARTIFACT: easyhdr-exe-${{ github.run_attempt }}
+          TAG: ${{ github.event.release.tag_name }}
         run: |
           $exe = "target/release/easyhdr.exe"
           $bytes = [IO.File]::ReadAllBytes((Resolve-Path $exe))
           if ($bytes.Length -lt 2 -or $bytes[0] -ne 0x4D -or $bytes[1] -ne 0x5A) { throw "$exe is not a PE executable." }
+          # The app refuses an update that is not the version it is tagged as.
+          $version = (Get-Item $exe).VersionInfo.ProductVersion
+          if ($version -ne $env:TAG.TrimStart("v")) { throw "$exe is version $version, but the tag is $env:TAG." }
           $sha = (Get-FileHash -Algorithm SHA256 $exe).Hash.ToLowerInvariant()
           Write-Output "easyhdr.exe: $($bytes.Length) bytes, sha256 $sha"
           "artifact=$env:ARTIFACT" >> $env:GITHUB_OUTPUT

@@ -44,8 +44,8 @@ The application uses Windows Display Configuration APIs to control HDR state, wi
 - HDR-capable display
 
 **Steps:**
-1. Download the latest release from the [Releases](https://github.com/edbfi/EasyHDR/releases) page
-2. Extract `easyhdr.exe` to a folder of your choice
+1. Download `easyhdr.exe` from the latest release on the [Releases](https://github.com/edbfi/EasyHDR/releases) page
+2. Move it to a folder of your choice that you can write to, such as `C:\Apps\EasyHDR`, so that EasyHDR can update itself there
 3. Run `easyhdr.exe`
 4. On first launch, Windows Defender SmartScreen will appear - click "More info" then "Run anyway"
 5. Click "Add program" and select one or more `.exe` files, or "Add Store app" for Microsoft Store and Xbox apps
@@ -53,6 +53,17 @@ The application uses Windows Display Configuration APIs to control HDR state, wi
 
 Configuration is stored at `%APPDATA%\EasyHDR\config.json` and saved automatically.
 If EasyHDR cannot read all of it, it keeps a copy as `config.json.bak` in the same folder before saving again.
+
+## Updates
+
+EasyHDR looks for a new release on GitHub when it starts and every six hours, and downloads it in the background. A small moon at the top of the window fills up meanwhile.
+
+- The update installs itself once the window has been hidden in the tray, with none of your apps running, for 30 seconds. "Restart to update" does it at once. HDR stays on if one of your apps is running.
+- Nothing is installed unless its size and SHA-256 digest match what GitHub reports for the release.
+- If the new version does not start, the old one comes back, and the new one is not installed again by itself.
+- With "Install updates automatically" switched off in the settings, EasyHDR only tells you about a new version, and you start the download and the installation.
+
+During an update, there is a folder named `easyhdr.exe.update` next to `easyhdr.exe`. If the power fails at the worst moment and EasyHDR does not start any more, that folder has the previous version, `old.exe`: move it back to the place of `easyhdr.exe`.
 
 ## Logs
 
@@ -97,7 +108,7 @@ With `trace` instead of `debug`, the log also has every check of the running pro
 - `tray-icon` - System tray integration
 - `rfd` - Native file dialogs
 - `tauri-winrt-notification` - Toast notifications
-- `reqwest` - Update checking
+- `reqwest` and `sha2` - Downloading and verifying updates
 
 ## Development
 

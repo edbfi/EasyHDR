@@ -90,7 +90,7 @@ export struct PreferenceValues {
     minimize-to-tray-on-close: bool,
     show-tray-notifications: bool,
     show-update-notifications: bool,
-    auto-open-release-page: bool,
+    automatic-updates: bool,
 }
 
 export enum IconReload { idle, running, done, failed }
@@ -106,14 +106,48 @@ export global Preferences {
     callback reload-icons();
 }
 
-export enum UpdateState { idle, checking, up-to-date, available, failed }
+export enum UpdateState {
+    idle,
+    checking,
+    up-to-date,
+    // There is a newer version, but nothing to download yet
+    announced,
+    // The next step takes a click
+    available,
+    downloading,
+    ready,
+    installing,
+    failed,
+}
 
 export global Updates {
     in-out property <string> version;
     in-out property <string> build-id;
     in-out property <UpdateState> state;
+    // The newer version. Empty if the search for one failed.
     in-out property <string> latest-version;
+    in-out property <int> percent;
+    in-out property <int> received-mb;
+    in-out property <int> total-mb;
+    // What went wrong, and whether the user has to download the new version
+    in-out property <string> problem;
+    in-out property <bool> needs-download-page;
+    // Set after an update, until the user has looked at what is new
+    in-out property <string> updated-to;
+
+    out property <bool> has-failed: root.state == UpdateState.failed && root.latest-version != "";
 
     callback check();
+    callback download();
+    callback install();
     callback open-download-page();
+    callback open-release-notes();
+}
+
+// Asked before the app exits during an update
+export global ExitQuestion {
+    in-out property <bool> is-open;
+
+    callback stay();
+    callback leave();
 }
