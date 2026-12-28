@@ -1,12 +1,14 @@
-//! Where icons come from: the programs themselves.
+//! Where icons come from: the programs and Store apps themselves.
 
 mod executable;
 
 use super::Icon;
+use crate::config::UwpApp;
 use std::env;
 use std::fs::File;
 use std::path::{Path, PathBuf};
 use tracing::debug;
+use uuid::Uuid;
 
 /// Icon of an executable, or `None` if it cannot be read, for example because its drive is not
 /// connected
@@ -35,6 +37,43 @@ fn of_windows_program(exe_path: &Path) -> Option<Icon> {
         .join(exe_path.file_name()?)
         .with_added_extension("mun");
     executable::first_icon(File::open(file).ok()?)
+}
+
+/// Icons of Store apps, by the ID of the application. Those that cannot be read are missing.
+///
+/// Takes hundreds of milliseconds, unless there are no `apps`. Only Windows has them.
+#[cfg_attr(
+    not(windows),
+    expect(unused_variables, reason = "Only used on Windows")
+)]
+pub(super) fn of_store_apps(apps: &[&UwpApp]) -> Vec<(Uuid, Icon)> {
+    cfg_select! {
+        windows => {
+            if apps.is_empty() {
+                return Vec::new();
+            }
+            let packages = crate::uwp::enumerate_packages().unwrap_or_else(|e| {
+                tracing::warn!("The icons of Store apps are missing: {e}");
+                Vec::new()
+            });
+            let icon = |app: &UwpApp| {
+                packages
+                    .iter()
+                    .find(|package| package.package_family_name == app.package_family_name)?
+                    .load_logo()
+            };
+            apps.iter()
+                .filter_map(|app| {
+                    let icon = icon(app);
+                    if icon.is_none() {
+                        debug!("No icon found for {}", app.display_name);
+                    }
+                    Some((app.id, icon?))
+                })
+                .collect()
+        }
+        _ => { Vec::new() }
+    }
 }
 
 #[cfg(test)]

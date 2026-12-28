@@ -2,8 +2,7 @@
 //!
 //! Packages are identified by their family name, which stays the same across updates.
 
-pub mod enumerator;
-pub mod icon;
+mod enumerator;
+mod icon;
 
 pub use enumerator::{UwpPackageInfo, enumerate_packages};
-pub use icon::load_logo;

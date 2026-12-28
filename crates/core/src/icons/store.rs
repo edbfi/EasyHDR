@@ -74,7 +74,7 @@ impl IconStore {
     /// Load the icons that are not loaded, from the disk if possible and else from the
     /// executables.
     ///
-    /// The icons of Store apps are only on the disk. See [`Self::load_from_packages`].
+    /// The icons of Store apps are only on the disk. See [`Self::load_all`].
     pub fn load(&self, apps: &[MonitoredApp]) {
         let missing = self.missing(apps);
         let restored: Vec<_> = missing
@@ -91,11 +91,12 @@ impl IconStore {
         }
     }
 
-    /// Ask Windows for the icons of Store apps that are still missing.
+    /// Like [`Self::load`], but also ask Windows for the icons of Store apps that are not on the
+    /// disk.
     ///
     /// Takes hundreds of milliseconds, unless there are none.
-    #[cfg(windows)]
-    pub fn load_from_packages(&self, apps: &[MonitoredApp]) {
+    pub fn load_all(&self, apps: &[MonitoredApp]) {
+        self.load(apps);
         let missing: Vec<_> = self
             .missing(apps)
             .into_iter()
@@ -104,23 +105,8 @@ impl IconStore {
                 MonitoredApp::Win32(_) => None,
             })
             .collect();
-        if missing.is_empty() {
-            return;
-        }
-        let packages = crate::uwp::enumerate_packages().unwrap_or_else(|e| {
-            warn!("The icons of Store apps are missing: {e}");
-            Vec::new()
-        });
-        for app in missing {
-            let logo = packages
-                .iter()
-                .find(|package| package.package_family_name == app.package_family_name)
-                .and_then(|package| crate::uwp::load_logo(package.logo_stream.as_ref()?));
-            if let Some(logo) = logo {
-                self.keep(app.id, logo);
-            } else {
-                debug!("No icon found for {}", app.display_name);
-            }
+        for (id, icon) in source::of_store_apps(&missing) {
+            self.keep(id, icon);
         }
     }
 

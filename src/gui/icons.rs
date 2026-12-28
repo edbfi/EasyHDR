@@ -40,16 +40,16 @@ pub(super) fn from_image(image: &Image) -> Option<Icon> {
 
 /// Free the icons while the window is hidden
 pub(super) fn release(library: &SharedLibrary) {
-    library.icons.release();
+    library.release_icons();
     debug!("Released application icons");
-    memory::log_usage(library.icons.usage());
+    memory::log_usage(library.icon_usage());
 }
 
 /// Load the icons freed by [`release`]
 pub(super) fn load(library: &SharedLibrary) {
     library.load_icons();
     debug!("Loaded application icons");
-    memory::log_usage(library.icons.usage());
+    memory::log_usage(library.icon_usage());
 }
 
 /// Replace the saved icons with new ones from the applications, in the background
@@ -101,11 +101,13 @@ pub(super) fn forget_result(window: &MainWindow) {
     }
 }
 
-/// Icons that cannot be read stay as they are, and so do those of apps added in the meantime.
+/// Icons that cannot be read stay as they are.
 fn renew(library: &AppLibrary) -> Result<()> {
-    let apps = library.read(|config| config.monitored_apps.clone());
     // Enumerating takes hundreds of milliseconds, so only do it if needed
-    let has_store_apps = apps.iter().any(|app| matches!(app, MonitoredApp::Uwp(_)));
+    let has_store_apps = library.read(|config| {
+        let mut apps = config.monitored_apps.iter();
+        apps.any(|app| matches!(app, MonitoredApp::Uwp(_)))
+    });
     let (store_apps, result) = if has_store_apps {
         match platform::installed_store_apps() {
             Ok(store_apps) => (store_apps, Ok(())),
@@ -119,7 +121,7 @@ fn renew(library: &AppLibrary) -> Result<()> {
         .into_iter()
         .filter_map(|app| Some((app.package_family_name, app.icon?)))
         .collect();
-    library.icons.renew(&apps, &store_icons)?;
+    library.renew_icons(&store_icons)?;
     result
 }
 
@@ -144,12 +146,12 @@ mod tests {
         platform::install_store_apps(vec![("Photos", Some(icon(2)))]);
         let test = TestApp::new(vec![app.clone()]);
         test.window.show().unwrap();
-        test.library.icons.add(&app, Some(icon(1)));
+        test.give_icon(&app, &icon(1));
 
         show_read(&test.window, &test.library, renew(&test.library));
 
         assert_eq!(test.global::<Icons>().get_state(), IconReload::Done);
-        assert_eq!(test.library.icons.get(app.id()), Some(icon(2)));
+        assert_eq!(test.library.icon(app.id()), Some(icon(2)));
     }
 
     #[test]

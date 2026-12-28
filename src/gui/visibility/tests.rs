@@ -15,7 +15,7 @@ fn the_title_bar_has_the_color_of_the_window() {
 fn closing_hides_or_exits_as_configured() {
     let photos = store_app("Photos");
     let mut test = TestApp::new(vec![photos.clone()]);
-    test.library.icons.add(&photos, Some(icon(3)));
+    test.give_icon(&photos, &icon(3));
     let setting = "Keep running in the tray when I close the window";
     test.click("Settings");
     test.click(setting);
@@ -25,7 +25,7 @@ fn closing_hides_or_exits_as_configured() {
     window.window().dispatch_event(WindowEvent::CloseRequested);
     assert!(!window.window().is_visible());
     assert!(!platform::has_exited());
-    let has_icon = |test: &TestApp| test.library.icons.get(photos.id()).is_some();
+    let has_icon = |test: &TestApp| test.library.icon(photos.id()).is_some();
     assert!(!has_icon(&test));
 
     window.invoke_open();

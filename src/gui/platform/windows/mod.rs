@@ -40,7 +40,7 @@ pub fn installed_store_apps() -> Result<Vec<InstalledStoreApp>> {
 
 fn store_app(package: UwpPackageInfo) -> InstalledStoreApp {
     InstalledStoreApp {
-        icon: package.logo_stream.as_ref().and_then(uwp::load_logo),
+        icon: package.load_logo(),
         package_family_name: package.package_family_name,
         app_id: package.app_id,
         display_name: package.display_name,

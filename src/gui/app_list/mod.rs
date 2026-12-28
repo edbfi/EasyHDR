@@ -154,7 +154,7 @@ fn remove(window: &MainWindow, library: &SharedLibrary, id: Uuid, removed: &mut 
         warn!("App {id} is no longer in the list");
         return;
     };
-    let icon = library.icons.get(id);
+    let icon = library.icon(id);
     let saved = library.remove_app(id);
     refresh(window, library);
 

@@ -118,12 +118,7 @@ fn run(dirs: &AppDirs, launch: &Launch, mut profiler: StartupProfiler) -> Result
     let config = ConfigStore::open(ConfigFile::new(&config_file))
         .with_context(|| format!("Failed to read {}", config_file.display()))?;
     let icons = IconStore::new(dirs.icon_cache());
-    config.read(|config| {
-        let apps = &config.monitored_apps;
-        icons.load(apps);
-        #[cfg(windows)]
-        icons.load_from_packages(apps);
-    });
+    config.read(|config| icons.load_all(&config.monitored_apps));
     profiler.record_phase("Configuration Load");
 
     // The executable may have moved since the entry was written
@@ -147,7 +142,7 @@ fn run(dirs: &AppDirs, launch: &Launch, mut profiler: StartupProfiler) -> Result
             .map_or_else(|| format!("{e:#}"), EasyHdrError::startup_advice);
         show_error_and_exit(&format!("Failed to initialize EasyHDR:\n\n{message}"))
     });
-    memory::log_usage(library.icons.usage());
+    memory::log_usage(library.icon_usage());
 
     process_monitor.start();
     profiler.record_phase("Application Ready");
@@ -159,7 +154,7 @@ fn run(dirs: &AppDirs, launch: &Launch, mut profiler: StartupProfiler) -> Result
         .run(launch.shows_window())
         .context("GUI event loop terminated with error")?;
 
-    memory::log_usage(library.icons.usage());
+    memory::log_usage(library.icon_usage());
     info!("EasyHDR shutting down");
     if let Ending::Restart { shows_window } = ending {
         // Has to be the last thing, because the log and the settings belong to the new version now

@@ -7,7 +7,7 @@ use crate::{Apps, Display, HdrStatus, MainWindow, Notice};
 use easyhdr::app_dirs::AppDirs;
 use easyhdr::config::{AppConfig, ConfigFile, MonitoredApp, UserPreferences};
 use easyhdr::controller::{AppState, ControllerHandle};
-use easyhdr::icons::{Icon, IconStore};
+use easyhdr::icons::{Icon, IconCache, IconStore};
 use easyhdr::update::{Command, UpdateStatus, UpdaterHandle};
 use i_slint_backend_testing::{AccessibleRole, ElementHandle, ElementRoot};
 use slint::platform::{Key, PointerEventButton, WindowEvent};
@@ -109,6 +109,13 @@ impl TestApp {
     /// The configuration as it is on the disk
     pub fn saved_config(&self) -> AppConfig {
         ConfigFile::new(self.dirs().config_file()).load().unwrap()
+    }
+
+    /// Load an icon for an application that has none
+    pub fn give_icon(&self, app: &MonitoredApp, icon: &Icon) {
+        let cache = IconCache::new(self.dirs().icon_cache());
+        cache.save_icon(app.id(), icon).unwrap();
+        self.library.load_icons();
     }
 
     /// The icon of an application as it is on the disk
