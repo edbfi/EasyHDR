@@ -26,11 +26,12 @@ use std::time::Duration;
 use tempfile::{TempDir, tempdir};
 use uuid::Uuid;
 
-const INTERACTIVE: [AccessibleRole; 5] = [
+const INTERACTIVE: [AccessibleRole; 6] = [
     AccessibleRole::Button,
     AccessibleRole::Checkbox,
     AccessibleRole::Slider,
     AccessibleRole::Switch,
+    AccessibleRole::Tab,
     AccessibleRole::TextInput,
 ];
 
@@ -265,6 +266,10 @@ impl TestApp {
         self.control(label).accessible_enabled() == Some(true)
     }
 
+    pub fn is_selected(&self, label: &str) -> bool {
+        self.control(label).accessible_item_selected() == Some(true)
+    }
+
     pub fn is_checked(&self, label: &str) -> bool {
         self.control(label).accessible_checked() == Some(true)
     }
@@ -297,18 +302,6 @@ impl TestApp {
         window.dispatch_event(WindowEvent::PointerPressed { position, button });
         elapse(Duration::from_millis(50));
         window.dispatch_event(WindowEvent::PointerReleased { position, button });
-        self.settle();
-    }
-
-    /// Turn the mouse wheel in the middle of the window
-    pub fn scroll_down(&mut self) {
-        let window = self.window.window();
-        let size = window.size().to_logical(window.scale_factor());
-        window.dispatch_event(WindowEvent::PointerScrolled {
-            position: LogicalPosition::new(size.width / 2.0, size.height / 2.0),
-            delta_x: 0.0,
-            delta_y: -1000.0,
-        });
         self.settle();
     }
 

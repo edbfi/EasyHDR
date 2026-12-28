@@ -1,0 +1,148 @@
+import { Theme } from "theme.slint";
+import { FocusRing } from "controls.slint";
+
+component Tab {
+    in property <string> text;
+    in property <int> index;
+    in property <bool> is-current;
+    in property <bool> has-focus;
+    in property <string> note;
+    in property <bool> note-is-problem;
+    callback chosen(by-keyboard: bool);
+
+    property <length> margin: Theme.space-l;
+
+    min-width: label.min-width + 2 * root.margin;
+    horizontal-stretch: 0;
+
+    accessible-role: tab;
+    accessible-label: root.text;
+    accessible-description: root.note;
+    accessible-item-index: root.index;
+    accessible-item-selectable: true;
+    accessible-item-selected: root.is-current;
+    accessible-action-default => { root.chosen(true); }
+
+    touch := TouchArea {
+        clicked => { root.chosen(false); }
+    }
+
+    // For screen readers, which may ask for the focus on any tab. That opens it, like the arrow keys.
+    FocusScope {
+        x: 0;
+        width: 0;
+        focus-on-tab-navigation: false;
+        focus-gained => { root.chosen(true); }
+    }
+
+    label := Text {
+        text: root.text;
+        color: root.is-current || touch.has-hover ? Theme.text : Theme.text-quiet;
+        font-size: Theme.text-body;
+        accessible-role: none;
+        animate color { duration: Theme.feedback; }
+    }
+
+    // In the margin, so that nothing moves when it appears
+    if root.note != "": Rectangle {
+        x: label.x + label.width + 3px;
+        y: label.y + 2px;
+        width: 6px;
+        height: 6px;
+        border-radius: 3px;
+        background: root.note-is-problem ? Theme.error : Theme.accent;
+        accessible-role: AccessibleRole.text;
+        accessible-label: root.note;
+        accessible-live-region: polite;
+    }
+
+    Rectangle {
+        y: parent.height - self.height;
+        width: root.is-current ? parent.width - 2 * root.margin : 0px;
+        height: 2px;
+        background: Theme.accent;
+        animate width { duration: Theme.feedback; easing: ease-out; }
+    }
+
+    if root.has-focus: FocusRing {
+        y: 2px;
+        height: parent.height - 6px; // Clear of the line
+    }
+}
+
+// A row of tabs. It knows which one is current, and leaves the pages to its owner.
+export component TabBar {
+    in property <[string]> titles;
+    in-out property <int> current;
+    // The tab with a dot, and what the dot stands for. There is none without a note.
+    in property <int> noted;
+    in property <string> note;
+    in property <bool> note-is-problem;
+
+    // Like in Windows, the focus only shows if the keyboard is in use
+    property <bool> by-keyboard;
+
+    function choose(index: int, by-keyboard: bool) {
+        root.by-keyboard = by-keyboard;
+        root.current = index;
+        // The control that had the focus may leave together with its page
+        keys.focus();
+    }
+
+    height: 36px;
+    vertical-stretch: 0;
+    forward-focus: keys;
+
+    accessible-role: tab-list;
+    accessible-orientation: horizontal;
+    accessible-item-count: root.titles.length;
+    accessible-delegate-focus: root.current;
+
+    Rectangle {
+        y: parent.height - self.height;
+        height: 1px;
+        background: Theme.edge;
+    }
+
+    HorizontalLayout {
+        alignment: start;
+        // The texts line up with everything else
+        padding-left: Theme.margin - Theme.space-l;
+
+        for title[index] in root.titles: Tab {
+            text: title;
+            index: index;
+            is-current: index == root.current;
+            has-focus: self.is-current && keys.has-focus && root.by-keyboard;
+            note: index == root.noted ? root.note : "";
+            note-is-problem: root.note-is-problem;
+            chosen(by-keyboard) => { root.choose(index, by-keyboard); }
+        }
+    }
+
+    keys := FocusScope {
+        x: 0;
+        width: 0; // Clicks are for the tabs
+
+        focus-gained(reason) => {
+            if reason == FocusReason.tab-navigation {
+                root.by-keyboard = true;
+            }
+        }
+        key-pressed(event) => {
+            if event.text == Key.LeftArrow {
+                root.current = max(root.current - 1, 0);
+            } else if event.text == Key.RightArrow {
+                root.current = min(root.current + 1, root.titles.length - 1);
+            } else if event.text == Key.Home {
+                root.current = 0;
+            } else if event.text == Key.End {
+                root.current = root.titles.length - 1;
+            } else {
+                return reject;
+            }
+            root.by-keyboard = true;
+            accept
+        }
+    }
+}

@@ -1,0 +1,100 @@
+import { ActionRow, RowText, SwitchRow } from "controls.slint";
+import { Theme } from "theme.slint";
+import { Preferences, Updates, UpdateState } from "state.slint";
+
+// The version, and how far an update to the next one is
+component UpdateRow inherits VerticalLayout {
+    property <bool> is-downloading: Updates.state == UpdateState.downloading;
+    // Room for two lines, so that what is below stays in its place
+    property <length> row-height: 48px;
+
+    if !root.is-downloading: ActionRow {
+        min-height: root.row-height;
+        text: "Version " + Updates.version + " (" + Updates.build-id + ")";
+        hint: Updates.awaits-user != "" ? Updates.awaits-user
+            : Updates.state == UpdateState.checking ? "Checking for updates…"
+            : Updates.state == UpdateState.up-to-date ? "This is the latest version"
+            : Updates.state == UpdateState.announced ? "Version " + Updates.latest-version + " is out. Its download is not there yet."
+            : Updates.state == UpdateState.installing ? "Installing version " + Updates.latest-version + "…"
+            : Updates.state == UpdateState.failed ? Updates.problem
+            : "";
+        // The dot on the tab announces what awaits the user, on every page
+        hint-is-live: Updates.awaits-user == "";
+        action: Updates.state == UpdateState.available ? "Download"
+            : Updates.state == UpdateState.ready || Updates.state == UpdateState.installing ? "Restart to update"
+            : !Updates.has-failed ? "Check for updates"
+            : Updates.needs-download-page ? "Open download page"
+            : "Try again";
+        enabled: Updates.state != UpdateState.checking && Updates.state != UpdateState.installing;
+        clicked => {
+            if Updates.state == UpdateState.ready {
+                Updates.install();
+            } else if Updates.has-failed && Updates.needs-download-page {
+                Updates.open-download-page();
+            } else if Updates.has-failed || Updates.state == UpdateState.available {
+                Updates.download();
+            } else {
+                Updates.check();
+            }
+        }
+    }
+
+    if root.is-downloading: HorizontalLayout {
+        min-height: root.row-height;
+        padding-left: Theme.space-m;
+        padding-right: Theme.space-m;
+        spacing: Theme.space-l;
+
+        RowText {
+            text: "Version " + Updates.version + " (" + Updates.build-id + ")";
+            hint: "Downloading version " + Updates.latest-version + ", " + Updates.received-mb + " of " + Updates.total-mb + " MB";
+            // Not every megabyte is worth an announcement
+            hint-is-live: false;
+        }
+
+        Text {
+            text: Updates.percent + "%";
+            color: Theme.text-quiet;
+            font-size: Theme.text-body;
+            vertical-alignment: center;
+            accessible-role: progress-indicator;
+            accessible-label: "Downloading version " + Updates.latest-version;
+            accessible-value: Updates.percent + "%";
+            accessible-value-minimum: 0;
+            accessible-value-maximum: 100;
+        }
+    }
+
+    // Keeps its place while there is nothing to show
+    HorizontalLayout {
+        padding-left: Theme.space-m;
+        padding-right: Theme.space-m;
+
+        track := Rectangle {
+            height: 4px;
+            border-radius: 2px;
+            background: root.is-downloading ? Theme.edge : transparent;
+
+            Rectangle {
+                x: 0;
+                width: track.width * Updates.percent / 100;
+                border-radius: 2px;
+                background: root.is-downloading ? Theme.accent : transparent;
+            }
+        }
+    }
+}
+
+// The version of the app, and how it gets the next one
+export component UpdatesPage inherits VerticalLayout {
+    spacing: Theme.space-m;
+
+    UpdateRow { }
+
+    SwitchRow {
+        text: "Install updates automatically";
+        hint: "When no app is running and the window is hidden in the tray";
+        checked <=> Preferences.values.automatic-updates;
+        toggled => { Preferences.apply(); }
+    }
+}

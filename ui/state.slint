@@ -136,6 +136,11 @@ export global Updates {
     in-out property <string> updated-to;
 
     out property <bool> has-failed: root.state == UpdateState.failed && root.latest-version != "";
+    // What the user has to deal with, in words. Empty if there is nothing.
+    out property <string> awaits-user: root.has-failed ? root.problem
+        : root.state == UpdateState.available ? "Version " + root.latest-version + " is available"
+        : root.state == UpdateState.ready ? "Version " + root.latest-version + " is ready"
+        : "";
 
     callback check();
     callback download();

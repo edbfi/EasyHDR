@@ -290,6 +290,8 @@ export component SwitchRow {
         RowText {
             text: root.text;
             hint: root.hint;
+            // It explains the setting, and never changes
+            hint-is-live: false;
             enabled: root.enabled;
         }
 
@@ -298,6 +300,37 @@ export component SwitchRow {
             checked <=> root.checked;
             label: root.text;
             toggled => { root.toggled(); }
+        }
+    }
+}
+
+// Something that can be done, with the result below its name
+export component ActionRow inherits HorizontalLayout {
+    in property <string> text;
+    in property <string> hint;
+    in property <bool> hint-is-live: true;
+    in property <string> action;
+    in property <bool> enabled: true;
+    callback clicked;
+
+    min-height: 40px;
+    padding-left: Theme.space-m;
+    padding-right: Theme.space-m;
+    spacing: Theme.space-l;
+
+    RowText {
+        text: root.text;
+        hint: root.hint;
+        hint-is-live: root.hint-is-live;
+    }
+
+    VerticalLayout {
+        alignment: center;
+
+        ActionButton {
+            text: root.action;
+            enabled: root.enabled;
+            clicked => { root.clicked(); }
         }
     }
 }
