@@ -4,7 +4,7 @@ use easyhdr::utils::{UpdateCheckResult, UpdateChecker, autostart};
 use easyhdr::uwp::{self, UwpPackageInfo};
 use std::path::PathBuf;
 use tauri_winrt_notification::{Duration, Toast};
-use tracing::{info, warn};
+use tracing::{debug, warn};
 
 /// Let the user choose executables, returning none if they cancel
 pub fn pick_executables() -> Vec<PathBuf> {
@@ -26,7 +26,7 @@ pub fn show_long_toast(title: &str, message: &str) {
 }
 
 fn toast(title: &str, message: &str, duration: Duration) {
-    info!("Showing notification: {message}");
+    debug!("Showing notification: {message}");
     let shown = Toast::new(Toast::POWERSHELL_APP_ID)
         .title(title)
         .text1(message)

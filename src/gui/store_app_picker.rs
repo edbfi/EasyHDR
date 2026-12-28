@@ -8,7 +8,7 @@ use easyhdr::error::Result;
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 use std::collections::HashSet;
 use std::thread;
-use tracing::{info, warn};
+use tracing::{debug, warn};
 
 pub(super) fn connect(window: &MainWindow, library: &SharedLibrary) {
     let picker = window.global::<StoreAppPicker>();
@@ -75,7 +75,7 @@ pub(super) fn show_found(
     picker.set_loading(false);
     match found {
         Ok(found) => {
-            info!("Found {} Store apps", found.len());
+            debug!("Found {} Store apps", found.len());
             let listed = library.read(|config| listed_packages(&config.monitored_apps));
             let mut apps: Vec<_> = found.into_iter().map(|app| row(app, &listed)).collect();
             // Those that cannot be chosen come last, where the arrow keys do not have to pass them

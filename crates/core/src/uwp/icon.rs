@@ -5,7 +5,7 @@
 use crate::error::BoxError;
 use crate::icons::Icon;
 use image::{RgbaImage, imageops};
-use tracing::warn;
+use tracing::debug;
 use windows::Storage::Streams::{DataReader, RandomAccessStreamReference};
 
 const MAX_LOGO_BYTES: u64 = 10_000_000;
@@ -14,7 +14,7 @@ const MAX_LOGO_BYTES: u64 = 10_000_000;
 pub fn load_logo(stream_ref: &RandomAccessStreamReference) -> Option<Icon> {
     read(stream_ref)
         .and_then(|logo| decode(&logo))
-        .inspect_err(|e| warn!("Failed to read a package logo: {e}"))
+        .inspect_err(|e| debug!("Failed to read a package logo: {e}"))
         .ok()
 }
 

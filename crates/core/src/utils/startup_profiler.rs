@@ -1,16 +1,14 @@
 //! Time from launch to window, to watch the target of 200 ms.
 
 use std::time::{Duration, Instant};
-use tracing::{debug, info, warn};
+use tracing::{debug, info};
 
-const LIMIT_MS: f64 = 200.0;
+const TARGET: Duration = Duration::from_millis(200);
 
 /// Startup phase identifiers
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StartupPhase {
-    /// Application entry point
-    AppStart,
-    /// Logging system initialization
+    /// Single instance check and logging system initialization
     LoggingInit,
     /// Windows version detection
     VersionDetection,
@@ -34,7 +32,6 @@ impl StartupPhase {
     /// Human-readable name
     pub fn name(self) -> &'static str {
         match self {
-            Self::AppStart => "Application Start",
             Self::LoggingInit => "Logging Initialization",
             Self::VersionDetection => "Version Detection",
             Self::ConfigLoad => "Configuration Load",
@@ -48,18 +45,10 @@ impl StartupPhase {
     }
 }
 
-/// How long a startup phase took
-struct PhaseTiming {
-    phase: StartupPhase,
-    /// Time since the previous phase ended
-    duration: Duration,
-}
-
-/// Records how long each startup phase takes
+/// Measures how long startup and each of its phases take
 pub struct StartupProfiler {
     app_start: Instant,
     last_phase_end: Instant,
-    timings: Vec<PhaseTiming>,
 }
 
 impl StartupProfiler {
@@ -69,34 +58,20 @@ impl StartupProfiler {
         Self {
             app_start: now,
             last_phase_end: now,
-            timings: Vec::new(),
         }
     }
 
-    /// Record the end of a phase, which began when the previous one ended.
+    /// Log the time of a phase, which began when the previous one ended.
     pub fn record_phase(&mut self, phase: StartupPhase) {
         let now = Instant::now();
         let duration = now.duration_since(self.last_phase_end);
         self.last_phase_end = now;
-        self.timings.push(PhaseTiming { phase, duration });
         debug!("Startup phase {} took {duration:.2?}", phase.name());
     }
 
-    /// Log the time of each phase, with a warning if startup took longer than the target.
-    pub fn log_summary(&self) {
-        let total_ms = milliseconds(self.app_start.elapsed());
-        info!("Startup took {total_ms:.2} ms");
-        for PhaseTiming { phase, duration } in &self.timings {
-            let phase_ms = milliseconds(*duration);
-            let percentage = phase_ms / total_ms * 100.0;
-            info!("  {}: {phase_ms:.2} ms ({percentage:.1}%)", phase.name());
-        }
-        if total_ms >= LIMIT_MS {
-            warn!("Startup exceeded the target of {LIMIT_MS} ms");
-        }
+    /// Log the time since the start.
+    pub fn log_total(&self) {
+        let total = self.app_start.elapsed();
+        info!("Startup took {total:.0?}, the target is {TARGET:?}");
     }
-}
-
-fn milliseconds(duration: Duration) -> f64 {
-    duration.as_secs_f64() * 1000.0
 }

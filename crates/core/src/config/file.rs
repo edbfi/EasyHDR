@@ -5,7 +5,7 @@ use crate::error::Result;
 use serde_json::{Map, Value};
 use std::fs;
 use std::path::{Path, PathBuf};
-use tracing::{error, info, warn};
+use tracing::{debug, info, warn};
 
 /// A configuration file
 #[derive(Debug, Clone)]
@@ -29,9 +29,7 @@ impl ConfigFile {
             return Ok(AppConfig::default());
         }
 
-        // Logged here because the app exits on this error, before it has a window to show it in
-        let json = fs::read_to_string(path)
-            .inspect_err(|e| error!("Failed to read the configuration {path:?}: {e}"))?;
+        let json = fs::read_to_string(path)?;
         Ok(parse(&json, path))
     }
 
@@ -46,7 +44,7 @@ impl ConfigFile {
         }
         fs::write(&temp_path, json)?;
         fs::rename(&temp_path, path)?;
-        info!("Configuration saved to {path:?}");
+        debug!("Configuration saved to {path:?}");
         Ok(())
     }
 }

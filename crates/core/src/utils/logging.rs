@@ -1,84 +1,82 @@
-//! Logging to `app.log`, with one file for each of the last 10 sessions.
+//! Sets up the log: what goes into it, and what a line looks like.
+//!
+//! # Levels
+//!
+//! - `error`: something that the user relies on does not work, and `EasyHDR` has given up on it.
+//! - `warn`: something went wrong, but `EasyHDR` tries again or does without it.
+//! - `info`: what `EasyHDR` does and why, above all why HDR is switched or not. A few lines for
+//!   each thing that happens, and none that repeat while nothing does. This is the default.
+//! - `debug`: the details for finding the cause of a problem, such as events, states and timings,
+//!   and failures that are to be expected.
+//! - `trace`: whatever repeats with every poll or check.
+//!
+//! An error is logged where it is handled. Code that returns it to its caller leaves that to them.
 
-use crate::error::{EasyHdrError, Result};
-use std::fs;
+mod rotating_file;
+
+use rotating_file::RotatingFile;
+use std::env;
+use std::panic;
 use std::path::Path;
-use tracing_appender::rolling::{RollingFileAppender, Rotation};
-use tracing_subscriber::{EnvFilter, fmt};
+use std::sync::Mutex;
+use std::thread;
+use time::macros::format_description;
+use tracing::{error, warn};
+use tracing_subscriber::EnvFilter;
+use tracing_subscriber::fmt::time::LocalTime;
 
-/// Number of old log files to keep (`app.log.1` through `app.log.9`)
-const MAX_OLD_LOGS: u8 = 9;
+/// Dependencies only log errors. Their warnings are meant for developers, such as the one about
+/// graphics performance that `wgpu` logs at every start.
+const DEFAULT_FILTER: &str = "error,easyhdr=info";
 
-/// Initialize the logging system, with the files in `log_dir`.
+/// Log to `app.log` in `log_dir` from now on, including panics.
 ///
-/// The `RUST_LOG` environment variable overrides the default level, INFO.
-pub fn init_logging(log_dir: &Path) -> Result<()> {
-    fs::create_dir_all(log_dir)?;
-    rotate_logs(log_dir)?;
+/// The `RUST_LOG` environment variable overrides which levels are logged. Without access to the
+/// files, the application runs all the same, but without a log.
+///
+/// Only one process may use `log_dir` at a time.
+pub fn init_logging(log_dir: &Path) {
+    let requested = EnvFilter::try_from_default_env();
+    // It is also an error if the variable is not set
+    let mistake = requested
+        .as_ref()
+        .err()
+        .filter(|_| env::var_os(EnvFilter::DEFAULT_ENV).is_some())
+        .map(ToString::to_string);
 
-    // The appender can only rotate by time, not by session
-    let file_appender = RollingFileAppender::builder()
-        .rotation(Rotation::NEVER)
-        .filename_prefix("app")
-        .filename_suffix("log")
-        .build(log_dir)
-        .map_err(|e| EasyHdrError::Logging(Box::new(e)))?;
-
-    let subscriber = fmt()
-        .with_writer(file_appender)
-        .with_env_filter(
-            EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
-        )
+    // The offset tells the time zone, and which of two equal times came first when the clocks
+    // are set back
+    let time = LocalTime::new(format_description!(
+        "[year]-[month]-[day] [hour]:[minute]:[second].[subsecond digits:3] \
+         [offset_hour sign:mandatory]:[offset_minute]"
+    ));
+    let result = tracing_subscriber::fmt()
+        .with_env_filter(requested.unwrap_or_else(|_| EnvFilter::new(DEFAULT_FILTER)))
+        .with_timer(time)
         .with_ansi(false)
-        .with_target(true)
-        .with_thread_ids(true)
-        .with_file(true)
-        .with_line_number(true)
-        .finish();
-    tracing::subscriber::set_global_default(subscriber)
-        .map_err(|e| EasyHdrError::Logging(Box::new(e)))
+        .with_writer(Mutex::new(RotatingFile::new(log_dir)))
+        .try_init();
+    if let Err(e) = result {
+        eprintln!("Failed to set up logging: {e}");
+    }
+
+    log_panics();
+    if let Some(e) = mistake {
+        warn!("Using the default log levels, because RUST_LOG is invalid: {e}");
+    }
 }
 
-/// Rename `app.log` to `app.log.1`, `app.log.1` to `app.log.2` and so on, and delete the oldest.
-fn rotate_logs(log_dir: &Path) -> Result<()> {
-    let current = log_dir.join("app.log");
-    let old = |age: u8| log_dir.join(format!("app.log.{age}"));
-    if !current.exists() {
-        return Ok(());
-    }
-
-    if old(MAX_OLD_LOGS).exists() {
-        fs::remove_file(old(MAX_OLD_LOGS))?;
-    }
-    for age in (1..MAX_OLD_LOGS).rev() {
-        if old(age).exists() {
-            fs::rename(old(age), old(age + 1))?;
+/// Nobody sees the standard error output of a Windows application.
+fn log_panics() {
+    let default_hook = panic::take_hook();
+    panic::set_hook(Box::new(move |panic| {
+        let thread = thread::current();
+        let name = thread.name().unwrap_or("unnamed");
+        let message = panic.payload_as_str().unwrap_or("unknown reason");
+        // There always is one at the moment
+        if let Some(location) = panic.location() {
+            error!("Panic in thread '{name}' at {location}: {message}");
         }
-    }
-    fs::rename(current, old(1))?;
-    Ok(())
-}
-
-#[cfg(test)]
-#[expect(clippy::unwrap_used)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn rotation_keeps_the_last_sessions() {
-        let dir = tempfile::tempdir().unwrap();
-        rotate_logs(dir.path()).unwrap();
-
-        for session in 1..=12 {
-            fs::write(dir.path().join("app.log"), format!("session {session}")).unwrap();
-            rotate_logs(dir.path()).unwrap();
-
-            let kept = session.min(MAX_OLD_LOGS);
-            assert_eq!(fs::read_dir(dir.path()).unwrap().count(), usize::from(kept));
-            for age in 1..=kept {
-                let log = fs::read_to_string(dir.path().join(format!("app.log.{age}"))).unwrap();
-                assert_eq!(log, format!("session {}", session + 1 - age));
-            }
-        }
-    }
+        default_hook(panic);
+    }));
 }

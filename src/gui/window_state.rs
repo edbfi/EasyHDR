@@ -6,7 +6,7 @@ use easyhdr::config::WindowState;
 use slint::{ComponentHandle, PhysicalPosition, PhysicalSize};
 use std::cell::RefCell;
 use std::rc::Rc;
-use tracing::{error, info, warn};
+use tracing::{debug, warn};
 
 /// The last position and size worth restoring
 ///
@@ -21,7 +21,7 @@ impl Geometry {
         let saved = library.read(|config| config.window_state.clone());
         let state = clamp(&saved);
         if state == saved {
-            info!("Restoring window state: {state:?}");
+            debug!("Restoring window state: {state:?}");
         } else {
             warn!("Saved window state {saved:?} is out of bounds, using {state:?}");
         }
@@ -49,9 +49,9 @@ impl Geometry {
 
     pub(super) fn save(&self, library: &SharedLibrary) {
         let state = self.0.borrow().clone();
-        info!("Saving window state: {state:?}");
+        debug!("Saving window state: {state:?}");
         if let Err(e) = library.set_window_state(state) {
-            error!("Failed to save window state: {e}");
+            warn!("Failed to save window state: {e}");
         }
     }
 }

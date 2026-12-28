@@ -8,7 +8,7 @@ use slint::{CloseRequestResponse, ComponentHandle, PlatformError, Timer, TimerMo
 use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
-use tracing::{error, info, warn};
+use tracing::{debug, error, info, warn};
 
 const WATCH_INTERVAL: Duration = Duration::from_millis(50);
 
@@ -81,7 +81,7 @@ impl Visibility {
         let Some(window) = self.window.upgrade() else {
             return;
         };
-        info!("Opening the window");
+        debug!("Opening the window");
         if !window.window().is_visible() {
             icons::load(&self.library);
             app_list::refresh(&window, &self.library);
@@ -135,7 +135,7 @@ impl Visibility {
 
     /// Hide the window and free its icons, while monitoring continues in the background
     fn hide(&self, window: &MainWindow) {
-        info!("Hiding the window in the tray");
+        debug!("Hiding the window in the tray");
         if let Err(e) = window.hide() {
             warn!("Failed to hide window: {e}");
         }

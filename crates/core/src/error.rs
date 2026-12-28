@@ -91,10 +91,6 @@ pub enum EasyHdrError {
     #[error("User interface error: {0}")]
     Gui(#[source] BoxError),
 
-    /// Failed to set up the log
-    #[error("Logging error: {0}")]
-    Logging(#[source] BoxError),
-
     /// Only one instance may control HDR
     #[error("Another instance of EasyHDR is already running")]
     AlreadyRunning,

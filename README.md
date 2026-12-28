@@ -54,6 +54,19 @@ The application uses Windows Display Configuration APIs to control HDR state, wi
 Configuration is stored at `%APPDATA%\EasyHDR\config.json` and saved automatically.
 If EasyHDR cannot read all of it, it keeps a copy as `config.json.bak` in the same folder before saving again.
 
+## Logs
+
+EasyHDR logs what it does, and why it switched HDR or did not, to `%APPDATA%\EasyHDR\app.log`. A full log file is kept as `app.log.1`, and older ones as `app.log.2` to `app.log.9`. Together they take up to 10 MB.
+
+For a more detailed log, exit EasyHDR from its tray icon and start it from PowerShell:
+
+```powershell
+$env:RUST_LOG = "easyhdr=debug"
+& "C:\path\to\easyhdr.exe"
+```
+
+With `trace` instead of `debug`, the log also has every check of the running processes. The next normal start uses the default again.
+
 ## First Time Setup
 
 <p align="center">

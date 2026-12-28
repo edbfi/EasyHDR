@@ -1,21 +1,18 @@
 //! Memory usage of the process and its icons, to watch the target of 50 MB.
 
 use crate::icons::IconUsage;
-use tracing::{info, warn};
+use tracing::debug;
 
-const LIMIT_MB: f64 = 50.0;
+const TARGET_MB: f64 = 50.0;
 
-/// Log the memory usage, with a warning above the target.
+/// Log the memory usage next to the target.
 pub fn log_usage(icons: IconUsage) {
     let total = megabytes(process_memory());
-    info!(
-        "Memory usage: {total:.2} MB total, {:.2} MB for {} icons",
+    debug!(
+        "Memory usage: {total:.2} MB total, {:.2} MB for {} icons, the target is {TARGET_MB} MB",
         megabytes(icons.bytes),
         icons.count
     );
-    if total >= LIMIT_MB {
-        warn!("Memory usage exceeds the target of {LIMIT_MB} MB");
-    }
 }
 
 #[expect(
@@ -44,7 +41,7 @@ fn process_memory() -> usize {
     match unsafe { GetProcessMemoryInfo(GetCurrentProcess(), &raw mut counters, SIZE) } {
         Ok(()) => counters.WorkingSetSize,
         Err(e) => {
-            warn!("Failed to get process memory info: {e}");
+            debug!("Failed to get process memory info: {e}");
             0
         }
     }

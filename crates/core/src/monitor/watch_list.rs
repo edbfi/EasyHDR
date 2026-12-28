@@ -7,7 +7,7 @@ use std::collections::HashSet;
 use std::fmt;
 use std::sync::{Arc, mpsc};
 use std::time::Duration;
-use tracing::{debug, warn};
+use tracing::{debug, info};
 
 /// Identifies a monitored application among the running processes
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -21,8 +21,8 @@ pub enum AppIdentifier {
 impl fmt::Display for AppIdentifier {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Win32(name) => write!(f, "Win32: {name}"),
-            Self::Uwp(family_name) => write!(f, "UWP: {family_name}"),
+            Self::Win32(name) => write!(f, "{name} (Win32)"),
+            Self::Uwp(family_name) => write!(f, "{family_name} (UWP)"),
         }
     }
 }
@@ -68,20 +68,20 @@ impl WatchList {
     /// The controller hears of the new list before the process monitor can use it. It therefore
     /// knows the list that a process event is based on, or one that has replaced it.
     pub fn set_apps(&self, apps: &[MonitoredApp]) {
-        let identifiers = apps
+        let identifiers: Vec<_> = apps
             .iter()
             .filter(|app| app.is_enabled())
             .map(AppIdentifier::from)
             .collect();
+        log_watched(&identifiers);
         {
             let mut current = self.apps.lock();
-            current.identifiers = Arc::new(identifiers);
+            current.identifiers = Arc::new(identifiers.into_iter().collect());
             current.generation += 1;
-            debug!("Watching {} application(s)", current.identifiers.len());
             // The process monitor waits for the lock, and an unbounded channel never blocks
             let event = AppEvent::WatchListChanged(current.clone());
             if self.event_sender.send(event).is_err() {
-                warn!("Nothing reacts to the watch list, because the controller is gone");
+                debug!("Nothing reacts to the watch list, because the controller is gone");
             }
         }
         self.changed.notify_all();
@@ -103,5 +103,14 @@ impl WatchList {
             }
             None => self.changed.wait_while(&mut current, unchanged),
         }
+    }
+}
+
+fn log_watched(apps: &[AppIdentifier]) {
+    if apps.is_empty() {
+        info!("No app is monitored, so nothing switches HDR");
+    } else {
+        let names: Vec<_> = apps.iter().map(ToString::to_string).collect();
+        info!("Monitoring {}", names.join(", "));
     }
 }

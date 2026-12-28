@@ -65,23 +65,25 @@ impl AppLibrary {
 
     /// Add an application and watch it. Without an `icon`, it gets the one of its executable.
     pub fn add_app(&self, app: MonitoredApp, icon: Option<Icon>) -> Result<()> {
-        info!("Adding application: {app}");
+        info!("Adding {app}");
         self.icons.add(&app, icon);
         self.change_apps(|apps| apps.push(app))
     }
 
     /// Remove an application together with its icon, and no longer watch it.
     pub fn remove_app(&self, id: Uuid) -> Result<()> {
-        info!("Removing application {id}");
+        if let Some(app) = self.app(id) {
+            info!("Removing {app}");
+        }
         self.icons.remove(id);
         self.change_apps(|apps| apps.retain(|app| app.id() != id))
     }
 
     /// Start or stop watching an application without removing it.
     pub fn set_app_enabled(&self, id: Uuid, enabled: bool) -> Result<()> {
-        info!("Setting application {id} to enabled={enabled}");
         self.change_apps(|apps| {
             if let Some(app) = apps.iter_mut().find(|app| app.id() == id) {
+                info!("{} {app}", if enabled { "Enabling" } else { "Disabling" });
                 app.set_enabled(enabled);
             }
         })

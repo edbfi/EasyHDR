@@ -18,7 +18,7 @@ use crate::hdr::{DisplayId, DisplayState, HdrControl};
 use std::sync::mpsc;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
-use tracing::{debug, info, warn};
+use tracing::{debug, warn};
 
 /// Number of rechecks after an announcement, 500 ms apart
 const MAX_RECHECKS: u32 = 10;
@@ -91,13 +91,13 @@ impl HdrStateMonitor {
         thread::spawn(move || {
             #[cfg(windows)]
             match window::run(self) {
-                Ok(()) => info!("HDR state monitor stopped"),
+                Ok(()) => warn!("HDR state monitor stopped"),
                 Err(e) => tracing::error!("HDR state monitor failed: {e}"),
             }
             #[cfg(not(windows))]
             {
                 drop(self);
-                info!("HDR state monitoring is only supported on Windows");
+                debug!("HDR state monitoring is only supported on Windows");
             }
         })
     }
@@ -179,7 +179,7 @@ impl HdrStateMonitor {
     fn send_event(&self, event: HdrStateEvent) {
         debug!("Reporting {event:?}");
         if let Err(e) = self.event_sender.send(AppEvent::HdrState(event)) {
-            warn!("Failed to send HDR state event: {e}");
+            debug!("Failed to send HDR state event: {e}");
         }
     }
 }

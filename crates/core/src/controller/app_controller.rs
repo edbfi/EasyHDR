@@ -81,7 +81,7 @@ impl AppController {
     /// Handle events and delayed switches in a background thread, until the application exits.
     pub fn spawn(mut self, events: mpsc::Receiver<AppEvent>) -> JoinHandle<()> {
         thread::spawn(move || {
-            info!("Entering main event loop");
+            debug!("Waiting for events");
             while self.handle_next(&events) {}
         })
     }
@@ -133,6 +133,7 @@ impl AppController {
             .retain(|app| watched.identifiers.contains(app));
         self.watched = watched;
         if was_active && self.active_apps.is_empty() {
+            info!("The running apps are no longer monitored");
             // Without the debounce time, but only after the GUI has the new state
             self.hdr.disable_at(now);
         }
@@ -153,22 +154,26 @@ impl AppController {
                 }
                 let was_idle = self.active_apps.is_empty();
                 if !self.active_apps.insert(app.clone()) {
-                    debug!("Application is already active: {app}");
+                    debug!("Ignoring start of {app}, which is already running");
                     return;
                 }
-                info!("Monitored application started: {app}");
+                info!("Monitored app started: {app}");
                 if was_idle {
                     self.hdr.enable();
+                } else {
+                    info!("HDR stays as it is, because another monitored app was running already");
                 }
             }
             ProcessEvent::Stopped(app) => {
                 if !self.active_apps.remove(&app) {
-                    debug!("Ignoring stop of inactive application: {app}");
+                    debug!("Ignoring stop of {app}, which is not running");
                     return;
                 }
-                info!("Monitored application stopped: {app}");
+                info!("Monitored app stopped: {app}");
                 if self.active_apps.is_empty() {
                     self.hdr.disable(now);
+                } else {
+                    info!("HDR stays as it is, because another monitored app is still running");
                 }
             }
         }
@@ -183,7 +188,7 @@ impl AppController {
             HdrStateEvent::Disabled => self.hdr.record_state(false),
             HdrStateEvent::DisplaysChanged => {}
             HdrStateEvent::DisplayConfigurationChanged { hdr_capable_count } => {
-                info!("Displays changed: {hdr_capable_count} HDR-capable display(s) connected");
+                info!("Displays changed, {hdr_capable_count} connected display(s) support HDR");
                 let available = hdr_capable_count > 0;
                 self.announce_hdr_displays |= available && !self.hdr_displays_available;
                 self.hdr_displays_available = available;
@@ -210,6 +215,8 @@ impl AppController {
     fn finish(&mut self) {
         if self.active_apps.is_empty() {
             self.hdr.finish();
+        } else {
+            info!("HDR stays as it is, because a monitored app is still running");
         }
     }
 

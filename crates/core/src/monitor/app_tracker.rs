@@ -42,7 +42,7 @@ impl AppTracker {
         query_package: impl FnMut(u32) -> Result<Option<String>>,
     ) -> Vec<ProcessEvent> {
         let running = self.find_watched(&watched.identifiers, processes, now, query_package);
-        trace!("Found {} monitored applications", running.len());
+        trace!("{} monitored apps are running", running.len());
 
         // An app that was disabled and re-enabled between two scans never left `running`, but the
         // controller has forgotten it. Announce it again.

@@ -36,7 +36,7 @@ struct PendingSwitch {
 impl HdrSwitch {
     pub fn new(hdr: Box<dyn HdrControl>) -> Self {
         let is_on = hdr.hdr_activity().is_on().unwrap_or(false);
-        info!("HDR is initially {}", on_or_off(is_on));
+        debug!("HDR is initially {}", on_or_off(is_on));
         Self {
             hdr,
             is_on,
@@ -64,7 +64,7 @@ impl HdrSwitch {
     pub fn record_state(&mut self, is_on: bool) {
         // Also reported for our own switches, which already updated the state
         if self.is_on != is_on {
-            info!("HDR was switched {} externally", on_or_off(is_on));
+            info!("HDR was switched {} outside of EasyHDR", on_or_off(is_on));
             self.is_on = is_on;
         }
     }
@@ -150,17 +150,23 @@ impl HdrSwitch {
                 }
             }
             Err(e @ EasyHdrError::HdrNotSupported) => {
-                warn!("Cannot switch HDR until a display is connected: {e}");
+                warn!(
+                    "Waiting for a display to switch HDR {}: {e}",
+                    on_or_off(enable)
+                );
                 self.retry(enable, SWITCH_RETRIES, Some(0));
             }
             Err(e) => {
                 // Some displays may have been switched
                 self.is_on = self.hdr.hdr_activity().is_on().unwrap_or(self.is_on);
                 if let Some(retries_left) = retries_left.checked_sub(1) {
-                    warn!("Failed to switch HDR, trying again in {RETRY_DELAY:?}: {e}");
+                    warn!(
+                        "Failed to switch HDR {}, trying again in {RETRY_DELAY:?}: {e}",
+                        on_or_off(enable)
+                    );
                     self.retry(enable, retries_left, None);
                 } else {
-                    error!("Failed to switch HDR, giving up: {e}");
+                    error!("Failed to switch HDR {}, giving up: {e}", on_or_off(enable));
                 }
             }
         }
@@ -178,7 +184,7 @@ impl HdrSwitch {
             unreadable: 0,
         };
         if self.hdr.hdr_activity() == reached {
-            debug!("HDR is already {}", on_or_off(enable));
+            info!("HDR is already {}", on_or_off(enable));
             return Ok(());
         }
 
@@ -195,6 +201,8 @@ impl HdrSwitch {
     fn await_missing_displays(&mut self) {
         let connected = self.hdr.hdr_capable_count();
         if connected < self.enabled_displays {
+            let missing = self.enabled_displays - connected;
+            info!("Switching HDR off on {missing} disconnected display(s) once they return");
             self.retry(false, SWITCH_RETRIES, Some(connected));
         } else {
             self.enabled_displays = 0;
