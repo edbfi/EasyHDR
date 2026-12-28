@@ -2,8 +2,8 @@
 //!
 //! Windows announces them with `WM_DISPLAYCHANGE` and `WM_SETTINGCHANGE`, often before the
 //! Display Configuration API reports the new state. The monitor therefore looks at once and then
-//! every 500 ms for 5 seconds. It does so even after it found a change, because a display may
-//! return, or its HDR mode be restored, a moment later.
+//! ten more times, 500 ms after the end of the last look. It does so even after it found a change,
+//! because a display may return, or its HDR mode be restored, a moment later.
 
 #[cfg(windows)]
 mod window;
