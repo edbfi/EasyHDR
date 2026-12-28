@@ -39,6 +39,12 @@ impl Icon {
         &self.0
     }
 
+    /// Whether any pixel can be seen
+    pub(super) fn is_visible(&self) -> bool {
+        let (pixels, _) = self.0.as_chunks::<4>();
+        pixels.iter().any(|pixel| pixel[3] > 0)
+    }
+
     pub(super) fn from_png(png: &[u8]) -> ImageResult<Self> {
         let image = image::load_from_memory_with_format(png, ImageFormat::Png)?;
         Ok(Self::from_image(&image.into_rgba8()))

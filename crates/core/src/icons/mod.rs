@@ -4,8 +4,8 @@
 //! GUI draws a symbol for applications without an icon.
 
 mod cache;
-mod executable;
 mod icon;
+mod source;
 mod store;
 
 pub use cache::IconCache;

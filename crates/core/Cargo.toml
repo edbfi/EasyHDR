@@ -41,16 +41,16 @@ parking_lot.workspace = true
 rayon = "1.11"  # Parallel iterator processing for icon cache loading
 
 image.workspace = true
-tempfile.workspace = true  # Atomic writes in the icon cache
+object = { version = "0.41", default-features = false, features = ["pe", "read_core", "std"] }  # Finds the icons in executables
+tempfile.workspace = true  # Atomic writes
 
 [target.'cfg(windows)'.dependencies]
 windows = { workspace = true, features = [
     "Wdk_System_SystemInformation",   # NtQuerySystemInformation
     "Win32_Devices_Display",          # DisplayConfig API
     "Win32_Foundation",
-    "Win32_Graphics_Gdi",
+    "Win32_Graphics_Gdi",             # Types of the display and window APIs
     "Win32_Security",
-    "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
     "Win32_Storage_FileSystem",
     "Win32_System_Diagnostics_Debug",  # Error mode
