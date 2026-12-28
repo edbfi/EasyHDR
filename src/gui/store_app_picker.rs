@@ -174,3 +174,6 @@ fn add_selected(window: &MainWindow, library: &SharedLibrary) {
     });
     app_list::add_apps(window, library, apps);
 }
+
+#[cfg(test)]
+mod tests;

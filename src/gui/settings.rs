@@ -1,7 +1,7 @@
 //! Settings dialog, which applies every change at once
 
-use super::{SharedLibrary, not_saved, platform, with_window};
-use crate::{IconReload, MainWindow, PreferenceValues, Preferences, UpdateState, Updates};
+use super::{SharedLibrary, icons, not_saved, platform, updates, with_window};
+use crate::{MainWindow, PreferenceValues, Preferences};
 use easyhdr::config::UserPreferences;
 use easyhdr::update::{Command, UpdaterHandle};
 use slint::ComponentHandle;
@@ -28,28 +28,22 @@ pub(super) fn connect(window: &MainWindow, library: &SharedLibrary, updater: Upd
 fn show(window: &MainWindow, library: &SharedLibrary) {
     let preferences = window.global::<Preferences>();
     preferences.set_values(library.read(|config| values(&config.preferences)));
-    preferences.set_error("".into());
-    if preferences.get_icon_reload() == IconReload::Done {
-        preferences.set_icon_reload(IconReload::Idle);
-    }
-    // Neither is the answer to an earlier check worth repeating
-    let updates = window.global::<Updates>();
-    let has_answer = match updates.get_state() {
-        UpdateState::UpToDate => true,
-        UpdateState::Failed => !updates.get_has_failed(),
-        _ => false,
-    };
-    if has_answer {
-        updates.set_state(UpdateState::Idle);
-    }
+    // Nothing that happened while it was open the last time is worth repeating
+    clear_error(window);
+    icons::forget_result(window);
+    updates::forget_answer(window);
 }
 
 pub(super) fn show_error(window: &MainWindow, error: &str) {
     window.global::<Preferences>().set_error(error.into());
 }
 
-fn apply(window: &MainWindow, library: &SharedLibrary) {
+pub(super) fn clear_error(window: &MainWindow) {
     show_error(window, "");
+}
+
+fn apply(window: &MainWindow, library: &SharedLibrary) {
+    clear_error(window);
     let preferences = window.global::<Preferences>();
     let mut values = preferences.get_values();
 
@@ -103,34 +97,4 @@ fn store(values: &PreferenceValues, preferences: &mut UserPreferences) {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn storing_values_keeps_everything_that_the_dialog_does_not_show() {
-        let mut preferences = UserPreferences {
-            last_update_check_time: 42,
-            cached_latest_version: "1.2.3".to_string(),
-            monitoring_interval_ms: 700,
-            auto_open_release_page: true,
-            ..UserPreferences::default()
-        };
-        let changed = PreferenceValues {
-            auto_start: true,
-            start_minimized_to_tray: true,
-            minimize_to_tray_on_minimize: false,
-            minimize_to_tray_on_close: true,
-            show_tray_notifications: false,
-            show_update_notifications: false,
-            automatic_updates: false,
-        };
-
-        store(&changed, &mut preferences);
-
-        assert_eq!(values(&preferences), changed);
-        assert_eq!(preferences.last_update_check_time, 42);
-        assert_eq!(preferences.cached_latest_version, "1.2.3");
-        assert_eq!(preferences.monitoring_interval_ms, 700);
-        assert!(preferences.auto_open_release_page);
-    }
-}
+mod tests;

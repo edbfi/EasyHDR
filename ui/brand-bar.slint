@@ -1,18 +1,18 @@
 import { Theme } from "theme.slint";
 import { ActionButton, ButtonKind } from "controls.slint";
+import { DownloadPercent } from "download-percent.slint";
 import { Moon } from "moon.slint";
-import { Updates, UpdateState } from "state.slint";
+import { Updates, UpdateState, UpdateStep } from "state.slint";
 
 // How far an update is, and the next step if it takes a click. Empty most of the time.
 component UpdateIndicator inherits HorizontalLayout {
-    property <bool> has-moon: Updates.has-failed
-        || Updates.state == UpdateState.available
+    property <bool> has-moon: Updates.next-step != UpdateStep.none
         || Updates.state == UpdateState.downloading
-        || Updates.state == UpdateState.ready
         || Updates.state == UpdateState.installing;
-    property <string> action: Updates.has-failed ? (Updates.needs-download-page ? "Open download page" : "Retry update")
-        : Updates.state == UpdateState.available ? "Download update"
-        : Updates.state == UpdateState.ready ? "Restart to update"
+    property <string> action: Updates.next-step == UpdateStep.open-download-page ? "Open download page"
+        : Updates.next-step == UpdateStep.retry ? "Retry update"
+        : Updates.next-step == UpdateStep.download ? "Download update"
+        : Updates.next-step == UpdateStep.restart ? "Restart to update"
         : !root.has-moon && Updates.updated-to != "" ? "Updated to " + Updates.updated-to
         : "";
     property <string> detail: Updates.awaits-user != "" ? Updates.awaits-user
@@ -36,19 +36,10 @@ component UpdateIndicator inherits HorizontalLayout {
         }
     }
 
-    if Updates.state == UpdateState.downloading: Text {
+    if Updates.state == UpdateState.downloading: DownloadPercent {
         // Room for "100%", so that the moon stays where it is
         width: 38px;
-        text: Updates.percent + "%";
-        color: Theme.text-quiet;
-        font-size: Theme.text-body;
         horizontal-alignment: right;
-        vertical-alignment: center;
-        accessible-role: progress-indicator;
-        accessible-label: "Downloading version " + Updates.latest-version;
-        accessible-value: Updates.percent + "%";
-        accessible-value-minimum: 0;
-        accessible-value-maximum: 100;
     }
 
     if Updates.state == UpdateState.installing: Text {
@@ -64,14 +55,10 @@ component UpdateIndicator inherits HorizontalLayout {
         tooltip: root.detail;
         accessible-description: root.detail;
         clicked => {
-            if Updates.has-failed && Updates.needs-download-page {
-                Updates.open-download-page();
-            } else if Updates.has-failed || Updates.state == UpdateState.available {
-                Updates.download();
-            } else if Updates.state == UpdateState.ready {
-                Updates.install();
-            } else {
+            if Updates.next-step == UpdateStep.none {
                 Updates.open-release-notes();
+            } else {
+                Updates.take-next-step();
             }
         }
     }

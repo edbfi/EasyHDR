@@ -1,0 +1,105 @@
+import { ActionButton, Toggle } from "controls.slint";
+import { Preferences } from "state.slint";
+import { Theme } from "theme.slint";
+
+// What a row of the settings is about, with an optional second line
+export component RowText inherits VerticalLayout {
+    in property <string> text;
+    in property <string> hint;
+    in property <bool> hint-is-live: true;
+
+    padding-top: 6px;
+    padding-bottom: 6px;
+    alignment: center;
+    horizontal-stretch: 1;
+
+    Text {
+        text: root.text;
+        color: Theme.text;
+        font-size: Theme.text-body;
+        wrap: word-wrap;
+    }
+
+    if root.hint != "": Text {
+        text: root.hint;
+        color: Theme.text-quiet;
+        font-size: Theme.text-small;
+        wrap: word-wrap;
+        accessible-live-region: root.hint-is-live ? polite : off;
+    }
+}
+
+// A setting that is on or off. The whole row switches it, and the change applies at once.
+export component SwitchRow {
+    in property <string> text;
+    in property <string> hint;
+    in-out property <bool> checked;
+
+    min-height: max(40px, content.min-height);
+    vertical-stretch: 0;
+
+    Rectangle {
+        border-radius: Theme.radius;
+        background: touch.pressed ? Theme.pressed
+            : touch.has-hover ? Theme.hover
+            : transparent;
+        animate background { duration: Theme.feedback; }
+    }
+
+    touch := TouchArea {
+        clicked => {
+            root.checked = !root.checked;
+            Preferences.apply();
+        }
+    }
+
+    content := HorizontalLayout {
+        padding-left: Theme.space-m;
+        padding-right: Theme.space-m;
+        spacing: Theme.space-l;
+
+        RowText {
+            text: root.text;
+            hint: root.hint;
+            // It explains the setting, and never changes
+            hint-is-live: false;
+        }
+
+        Toggle {
+            checked <=> root.checked;
+            label: root.text;
+            toggled => { Preferences.apply(); }
+        }
+    }
+}
+
+// Something that can be done, with the result below its name
+export component ActionRow inherits HorizontalLayout {
+    in property <string> text;
+    in property <string> hint;
+    in property <bool> hint-is-live: true;
+    in property <string> action;
+    in property <bool> enabled: true;
+    callback clicked;
+
+    min-height: 40px;
+    padding-left: Theme.space-m;
+    padding-right: Theme.space-m;
+    spacing: Theme.space-l;
+
+    RowText {
+        text: root.text;
+        hint: root.hint;
+        hint-is-live: root.hint-is-live;
+    }
+
+    VerticalLayout {
+        alignment: center;
+
+        ActionButton {
+            text: root.action;
+            enabled: root.enabled;
+            clicked => { root.clicked(); }
+        }
+    }
+}

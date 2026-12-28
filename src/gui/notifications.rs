@@ -147,3 +147,6 @@ pub(super) fn clicked(window: &MainWindow, button: Option<Button>) {
         _ => window.invoke_open(),
     }
 }
+
+#[cfg(test)]
+mod tests;

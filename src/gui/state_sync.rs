@@ -3,65 +3,16 @@
 use super::notifications::Notification;
 use super::platform::{Notifier, TrayIcon};
 use super::quiet::Quiet;
-use super::{SharedLibrary, app_list, displays, status, with_window};
+use super::{SharedLibrary, app_list, displays, status};
 use crate::MainWindow;
 use easyhdr::config::{MonitoredApp, UserPreferences};
 use easyhdr::controller::AppState;
-use slint::ComponentHandle;
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::sync::mpsc;
-use tracing::{debug, warn};
+use tracing::debug;
 
-/// Create the channel for states. The sending half also wakes up the event loop, so that it can
-/// sleep in between. It never blocks.
-pub(super) fn channel(
-    window: &MainWindow,
-) -> (
-    impl Fn(AppState) + Send + 'static + use<>,
-    mpsc::Receiver<AppState>,
-) {
-    let (sender, receiver) = mpsc::channel();
-    let window = window.as_weak();
-    let send = move |state| {
-        if sender.send(state).is_err() {
-            // The window is gone, and the process is about to end
-            return;
-        }
-        // `Weak::upgrade` returns `None` off the GUI thread
-        if let Err(e) = window.upgrade_in_event_loop(|window| window.invoke_states_arrived()) {
-            // The state is applied together with the next one
-            warn!("Failed to announce a state update to the GUI: {e}");
-        }
-    };
-    (send, receiver)
-}
-
-/// Apply the states in the window whenever its `states-arrived` callback is called
-pub(super) fn connect(
-    window: &MainWindow,
-    library: &SharedLibrary,
-    tray_icon: TrayIcon,
-    notifier: &Rc<Notifier>,
-    quiet: &Rc<Quiet>,
-    states: mpsc::Receiver<AppState>,
-) {
-    let sync = StateSync {
-        library: library.clone(),
-        tray_icon,
-        notifier: notifier.clone(),
-        quiet: quiet.clone(),
-        previous: RefCell::new(None),
-    };
-    window.on_states_arrived(with_window(window, move |window| {
-        for state in states.try_iter() {
-            sync.apply(window, state);
-        }
-    }));
-}
-
-/// What the GUI thread needs to apply a state
-struct StateSync {
+/// Shows states, and announces what changes with them
+pub(super) struct StateSync {
     library: SharedLibrary,
     tray_icon: TrayIcon,
     notifier: Rc<Notifier>,
@@ -71,7 +22,22 @@ struct StateSync {
 }
 
 impl StateSync {
-    fn apply(&self, window: &MainWindow, state: AppState) {
+    pub(super) fn new(
+        library: &SharedLibrary,
+        tray_icon: TrayIcon,
+        notifier: &Rc<Notifier>,
+        quiet: &Rc<Quiet>,
+    ) -> Self {
+        Self {
+            library: library.clone(),
+            tray_icon,
+            notifier: notifier.clone(),
+            quiet: quiet.clone(),
+            previous: RefCell::default(),
+        }
+    }
+
+    pub(super) fn apply(&self, window: &MainWindow, state: AppState) {
         debug!("Showing the new state");
         let (status, wanted) = self.library.read(|config| {
             let running: Vec<_> = config
@@ -148,65 +114,4 @@ fn notifications(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::gui::test_support::state;
-
-    const NONE: [&str; 0] = [];
-
-    /// With notifications about updates
-    fn titles(
-        previous: Option<&AppState>,
-        state: &AppState,
-        hdr_changes: bool,
-    ) -> Vec<&'static str> {
-        let wanted = Wanted::by(&UserPreferences {
-            show_tray_notifications: hdr_changes,
-            ..UserPreferences::default()
-        });
-        notifications(previous, state, "mpv", wanted)
-            .map(|notification| notification.title)
-            .collect()
-    }
-
-    #[test]
-    fn hdr_changes_are_announced_if_the_user_wants_them() {
-        let [on, off] = [true, false].map(state);
-        assert_eq!(titles(Some(&off), &on, true), ["HDR on"]);
-        assert_eq!(titles(Some(&on), &off, true), ["HDR off"]);
-        assert_eq!(titles(Some(&off), &on, false), NONE);
-    }
-
-    #[test]
-    fn initial_and_unchanged_states_are_not_announced() {
-        assert_eq!(titles(None, &state(true), true), NONE);
-        assert_eq!(titles(Some(&state(true)), &state(true), true), NONE);
-    }
-
-    #[test]
-    fn display_notices_only_need_one_kind_of_notification_to_be_on() {
-        let available = state(false);
-        let missing = AppState {
-            hdr_available: false,
-            ..state(false)
-        };
-        for (previous, state, expected) in [
-            (None, &missing, &["No HDR display"][..]),
-            (Some(&missing), &available, &["HDR display connected"]),
-            // Announced already, or nothing to announce
-            (None, &available, &[]),
-            (Some(&missing), &missing, &[]),
-            (Some(&available), &available, &[]),
-            (Some(&available), &missing, &[]),
-        ] {
-            assert_eq!(titles(previous, state, false), expected);
-
-            let nothing = Wanted::by(&UserPreferences {
-                show_tray_notifications: false,
-                show_update_notifications: false,
-                ..UserPreferences::default()
-            });
-            assert_eq!(notifications(previous, state, "", nothing).count(), 0);
-        }
-    }
-}
+mod tests;

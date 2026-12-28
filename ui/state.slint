@@ -93,17 +93,22 @@ export struct PreferenceValues {
     automatic-updates: bool,
 }
 
-export enum IconReload { idle, running, done, failed }
-
 export global Preferences {
     in-out property <PreferenceValues> values;
     in-out property <string> error;
-    in-out property <IconReload> icon-reload;
 
     callback opened();
     // Puts the values into effect and saves them
     callback apply();
-    callback reload-icons();
+}
+
+export enum IconReload { idle, running, done, failed }
+
+// The saved icons of the apps, which the settings can replace by new ones
+export global Icons {
+    in-out property <IconReload> state;
+
+    callback reload();
 }
 
 export enum UpdateState {
@@ -119,6 +124,9 @@ export enum UpdateState {
     installing,
     failed,
 }
+
+// What a click does about an update
+export enum UpdateStep { none, download, retry, restart, open-download-page }
 
 export global Updates {
     in-out property <string> version;
@@ -141,6 +149,21 @@ export global Updates {
         : root.state == UpdateState.available ? "Version " + root.latest-version + " is available"
         : root.state == UpdateState.ready ? "Version " + root.latest-version + " is ready"
         : "";
+    out property <UpdateStep> next-step: root.has-failed && root.needs-download-page ? UpdateStep.open-download-page
+        : root.has-failed ? UpdateStep.retry
+        : root.state == UpdateState.available ? UpdateStep.download
+        : root.state == UpdateState.ready ? UpdateStep.restart
+        : UpdateStep.none;
+
+    public function take-next-step() {
+        if root.next-step == UpdateStep.open-download-page {
+            root.open-download-page();
+        } else if root.next-step == UpdateStep.restart {
+            root.install();
+        } else if root.next-step != UpdateStep.none {
+            root.download();
+        }
+    }
 
     callback check();
     callback download();
@@ -151,8 +174,8 @@ export global Updates {
 
 // Asked before the app exits during an update
 export global ExitQuestion {
-    in-out property <bool> is-open;
-
     callback stay();
     callback leave();
+    // Called whenever it closes, also together with the window
+    callback closed();
 }

@@ -8,34 +8,39 @@ import { Header } from "header.slint";
 import { NoticeBar } from "notice-bar.slint";
 import { SettingsDialog } from "settings-dialog.slint";
 import { StoreAppPickerDialog } from "store-app-picker.slint";
-import { Apps, ExitQuestion, HdrStatus, Notice, Preferences, StoreAppPicker, Updates } from "state.slint";
+import { Apps, ExitQuestion, HdrStatus, Icons, Notice, Preferences, StoreAppPicker, Updates } from "state.slint";
 
-export { Apps, ExitQuestion, HdrStatus, Notice, Preferences, StoreAppPicker, Updates }
+export { Apps, ExitQuestion, HdrStatus, Icons, Notice, Preferences, StoreAppPicker, Updates }
 
 export component MainWindow inherits Window {
     // Called by the tray icon and its menu
     callback open();
     callback exit();
-    // Called when the controller has sent new states
-    callback states-arrived();
-    // Called when the updater has sent new statuses
-    callback update-statuses-arrived();
+    // Called when the controller or the updater has something new to show
+    callback reports-arrived();
     callback title-bar-color-changed();
 
     // The native title bar and the name below it are one strip
     out property <color> title-bar-color: Theme.page;
     changed title-bar-color => { root.title-bar-color-changed(); }
 
+    property <bool> asks-before-exit;
+
     public function ask-before-exit() {
-        settings.close();
-        picker.close();
-        ExitQuestion.is-open = true;
-        exit-question.show();
+        if !root.asks-before-exit {
+            settings.close();
+            picker.close();
+            root.asks-before-exit = true;
+            exit-question.show();
+        }
     }
 
     public function close-exit-question() {
-        ExitQuestion.is-open = false;
-        exit-question.close();
+        if root.asks-before-exit {
+            root.asks-before-exit = false;
+            exit-question.close();
+            ExitQuestion.closed();
+        }
     }
 
     title: "EasyHDR";

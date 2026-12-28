@@ -17,15 +17,15 @@ const NAME: &str = "EasyHDR";
 
 const ICON: ImageFile = ImageFile {
     name: "app.png",
-    content: include_bytes!("../../../assets/notifications/app.png"),
+    content: include_bytes!("../../../../assets/notifications/app.png"),
 };
 const SUN: ImageFile = ImageFile {
     name: "hdr-on.png",
-    content: include_bytes!("../../../assets/notifications/hdr-on.png"),
+    content: include_bytes!("../../../../assets/notifications/hdr-on.png"),
 };
 const MOON: ImageFile = ImageFile {
     name: "hdr-off.png",
-    content: include_bytes!("../../../assets/notifications/hdr-off.png"),
+    content: include_bytes!("../../../../assets/notifications/hdr-off.png"),
 };
 
 /// An image that Windows can only read from the disk

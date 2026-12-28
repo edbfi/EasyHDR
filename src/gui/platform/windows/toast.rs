@@ -188,7 +188,7 @@ fn xml(notification: &Notification, picture: Option<&Path>) -> String {
             content.extend(["<text>", &escape(text), "</text>"]);
         }
     }
-    let actions = notification.button.map_or_else(String::new, |button| {
+    let actions = notification.button.map_or_default(|button| {
         format!(
             r#"<actions><action content="{0}" arguments="{0}"/></actions>"#,
             button.label()

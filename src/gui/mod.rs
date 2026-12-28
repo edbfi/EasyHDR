@@ -8,6 +8,7 @@ mod displays;
 mod exit;
 mod gui_controller;
 mod icons;
+mod inbox;
 mod notice;
 mod notifications;
 mod platform;
@@ -24,7 +25,8 @@ mod updates;
 mod visibility;
 mod window_state;
 
-pub use gui_controller::{Ending, GuiController};
+pub use exit::Ending;
+pub use gui_controller::GuiController;
 
 use crate::MainWindow;
 use easyhdr::error::EasyHdrError;

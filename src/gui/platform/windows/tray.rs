@@ -23,8 +23,8 @@ macro_rules! artwork {
     ($size:literal) => {
         Artwork {
             size: $size,
-            on: include_bytes!(concat!("../../../assets/tray/on-", $size, ".png")),
-            off: include_bytes!(concat!("../../../assets/tray/off-", $size, ".png")),
+            on: include_bytes!(concat!("../../../../assets/tray/on-", $size, ".png")),
+            off: include_bytes!(concat!("../../../../assets/tray/off-", $size, ".png")),
         }
     };
 }
