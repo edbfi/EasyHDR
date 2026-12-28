@@ -151,8 +151,8 @@ export global Updates {
 
 // Asked before the app exits during an update
 export global ExitQuestion {
-    in-out property <bool> is-open;
-
     callback stay();
     callback leave();
+    // Called whenever it closes, also together with the window
+    callback closed();
 }

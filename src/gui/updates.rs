@@ -175,7 +175,7 @@ impl UpdateView {
                 set(UpdateState::Installing, &version.to_string());
                 // The window may have said so before the updater
                 self.notifier.take_back(Subject::Update);
-                self.exit.installation_began(window);
+                self.exit.installation_began();
             }
             UpdateStatus::Installed => self.exit.installed(),
             UpdateStatus::Updated => {

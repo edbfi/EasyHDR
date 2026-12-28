@@ -1166,6 +1166,9 @@ fn the_question_opens_the_window_only_for_as_long_as_it_takes() {
     test.settle();
     assert!(test.find("Exit anyway").is_none());
     assert!(!platform::has_exited());
+    // The next time, it is asked again
+    exit_from_tray(&mut test);
+    assert!(test.find("Exit anyway").is_some());
 }
 
 #[test]

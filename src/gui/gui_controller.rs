@@ -1,6 +1,6 @@
 //! Creates the main window and runs its event loop
 
-use super::exit::Exit;
+use super::exit::{Ending, Exit};
 use super::inbox::{self, Report, Sinks};
 use super::platform::{Notifier, TrayIcon};
 use super::quiet::Quiet;
@@ -20,18 +20,6 @@ use tracing::debug;
 
 /// How long a new version has to run until it is clear that it works
 const PROBATION: Duration = Duration::from_secs(3);
-
-/// Why the event loop has ended
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Ending {
-    /// The application exits
-    Exit,
-    /// A new version is to take over
-    Restart {
-        /// Whether the window was open
-        shows_window: bool,
-    },
-}
 
 /// The Slint window and the tray icon, connected to the rest of the application
 pub struct GuiController {
@@ -117,10 +105,7 @@ impl GuiController {
 
         // Not reached when the user exits, which ends the process
         self.exit.settle();
-        Ok(match self.exit.wants_restart() {
-            Some(shows_window) => Ending::Restart { shows_window },
-            None => Ending::Exit,
-        })
+        Ok(self.exit.ending())
     }
 }
 

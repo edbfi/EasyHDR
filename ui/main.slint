@@ -24,16 +24,23 @@ export component MainWindow inherits Window {
     out property <color> title-bar-color: Theme.page;
     changed title-bar-color => { root.title-bar-color-changed(); }
 
+    property <bool> asks-before-exit;
+
     public function ask-before-exit() {
-        settings.close();
-        picker.close();
-        ExitQuestion.is-open = true;
-        exit-question.show();
+        if !root.asks-before-exit {
+            settings.close();
+            picker.close();
+            root.asks-before-exit = true;
+            exit-question.show();
+        }
     }
 
     public function close-exit-question() {
-        ExitQuestion.is-open = false;
-        exit-question.close();
+        if root.asks-before-exit {
+            root.asks-before-exit = false;
+            exit-question.close();
+            ExitQuestion.closed();
+        }
     }
 
     title: "EasyHDR";
