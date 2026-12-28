@@ -17,6 +17,8 @@
 //! all. A message includes its cause, so that it can be shown and logged as it is. In return, the
 //! cause is not the `source` as well, or `anyhow` would print it twice.
 
+#![forbid(unsafe_code)]
+
 pub mod app_dirs;
 mod atomic_file;
 pub mod autostart;

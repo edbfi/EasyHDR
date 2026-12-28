@@ -146,7 +146,9 @@ lto = "thin"        # Thin LTO for faster builds while keeping good performance
 # For tests: RUSTFLAGS="-C force-frame-pointers=yes" cargo build --profile profiling --tests
 
 [workspace.lints.rust]
-unsafe_code = "warn"
+# Belongs in crates/win32, which has lints of its own. The core forbids it, but the app cannot: the
+# code that Slint generates allows it for itself.
+unsafe_code = "deny"
 missing_docs = "warn"
 
 [workspace.lints.clippy]
