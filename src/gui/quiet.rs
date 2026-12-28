@@ -33,6 +33,11 @@ impl Quiet {
         self.tell();
     }
 
+    /// Not quiet until the window is hidden the next time
+    pub(super) fn forbid(&self) {
+        self.set_window_hidden(false);
+    }
+
     fn tell(&self) {
         let is_quiet = self.is_hidden.get() && self.is_idle.get();
         if self.last_told.replace(is_quiet) != is_quiet {

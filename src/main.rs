@@ -133,12 +133,15 @@ fn run(dirs: &AppDirs, launch: &Launch, mut profiler: StartupProfiler) -> Result
         warn!("Failed to update the auto-start entry: {e}");
     }
 
-    let updates = PendingUpdates {
-        feed: ReleaseFeed::of_easyhdr(&version).context("Failed to prepare update checks")?,
-        installation: launch.installation().clone(),
-        version,
-        start,
-    };
+    let updates = ReleaseFeed::of_easyhdr(&version)
+        .inspect_err(|e| error!("EasyHDR cannot update itself: {e}"))
+        .ok()
+        .map(|feed| PendingUpdates {
+            feed,
+            installation: launch.installation().clone(),
+            version,
+            start,
+        });
     let components = initialize_components(config, icons, updates, &mut profiler);
     let (process_monitor, library, gui_controller) = components.unwrap_or_else(|e| {
         error!("Failed to initialize components: {e:#}");
@@ -197,7 +200,7 @@ struct PendingUpdates {
 fn initialize_components(
     config: ConfigStore,
     icons: IconStore,
-    updates: PendingUpdates,
+    updates: Option<PendingUpdates>,
     profiler: &mut StartupProfiler,
 ) -> Result<(ProcessMonitor, Arc<AppLibrary>, GuiController)> {
     let displays = HdrController::new().context("Failed to create HDR controller")?;
@@ -228,15 +231,17 @@ fn initialize_components(
     AppController::new(Box::new(hdr), sinks.state).spawn(events);
     profiler.record_phase(StartupPhase::AppControllerInit);
     hdr_state_monitor.start();
-    Updater::new(
-        updates.version,
-        Arc::clone(&library),
-        updates.feed,
-        updates.installation,
-        updates.start,
-        sinks.update_status,
-    )
-    .spawn(commands);
+    if let Some(updates) = updates {
+        Updater::new(
+            updates.version,
+            Arc::clone(&library),
+            updates.feed,
+            updates.installation,
+            updates.start,
+            sinks.update_status,
+        )
+        .spawn(commands);
+    }
 
     Ok((process_monitor, library, gui_controller))
 }

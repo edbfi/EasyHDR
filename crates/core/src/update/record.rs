@@ -19,6 +19,18 @@ pub(super) struct Record {
     pub rolled_back: bool,
 }
 
+impl Record {
+    /// For a record that cannot be read. The backup is all that is known about the old version.
+    pub fn lost(to: &str) -> Self {
+        Self {
+            from: "unknown".to_string(),
+            to: to.to_string(),
+            starts: 0,
+            rolled_back: false,
+        }
+    }
+}
+
 /// The file of the record. Both the old and the new version have to understand it, so fields can be
 /// added, but not changed.
 #[derive(Debug, Clone)]

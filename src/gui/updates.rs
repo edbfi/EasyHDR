@@ -141,6 +141,7 @@ impl UpdateView {
             }
             UpdateStatus::Installing { version } => {
                 set(UpdateState::Installing, &version.to_string());
+                self.exit.installation_began(window);
             }
             UpdateStatus::Installed => self.exit.installed(),
             UpdateStatus::Updated => {

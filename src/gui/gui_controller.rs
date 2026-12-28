@@ -130,7 +130,7 @@ pub(super) fn connect(
     settings::connect(window, library, updater.clone());
     icons::connect(window, library);
     let visibility = Visibility::connect(window, library, geometry, quiet);
-    let exit = Exit::connect(window, library, controller, geometry, &visibility);
+    let exit = Exit::connect(window, library, controller, geometry, &visibility, quiet);
     (visibility, exit)
 }
 

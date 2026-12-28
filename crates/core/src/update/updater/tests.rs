@@ -228,6 +228,15 @@ fn an_installation_without_a_click_stops_for_the_user_until_the_last_moment() {
     assert_eq!(test.seen(), ["installing", "ready"]);
     assert_eq!(test.installed(), "old version");
 
+    // What another command has reported is not covered by "ready"
+    test.updater.quiet_since = long_quiet;
+    test.offer.lock().tag = "1.0.0";
+    sender.send(Command::Check).unwrap();
+    assert!(test.updater.install(Some(&commands)).is_continue());
+    assert_eq!(test.seen(), ["installing", "checking", "up to date"]);
+
+    test.offer.lock().tag = "2.0.0";
+    test.scheduled_check();
     test.updater.quiet_since = long_quiet;
     assert!(test.updater.handle_next(&commands).is_break());
     assert_eq!(test.seen(), ["installing", "installed"]);
@@ -348,6 +357,16 @@ fn a_version_that_was_rolled_back_is_remembered() {
     assert_eq!(test.command(Command::Download), ["downloading", "ready"]);
     test.command(Command::SetQuiet(true));
     assert_eq!(test.updater.install_at(), None);
+}
+
+#[test]
+fn trying_a_broken_version_again_takes_one_click() {
+    let mut test = Fixture::new();
+    test.prefer(|preferences| preferences.broken_update = "2.0.0".to_string());
+    assert_eq!(
+        test.command(Command::Download),
+        ["checking", "available", "downloading", "ready"]
+    );
 }
 
 #[test]

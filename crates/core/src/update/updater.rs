@@ -20,6 +20,8 @@ use tracing::{debug, error, info, warn};
 /// How long nothing may have been disturbed before an update installs itself. An app may be about
 /// to start again, or the user about to open the window again.
 const QUIET_PERIOD: Duration = Duration::from_secs(30);
+/// How often to try to confirm a new version, for as long as the old one waits
+const CONFIRM_ATTEMPTS: u32 = 15;
 /// Before the first attempt to continue an interrupted download
 const RECONNECT_PAUSE: Duration = Duration::from_secs(2);
 /// Often enough for a smooth display
@@ -114,7 +116,7 @@ impl UpdaterHandle {
 }
 
 /// An executable that only has to be installed
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 struct Download {
     version: Version,
     package: Package,
@@ -218,7 +220,15 @@ impl Updater {
         }
         match command {
             Command::Download if self.found.is_some() => self.download(),
-            Command::Check | Command::Download => self.check(true),
+            Command::Check => self.check(true),
+            Command::Download => {
+                self.check(true);
+                // Not downloaded by the check, although the user wants that
+                let is_broken = |found: &Release| self.is_broken(&found.version);
+                if self.found.as_ref().is_some_and(is_broken) {
+                    self.download();
+                }
+            }
             Command::Install => return self.install(None),
             Command::SetQuiet(false) => self.quiet_since = None,
             Command::SetQuiet(true) => {
@@ -269,10 +279,17 @@ impl Updater {
     }
 
     fn finish_update(&mut self) {
-        self.start = Start::Normal;
-        if let Err(e) = self.installation.finish() {
-            error!("Failed to confirm the update: {e}");
+        // The old version waits for this
+        for attempt in 1..=CONFIRM_ATTEMPTS {
+            match self.installation.finish() {
+                Ok(()) => break,
+                Err(e) if attempt == CONFIRM_ATTEMPTS => {
+                    error!("Failed to confirm the update: {e}");
+                }
+                Err(e) => warn!("Failed to confirm the update, trying again: {e}"),
+            }
         }
+        self.start = Start::Normal;
     }
 
     /// Look for a new version, and download it if that is wanted. Says nothing about a check that
@@ -321,6 +338,7 @@ impl Updater {
     fn consider(&mut self, release: Release, by_user: bool) {
         let version = release.version.clone();
         let is_news = self.found.as_ref() != Some(&release);
+        let is_shown = self.found.is_some();
         if is_news {
             info!("Version {version} is available");
             self.ready = None;
@@ -342,7 +360,7 @@ impl Updater {
             }
         } else if is_automatic {
             self.download();
-        } else if by_user || (is_news && !self.is_broken(&version)) {
+        } else if by_user || (is_news && (is_shown || !self.is_broken(&version))) {
             self.report(if has_package {
                 UpdateStatus::Available { version }
             } else {
@@ -379,6 +397,7 @@ impl Updater {
             .no_download_before
             .and_then(|end| end.checked_duration_since(Instant::now()));
         if let Some(wait) = wait {
+            self.next_check = Instant::now() + wait;
             self.report_failure(&version, UpdateError::RateLimited { wait });
             return;
         }
@@ -456,6 +475,10 @@ impl Updater {
             for command in commands.try_iter() {
                 self.handle(command)?;
             }
+            if self.ready.as_ref() != Some(&download) {
+                // One of the commands was about the update, and has reported what came of it
+                return ControlFlow::Continue(());
+            }
             if self.install_at().is_none_or(|at| at > Instant::now()) {
                 info!("Somebody would be disturbed now, installing the update later");
                 self.report(UpdateStatus::Ready {
@@ -491,9 +514,10 @@ impl Updater {
     }
 
     fn pause_after(&mut self, error: &UpdateError) -> Duration {
+        let pause = self.schedule.after_failure();
         match error {
-            UpdateError::RateLimited { wait } => *wait,
-            _ => self.schedule.after_failure(),
+            UpdateError::RateLimited { wait } => pause.max(*wait),
+            _ => pause,
         }
     }
 

@@ -17,7 +17,7 @@ use std::io;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use tracing::{error, info, warn};
 
 /// The first argument if an executable is only to show that it can start, followed by the version
@@ -31,11 +31,12 @@ const AFTER_UPDATE: &str = "--after-update";
 const WITH_WINDOW: &str = "with-window";
 const HIDDEN: &str = "hidden";
 
-/// A virus scanner may check the whole file first
-const PROBE_TIMEOUT: Duration = Duration::from_secs(30);
-/// Until the window or the tray icon has been there for a few seconds
-const START_TIMEOUT: Duration = Duration::from_mins(1);
+/// How often to look at another process. Counted, because the clock goes on while the PC sleeps.
 const POLL_INTERVAL: Duration = Duration::from_millis(50);
+/// Half a minute, because a virus scanner may check the whole file first
+const PROBE_POLLS: u32 = 600;
+/// A minute, until the window or the tray icon has been there for a few seconds
+const START_POLLS: u32 = 1200;
 /// How often a new version may fail to start before it is given up. One failure can also be a PC
 /// that was switched off.
 const MAX_STARTS: u32 = 2;
@@ -59,8 +60,7 @@ pub(super) fn probe(exe: &Path, version: &Version) -> Result<(), UpdateError> {
         without_error_dialogs(|| command(exe).arg(PROBE).arg(version.to_string()).spawn())
     })
     .map_err(failed)?;
-    let start = Instant::now();
-    while start.elapsed() < PROBE_TIMEOUT {
+    for _ in 0..PROBE_POLLS {
         if let Some(status) = child.try_wait().map_err(failed)? {
             return if status.code() == Some(PROBE_ANSWER) {
                 Ok(())
@@ -70,7 +70,9 @@ pub(super) fn probe(exe: &Path, version: &Version) -> Result<(), UpdateError> {
         }
         thread::sleep(POLL_INTERVAL);
     }
-    end(&mut child);
+    if let Err(e) = end(&mut child) {
+        warn!("Failed to end the new version: {e}");
+    }
     Err(UpdateError::DoesNotStart("it does not answer".to_string()))
 }
 
@@ -169,7 +171,7 @@ impl Launch {
             Err(e) => {
                 // This may be a new version, so the old one is kept until this one runs
                 warn!("Failed to read the record of an update: {e}");
-                return Start::Updated;
+                return self.begin_new_version(Record::lost(&version.to_string()));
             }
         };
 
@@ -220,37 +222,36 @@ impl Launch {
 /// back and start it again. The process has to end afterwards.
 pub fn hand_over(installation: &Installation, shows_window: bool) {
     let problem = match start(installation, Some(shows_window)) {
-        Ok(mut new) => match supervise(&mut new, installation, START_TIMEOUT) {
+        Ok(mut new) => match supervise(&mut new, installation, START_POLLS) {
             Ok(()) => return,
             Err(problem) => {
-                end(&mut new);
+                // If that fails, the log stays with the new version
+                if end(&mut new).is_ok() {
+                    logging::resume();
+                }
                 problem
             }
         },
-        Err(e) => e.to_string(),
+        Err(e) => {
+            logging::resume();
+            e.to_string()
+        }
     };
 
-    logging::resume();
     error!("The new version does not run: {problem}");
-    match installation.record().read() {
-        Ok(Some(record)) => {
-            start_old_version(installation, record, Some(shows_window));
-        }
-        // It was confirmed in the last moment
-        Ok(None) => {}
-        Err(e) => error!("Failed to read the record of the update: {e}"),
+    let record = patiently(|| installation.record().read()).unwrap_or_else(|e| {
+        warn!("Failed to read the record of the update: {e}");
+        Some(Record::lost("unknown"))
+    });
+    if let Some(record) = record {
+        start_old_version(installation, record, Some(shows_window));
     }
 }
 
 /// Wait until the other version has deleted the record, which means that it runs and keeps other
 /// instances away itself.
-fn supervise(
-    other: &mut Child,
-    installation: &Installation,
-    timeout: Duration,
-) -> Result<(), String> {
-    let start = Instant::now();
-    while start.elapsed() < timeout {
+fn supervise(other: &mut Child, installation: &Installation, polls: u32) -> Result<(), String> {
+    for _ in 0..polls {
         if matches!(installation.record().read(), Ok(None)) {
             return Ok(());
         }
@@ -277,7 +278,10 @@ fn start_old_version(
         .and_then(|()| start(installation, shows_window));
     match started {
         Ok(mut old) => {
-            if let Err(problem) = supervise(&mut old, installation, START_TIMEOUT) {
+            if let Err(problem) = supervise(&mut old, installation, START_POLLS)
+                // Otherwise it may still use the log
+                && matches!(old.try_wait(), Ok(Some(_)))
+            {
                 logging::resume();
                 error!("The old version does not run either: {problem}");
             }
@@ -313,10 +317,9 @@ fn command(exe: &Path) -> Command {
     command
 }
 
-fn end(process: &mut Child) {
-    if let Err(e) = process.kill().and_then(|()| process.wait()) {
-        warn!("Failed to end the new version: {e}");
-    }
+fn end(process: &mut Child) -> io::Result<()> {
+    process.kill()?;
+    process.wait().map(|_| ())
 }
 
 #[cfg(test)]
@@ -439,25 +442,29 @@ mod tests {
 
     /// Whatever has happened to it, the old version may still be needed.
     #[test]
-    fn a_broken_record_does_not_cost_the_backup() {
+    fn a_broken_record_does_not_stop_the_way_back() {
         let test = Fixture::new();
         let dir = test.dir.path().join("easyhdr.exe.update");
         fs::write(dir.join("update.json"), "{").unwrap();
         assert!(test.launch(&[AFTER_UPDATE, HIDDEN]).is_handed_over());
-        assert_eq!(test.begin(&NEW), Start::Updated);
-        assert!(dir.join("old.exe").exists());
+        for _ in 0..MAX_STARTS {
+            assert_eq!(test.begin(&NEW), Start::Updated);
+            assert!(dir.join("old.exe").exists());
+        }
+        test.begin(&NEW);
+        assert_eq!(test.installed(), "old");
     }
 
     #[test]
     fn the_new_version_has_to_confirm_the_update() {
-        let supervise = |test: &Fixture, mut process, timeout| {
-            super::supervise(&mut process, &test.installation, timeout)
+        let supervise = |test: &Fixture, mut process, polls| {
+            super::supervise(&mut process, &test.installation, polls)
         };
-        let long = Duration::from_secs(20);
+        let long = 400;
 
         let test = Fixture::new();
         assert!(supervise(&test, process(false), long).is_err());
-        assert!(supervise(&test, process(false), Duration::ZERO).is_err());
+        assert!(supervise(&test, process(false), 0).is_err());
         assert!(test.record().is_some());
 
         // Closed by the user

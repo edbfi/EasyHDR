@@ -3,6 +3,7 @@
 //! Exiting in the middle of an update is safe. The question before it only saves the user from
 //! doing so by accident. Windows does not wait for it when it shuts down.
 
+use super::quiet::Quiet;
 use super::visibility::Visibility;
 use super::window_state::Geometry;
 use super::{SharedLibrary, platform};
@@ -23,6 +24,7 @@ pub(super) struct Exit {
     controller: ControllerHandle,
     geometry: Geometry,
     visibility: Rc<Visibility>,
+    quiet: Rc<Quiet>,
     /// Whether the window was only opened for the question
     was_hidden: Cell<bool>,
     /// Whether the process ends as soon as the update is installed
@@ -38,6 +40,7 @@ impl Exit {
         controller: ControllerHandle,
         geometry: &Geometry,
         visibility: &Rc<Visibility>,
+        quiet: &Rc<Quiet>,
     ) -> Rc<Self> {
         let exit = Rc::new(Self {
             window: window.as_weak(),
@@ -45,6 +48,7 @@ impl Exit {
             controller,
             geometry: geometry.clone(),
             visibility: visibility.clone(),
+            quiet: quiet.clone(),
             was_hidden: Cell::new(false),
             is_pending: Cell::new(false),
             restart: Cell::new(None),
@@ -73,6 +77,8 @@ impl Exit {
         if self.is_pending.get() {
             return;
         }
+        // An installation that nobody has asked for does not begin any more
+        self.quiet.forbid();
         match window.global::<Updates>().get_state() {
             UpdateState::Downloading => {
                 info!("Asking before the download is interrupted");
@@ -126,20 +132,25 @@ impl Exit {
         is_pending
     }
 
+    /// The executable is about to be replaced. If the question is open by accident of timing, it
+    /// now says that this ends with an exit.
+    pub(super) fn installation_began(&self, window: &MainWindow) {
+        if window.global::<ExitQuestion>().get_is_open() {
+            self.is_pending.set(true);
+        }
+    }
+
     /// The executable is replaced. Leave the event loop, so that the new version can take over,
     /// unless the user wants to exit.
     pub(super) fn installed(&self) {
-        let window = self.window.upgrade();
-        // The installation can begin just before the question opens, which then says that it ends
-        // with an exit
-        let is_asked = window
-            .as_ref()
-            .is_some_and(|window| window.global::<ExitQuestion>().get_is_open());
-        if self.is_pending.get() || is_asked {
+        if self.is_pending.get() {
             return self.end();
         }
 
-        let shows_window = window.is_some_and(|window| window.window().is_visible());
+        let shows_window = self
+            .window
+            .upgrade()
+            .is_some_and(|window| window.window().is_visible());
         info!("Restarting with the new version");
         self.restart.set(Some(shows_window));
         platform::quit_event_loop();

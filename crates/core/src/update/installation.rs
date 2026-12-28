@@ -2,10 +2,12 @@
 
 use super::digest::Sha256Digest;
 use super::record::{Record, RecordFile};
+use parking_lot::Mutex;
 use std::ffi::OsString;
 use std::fs::{self, OpenOptions};
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 use tracing::{debug, info, warn};
@@ -27,6 +29,8 @@ pub struct Installation {
     exe: PathBuf,
     dir: PathBuf,
     record: RecordFile,
+    /// Keeps [`Self::finish`] from cleaning up what the next update has just prepared
+    in_use: Arc<Mutex<()>>,
 }
 
 impl Installation {
@@ -45,6 +49,7 @@ impl Installation {
             record: RecordFile::in_dir(&dir),
             exe,
             dir,
+            in_use: Arc::default(),
         }
     }
 
@@ -63,15 +68,10 @@ impl Installation {
         let path = self.dir.join(name);
         self.delete_downloads(Some(&path));
 
-        // The clean-up after the last update may still be about to delete an empty directory
-        let create = || {
-            fs::create_dir_all(&self.dir)?;
-            OpenOptions::new().create(true).append(true).open(&path)
-        };
-        match create() {
-            Err(e) if e.kind() == io::ErrorKind::NotFound => create()?,
-            result => result?,
-        };
+        // An empty directory could be deleted again
+        let _in_use = self.in_use.lock();
+        fs::create_dir_all(&self.dir)?;
+        OpenOptions::new().create(true).append(true).open(&path)?;
         Ok(path)
     }
 
@@ -79,6 +79,7 @@ impl Installation {
     ///
     /// If this fails, everything is as it was before.
     pub(super) fn install(&self, package: &Path, from: &str, to: &str) -> io::Result<()> {
+        let _in_use = self.in_use.lock();
         info!("Replacing version {from} at {:?} by {to}", self.exe);
         self.record.write(&Record {
             from: from.to_string(),
@@ -114,9 +115,16 @@ impl Installation {
         let this = self.clone();
         thread::spawn(move || {
             for _ in 0..CLEAN_UP_ATTEMPTS {
-                match this.clean_up() {
-                    Ok(()) => return,
-                    Err(e) => debug!("Failed to delete the replaced version for now: {e}"),
+                {
+                    let _in_use = this.in_use.lock();
+                    if !matches!(this.record.read(), Ok(None)) {
+                        // The next update is under way already
+                        return;
+                    }
+                    match this.clean_up() {
+                        Ok(()) => return,
+                        Err(e) => debug!("Failed to delete the replaced version for now: {e}"),
+                    }
                 }
                 thread::sleep(CLEAN_UP_PAUSE);
             }
@@ -142,7 +150,7 @@ impl Installation {
     }
 
     fn forget(&self) {
-        let forgotten = self.record.delete().and_then(|()| self.clean_up());
+        let forgotten = patiently(|| self.record.delete()).and_then(|()| self.clean_up());
         if let Err(e) = forgotten {
             warn!("Failed to clean up after an update: {e}");
         }
@@ -188,7 +196,7 @@ fn replace(target: &Path, replacement: &Path, backup: &Path) -> io::Result<()> {
         return replace_in_two_steps(target, replacement, backup);
     }
     patiently(|| fs::rename(replacement, target)).or_else(|e| {
-        delete(backup)?;
+        patiently(|| delete(backup))?;
         warn!("Failed to replace the executable in one step, moving the files one by one: {e}");
         replace_in_two_steps(target, replacement, backup)
     })
