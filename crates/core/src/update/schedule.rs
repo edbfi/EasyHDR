@@ -33,8 +33,8 @@ impl Schedule {
         INTERVAL
     }
 
-    /// While a release has no executable. The longer it has been missing, the longer it may take, up
-    /// to forever.
+    /// While a release has no executable. The longer it has been missing, the longer the wait, up to
+    /// the usual interval.
     pub fn until_package(missing_for: Duration) -> Duration {
         missing_for.clamp(PACKAGE_INTERVAL, INTERVAL)
     }
