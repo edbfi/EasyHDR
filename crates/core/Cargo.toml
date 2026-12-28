@@ -68,7 +68,7 @@ windows = { workspace = true, features = [
 ] }
 bytemuck = { version = "1.25", features = ["derive"] }  # Plain data that Windows reads and writes
 windows-version = "0.1.7"
-winreg = "0.56"
+winreg.workspace = true
 
 [dev-dependencies]
 proptest = "1.10"

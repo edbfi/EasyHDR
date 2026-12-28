@@ -32,6 +32,11 @@ impl AppDirs {
         self.root.join("config.json")
     }
 
+    /// The directory of the images in notifications
+    pub fn notification_images(&self) -> PathBuf {
+        self.root.join("notifications")
+    }
+
     /// The directory of the icon cache
     pub fn icon_cache(&self) -> PathBuf {
         self.root.join("icon_cache")

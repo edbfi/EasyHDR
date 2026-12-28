@@ -9,6 +9,7 @@ mod exit;
 mod gui_controller;
 mod icons;
 mod notice;
+mod notifications;
 mod platform;
 mod quiet;
 mod settings;

@@ -139,7 +139,7 @@ fn run(dirs: &AppDirs, launch: &Launch, mut profiler: StartupProfiler) -> Result
         version,
         start,
     };
-    let components = initialize_components(config, icons, updates, &mut profiler);
+    let components = initialize_components(dirs, config, icons, updates, &mut profiler);
     let (process_monitor, library, gui_controller) = components.unwrap_or_else(|e| {
         error!("Failed to initialize components: {e:#}");
         let message = e
@@ -195,6 +195,7 @@ struct PendingUpdates {
 /// Creates and connects all components, and starts the background threads other than the process
 /// monitor.
 fn initialize_components(
+    dirs: &AppDirs,
     config: ConfigStore,
     icons: IconStore,
     updates: PendingUpdates,
@@ -221,6 +222,7 @@ fn initialize_components(
         Arc::clone(&library),
         controller,
         UpdaterHandle::new(command_sender),
+        dirs,
     )
     .context("Failed to create GUI controller")?;
     profiler.record_phase(StartupPhase::GuiControllerInit);

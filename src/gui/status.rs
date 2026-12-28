@@ -10,6 +10,8 @@ pub(super) struct Status {
     pub detail: String,
     /// The apps that HDR is on for, in as few words as possible
     pub reason: String,
+    /// The names of the running apps
+    pub apps: String,
 }
 
 impl Status {
@@ -75,6 +77,7 @@ pub(super) fn describe(
         headline,
         detail,
         reason,
+        apps: join(running),
     }
 }
 

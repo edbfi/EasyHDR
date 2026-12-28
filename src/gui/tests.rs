@@ -1,17 +1,20 @@
 //! What happens when the user operates the window
 
+use super::notifications::{self, Button, Notification};
 use super::platform;
 use super::quiet::Quiet;
 use super::test_support::{TestApp, display, elapse, icon, program, state, store_app};
 use super::{state_sync, store_app_picker};
 use crate::{Apps, Display, HdrStatus, MainWindow, Notice, Preferences, StoreAppPicker, Updates};
-use easyhdr::config::AppConfig;
+use easyhdr::config::{AppConfig, UserPreferences};
 use easyhdr::controller::AppState;
+use easyhdr::monitor::AppIdentifier;
 use easyhdr::update::{Command, UpdateError, UpdateStatus, UpdaterHandle};
 use semver::Version;
 use slint::platform::duration_until_next_timer_update;
 use slint::platform::{Key, WindowEvent};
 use slint::{ComponentHandle, LogicalPosition, Model, Timer, TimerMode};
+use std::collections::HashSet;
 use std::rc::Rc;
 use std::sync::mpsc;
 use std::time::Duration;
@@ -82,7 +85,10 @@ fn the_window_says_whether_hdr_is_on_and_why() {
     assert!(test.shows("Enshrouded, running"));
     assert!(test.shows("mpv"));
     assert_eq!(platform::tray_status(), "HDR is on for Enshrouded");
-    assert_eq!(platform::toasts(), ["HDR is on for Enshrouded"]);
+    assert_eq!(
+        platform::notifications(),
+        [Notification::hdr(true, "Enshrouded")]
+    );
 
     test.receive(state(false));
     assert!(!test.shows("Enshrouded, running"));
@@ -635,10 +641,12 @@ fn background_threads_reach_the_window_through_its_event_loop() {
 
         let (send, states) = state_sync::channel(&test.window);
         let quiet = Rc::new(Quiet::new(UpdaterHandle::new(mpsc::channel().0)));
+        let notifier = Rc::new(platform::Notifier::new(&test.window, "".into()));
         state_sync::connect(
             &test.window,
             &test.library,
             platform::TrayIcon,
+            &notifier,
             &quiet,
             states,
         );
@@ -788,12 +796,15 @@ fn offline() -> UpdateError {
     UpdateError::Connection("offline".into())
 }
 
+fn prefer(test: &TestApp, change: impl FnOnce(&mut UserPreferences)) {
+    test.library.update_preferences(change).unwrap();
+}
+
 /// Let closing the window keep the app in the tray, and close it
 fn hide(test: &mut TestApp) {
-    let saved = test
-        .library
-        .update_preferences(|preferences| preferences.minimize_to_tray_on_close = true);
-    saved.unwrap();
+    prefer(test, |preferences| {
+        preferences.minimize_to_tray_on_close = true;
+    });
     close(test);
     assert!(!is_open(test));
 }
@@ -935,12 +946,21 @@ fn after_an_update_the_release_notes_are_offered_once() {
     let mut test = TestApp::new(vec![]);
     test.update(UpdateStatus::Updated);
     // The window shows it
-    assert_eq!(platform::toasts(), [""; 0]);
+    assert_eq!(platform::notifications(), []);
     let label = concat!("Updated to ", env!("CARGO_PKG_VERSION"));
     test.click(label);
     let page = concat!("/releases/tag/", env!("CARGO_PKG_VERSION"));
     assert!(platform::opened_urls()[0].ends_with(page));
     assert!(test.find(label).is_none());
+}
+
+/// Titles of the notifications up to now
+fn announced() -> Vec<&'static str> {
+    let shown = platform::notifications();
+    shown
+        .iter()
+        .map(|notification| notification.title)
+        .collect()
 }
 
 #[test]
@@ -949,28 +969,99 @@ fn notifications_only_tell_what_the_window_does_not() {
     let available = || UpdateStatus::Available { version: version() };
     test.update(UpdateStatus::Checking);
     test.update(available());
-    assert_eq!(platform::toasts(), [""; 0]);
+    assert_eq!(announced(), [""; 0]);
 
     // Found without being asked, but only news once
     test.update(available());
     test.update(available());
-    assert_eq!(platform::toasts(), ["EasyHDR 9.8.7 is available"]);
+    assert_eq!(announced(), ["Update available"]);
 
     hide(&mut test);
     test.update(downloading(10));
     test.update(failed(offline()));
+    // Installs itself in a moment
     test.update(ready());
-    assert_eq!(platform::toasts().len(), 1);
+    assert_eq!(announced().len(), 1);
     test.update(UpdateStatus::Updated);
     test.update(failed(UpdateError::DoesNotStart(String::new())));
-    assert_eq!(platform::toasts().len(), 3);
+    assert_eq!(announced()[1..], ["Update installed", "Update failed"]);
 
-    let saved = test
-        .library
-        .update_preferences(|preferences| preferences.show_update_notifications = false);
-    saved.unwrap();
+    prefer(&test, |preferences| {
+        preferences.show_update_notifications = false;
+    });
     test.update(UpdateStatus::Updated);
-    assert_eq!(platform::toasts().len(), 3);
+    assert_eq!(announced().len(), 3);
+}
+
+#[test]
+fn an_update_that_waits_is_announced_while_the_window_is_hidden() {
+    let mut test = TestApp::new(vec![program("game")]);
+    test.update(ready());
+    assert_eq!(announced(), [""; 0]);
+
+    hide(&mut test);
+    // Waits for the app to be closed
+    let game = AppIdentifier::Win32("game".to_string());
+    test.receive(AppState {
+        active_apps: HashSet::from([game]),
+        ..state(false)
+    });
+    test.update(ready());
+    test.update(ready());
+    assert_eq!(announced(), ["Update ready"]);
+
+    // Waits for a click
+    test.receive(state(false));
+    prefer(&test, |preferences| preferences.automatic_updates = false);
+    test.update(UpdateStatus::Available { version: version() });
+    test.update(ready());
+    assert_eq!(announced()[1..], ["Update available", "Update ready"]);
+}
+
+#[test]
+fn a_click_on_a_notification_does_the_same_as_in_the_window() {
+    let mut test = TestApp::new(vec![]);
+    let click = |test: &mut TestApp, button| {
+        notifications::clicked(&test.window, button);
+        test.settle();
+    };
+    hide(&mut test);
+    test.update(UpdateStatus::Available { version: version() });
+    click(&mut test, Some(Button::Download));
+    test.update(ready());
+    click(&mut test, Some(Button::Restart));
+    assert_eq!(test.commands(), [Command::Download, Command::Install]);
+    click(&mut test, Some(Button::OpenDownloadPage));
+    assert_eq!(platform::opened_urls().len(), 1);
+    assert!(!is_open(&test));
+
+    // Things have changed since the notification
+    click(&mut test, Some(Button::Restart));
+    assert_eq!(test.commands(), []);
+    assert!(is_open(&test));
+    hide(&mut test);
+    click(&mut test, None);
+    assert!(is_open(&test));
+}
+
+#[test]
+fn hdr_notifications_name_the_apps_and_are_gone_after_the_exit() {
+    let mut test = TestApp::new(vec![program("a"), program("b")]);
+    let running = ["a", "b"].map(|name| AppIdentifier::Win32(name.to_string()));
+    test.receive(AppState {
+        active_apps: HashSet::from(running),
+        ..state(true)
+    });
+    test.receive(state(false));
+    let expected = [
+        Notification::hdr(true, "a and b"),
+        Notification::hdr(false, ""),
+    ];
+    assert_eq!(platform::notifications(), expected);
+
+    assert!(!platform::has_cleared_notifications());
+    test.window.invoke_exit();
+    assert!(platform::has_cleared_notifications());
 }
 
 #[test]

@@ -5,7 +5,13 @@
 
 #[cfg(windows)]
 #[cfg_attr(test, expect(dead_code, reason = "tests use the fake platform"))]
+mod app_identity;
+#[cfg(windows)]
+#[cfg_attr(test, expect(dead_code, reason = "tests use the fake platform"))]
 mod native_window;
+#[cfg(windows)]
+#[cfg_attr(test, expect(dead_code, reason = "tests use the fake platform"))]
+mod toast;
 #[cfg(windows)]
 #[cfg_attr(test, expect(dead_code, reason = "tests use the fake platform"))]
 mod tray;
@@ -24,6 +30,7 @@ cfg_select! {
     }
     windows => {
         pub use native_window::{bring_to_front, style_title_bar};
+        pub use toast::Notifier;
         pub use tray::TrayIcon;
         pub use windows::*;
     }

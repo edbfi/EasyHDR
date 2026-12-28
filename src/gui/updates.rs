@@ -1,6 +1,9 @@
 //! Shows how far an update is, and passes on what the user wants to do about it
 
 use super::exit::Exit;
+use super::notifications::Notification;
+use super::platform::Notifier;
+use super::quiet::Quiet;
 use super::{SharedLibrary, notice, platform, settings, with_window};
 use crate::{MainWindow, UpdateState, Updates};
 use easyhdr::update::{Command, UpdateError, UpdateStatus, UpdaterHandle};
@@ -44,6 +47,8 @@ pub(super) fn connect(
     library: &SharedLibrary,
     updater: &UpdaterHandle,
     exit: &Rc<Exit>,
+    notifier: &Rc<Notifier>,
+    quiet: &Rc<Quiet>,
     statuses: mpsc::Receiver<UpdateStatus>,
 ) {
     let shown = window.global::<Updates>();
@@ -76,6 +81,8 @@ pub(super) fn connect(
     let view = UpdateView {
         library: library.clone(),
         exit: exit.clone(),
+        notifier: notifier.clone(),
+        quiet: quiet.clone(),
         announced: RefCell::default(),
     };
     window.on_update_statuses_arrived(with_window(window, move |window| {
@@ -99,8 +106,10 @@ fn open(window: &MainWindow, url: &str) {
 struct UpdateView {
     library: SharedLibrary,
     exit: Rc<Exit>,
-    /// The version of the last notification: one is enough for each
-    announced: RefCell<String>,
+    notifier: Rc<Notifier>,
+    quiet: Rc<Quiet>,
+    /// The last notification: one is enough for each version
+    announced: RefCell<Option<Notification>>,
 }
 
 impl UpdateView {
@@ -136,7 +145,7 @@ impl UpdateView {
                 let version = version.to_string();
                 set(UpdateState::Available, &version);
                 if !is_answer {
-                    self.announce(&version, "You can download it in the window of EasyHDR.");
+                    self.announce(Notification::update_available(&version));
                 }
             }
             UpdateStatus::Downloading {
@@ -150,7 +159,13 @@ impl UpdateView {
                 updates.set_total_mb(progress.total_mb);
                 set(UpdateState::Downloading, &version.to_string());
             }
-            UpdateStatus::Ready { version } => set(UpdateState::Ready, &version.to_string()),
+            UpdateStatus::Ready { version } => {
+                let version = version.to_string();
+                set(UpdateState::Ready, &version);
+                if !window.window().is_visible() && !self.installs_itself(&version) {
+                    self.announce(Notification::update_ready(&version));
+                }
+            }
             UpdateStatus::Installing { version } => {
                 set(UpdateState::Installing, &version.to_string());
                 self.exit.installation_began(window);
@@ -159,10 +174,7 @@ impl UpdateView {
             UpdateStatus::Updated => {
                 updates.set_updated_to(VERSION.into());
                 if !window.window().is_visible() {
-                    self.notify(
-                        "EasyHDR was updated",
-                        &format!("You have version {VERSION} now."),
-                    );
+                    self.announce(Notification::updated(VERSION));
                 }
             }
             UpdateStatus::Failed { version, error } => {
@@ -174,32 +186,35 @@ impl UpdateView {
                     return;
                 }
                 match error {
-                    UpdateError::NotWritable(_) => self.announce(
-                        &version,
-                        "EasyHDR cannot write to its folder, so please download it yourself.",
-                    ),
-                    UpdateError::DoesNotStart(_) if !window.window().is_visible() => self.notify(
-                        &format!("EasyHDR {version} does not start on this PC"),
-                        &format!("You still have version {VERSION}."),
-                    ),
+                    UpdateError::NotWritable(_) => {
+                        self.announce(Notification::update_to_download_by_hand(&version));
+                    }
+                    UpdateError::DoesNotStart(_) if !window.window().is_visible() => {
+                        self.announce(Notification::update_does_not_start(&version, VERSION));
+                    }
                     _ => {}
                 }
             }
         }
     }
 
-    fn announce(&self, version: &str, text: &str) {
-        if self.announced.replace(version.to_string()) != version {
-            self.notify(&format!("EasyHDR {version} is available"), text);
-        }
+    /// Whether a version that is ready needs no click, and no app has to be closed first
+    fn installs_itself(&self, version: &str) -> bool {
+        self.quiet.is_idle()
+            && self.library.read(|config| {
+                let preferences = &config.preferences;
+                preferences.automatic_updates && preferences.broken_update != version
+            })
     }
 
-    fn notify(&self, title: &str, text: &str) {
+    /// Unless it was the last one already, or the user does not want any
+    fn announce(&self, notification: Notification) {
         let is_wanted = self
             .library
             .read(|config| config.preferences.show_update_notifications);
-        if is_wanted {
-            platform::show_long_toast(title, text);
+        if is_wanted && self.announced.borrow().as_ref() != Some(&notification) {
+            self.notifier.show(&notification);
+            self.announced.replace(Some(notification));
         }
     }
 }
