@@ -8,12 +8,12 @@ use crate::{AppListItem, Apps, MainWindow, Notice};
 use add_outcome::AddOutcome;
 use easyhdr::config::MonitoredApp;
 use easyhdr::controller::AppState;
-use easyhdr::error::Result;
 use easyhdr::icons::Icon;
-use easyhdr::program;
+use easyhdr::program::{self, InvalidProgram};
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 use std::cell::RefCell;
 use std::collections::HashSet;
+use std::io;
 use std::path::PathBuf;
 use std::rc::Rc;
 use tracing::{debug, error, warn};
@@ -103,7 +103,7 @@ fn show(window: &MainWindow, library: &SharedLibrary, is_running: impl Fn(&Monit
 pub(super) fn add_apps(
     window: &MainWindow,
     library: &SharedLibrary,
-    apps: impl IntoIterator<Item = (String, Result<AppWithIcon>)>,
+    apps: impl IntoIterator<Item = (String, Result<AppWithIcon, InvalidProgram>)>,
 ) {
     let mut outcome = AddOutcome::default();
     for (name, app) in apps {
@@ -111,7 +111,7 @@ pub(super) fn add_apps(
             Ok(app) => app,
             Err(e) => {
                 warn!("Failed to add application {name}: {e}");
-                outcome.failed.push(format!("{name}: {}", e.reason()));
+                outcome.failed.push(format!("{name}: {e}"));
                 continue;
             }
         };
@@ -173,7 +173,7 @@ fn remove(window: &MainWindow, library: &SharedLibrary, id: Uuid, removed: &mut 
 }
 
 /// Fails if the last change could not be saved, because each one saves the whole list
-fn restore(library: &SharedLibrary, removed: Vec<AppWithIcon>) -> Result<()> {
+fn restore(library: &SharedLibrary, removed: Vec<AppWithIcon>) -> io::Result<()> {
     let mut saved = Ok(());
     for (app, icon) in removed {
         saved = library.add_app(app, icon);

@@ -1,7 +1,6 @@
 //! Enumeration of the UWP packages that are installed for the current user.
 
 use super::icon;
-use crate::error::{EasyHdrError, Result};
 use crate::icons::Icon;
 use tracing::{debug, warn};
 use windows::ApplicationModel::Core::AppListEntry;
@@ -36,11 +35,9 @@ impl UwpPackageInfo {
 /// List the applications among the packages of the current user.
 ///
 /// Does not need administrator rights. Packages that cannot be read are skipped.
-pub fn enumerate_packages() -> Result<Vec<UwpPackageInfo>> {
+pub fn enumerate_packages() -> windows::core::Result<Vec<UwpPackageInfo>> {
     // The empty security ID stands for the current user. All others need administrator rights.
-    let packages = PackageManager::new()
-        .and_then(|manager| manager.FindPackagesByUserSecurityId(&HSTRING::new()))
-        .map_err(|e| EasyHdrError::UwpEnumeration(Box::new(e)))?;
+    let packages = PackageManager::new()?.FindPackagesByUserSecurityId(&HSTRING::new())?;
 
     Ok(packages
         .into_iter()

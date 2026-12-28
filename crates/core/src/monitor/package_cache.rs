@@ -1,7 +1,7 @@
 //! Remembers which package each process belongs to, so that a process is not opened for every scan.
 
 use super::process_records::Process;
-use crate::error::Result;
+use crate::BoxError;
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 use tracing::trace;
@@ -45,7 +45,7 @@ impl PackageCache {
         &mut self,
         process: &Process,
         now: Instant,
-        mut query: impl FnMut(u32) -> Result<Option<String>>,
+        mut query: impl FnMut(u32) -> Result<Option<String>, BoxError>,
     ) -> Option<&str> {
         let mut ask = |retry_delay: Duration| match query(process.pid) {
             Ok(family_name) => Package::Known(family_name),

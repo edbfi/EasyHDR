@@ -2,7 +2,6 @@
 
 use super::Icon;
 use crate::atomic_file;
-use crate::error::Result;
 use image::ImageError;
 use std::fs;
 use std::io;
@@ -17,7 +16,6 @@ use uuid::Uuid;
 #[error("{}: {cause}", path.display())]
 pub struct IconCacheError {
     path: PathBuf,
-    #[source]
     cause: ImageError,
 }
 
@@ -51,7 +49,11 @@ impl IconCache {
     /// Returns `None` if the icon is not cached or older than `source_path`, the executable it
     /// comes from. An executable that is out of reach, for example on a drive that is not
     /// connected, does not count as newer: there is no better icon at the moment.
-    pub fn load_icon(&self, app_id: Uuid, source_path: Option<&Path>) -> Result<Option<Icon>> {
+    pub fn load_icon(
+        &self,
+        app_id: Uuid,
+        source_path: Option<&Path>,
+    ) -> Result<Option<Icon>, IconCacheError> {
         let path = self.icon_path(app_id);
         let failed = |cause| IconCacheError::new(&path, cause);
         let png = match fs::read(&path) {
@@ -69,19 +71,19 @@ impl IconCache {
     }
 
     /// Save an icon.
-    pub fn save_icon(&self, app_id: Uuid, icon: &Icon) -> Result<()> {
+    pub fn save_icon(&self, app_id: Uuid, icon: &Icon) -> Result<(), IconCacheError> {
         let path = self.icon_path(app_id);
         icon.to_png()
             .and_then(|png| Ok(atomic_file::write(&path, &png)?))
-            .map_err(|cause| IconCacheError::new(&path, cause).into())
+            .map_err(|cause| IconCacheError::new(&path, cause))
     }
 
     /// Remove an icon, if it is cached.
-    pub fn remove_icon(&self, app_id: Uuid) -> Result<()> {
+    pub fn remove_icon(&self, app_id: Uuid) -> Result<(), IconCacheError> {
         let path = self.icon_path(app_id);
         match fs::remove_file(&path) {
             Err(e) if e.kind() != io::ErrorKind::NotFound => {
-                Err(IconCacheError::new(&path, e.into()).into())
+                Err(IconCacheError::new(&path, e.into()))
             }
             _ => Ok(()),
         }
@@ -100,8 +102,6 @@ fn modified(path: &Path) -> io::Result<SystemTime> {
 #[expect(clippy::unwrap_used)]
 mod tests {
     use super::*;
-    use crate::error::EasyHdrError;
-    use std::assert_matches;
     use std::time::Duration;
     use tempfile::TempDir;
 
@@ -170,7 +170,6 @@ mod tests {
         fs::write(cache.icon_path(app_id), "not a PNG").unwrap();
 
         let error = cache.load_icon(app_id, None).unwrap_err();
-        assert_matches!(error, EasyHdrError::IconCache(_));
         assert!(error.to_string().contains(&app_id.to_string()), "{error}");
 
         cache.save_icon(app_id, &icon(2)).unwrap();

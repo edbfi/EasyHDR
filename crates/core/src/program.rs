@@ -3,15 +3,25 @@
 mod version_info;
 
 use crate::config::Win32App;
-use crate::error::{EasyHdrError, Result};
 use std::path::{Path, PathBuf};
+use thiserror::Error;
 use uuid::Uuid;
 
+/// The file cannot be added as an application
+#[derive(Debug, Error)]
+#[error("{problem}: {}", path.display())]
+pub struct InvalidProgram {
+    problem: &'static str,
+    path: PathBuf,
+}
+
 /// Create an enabled entry for an executable, named after its version information.
-pub fn recognize(exe_path: impl Into<PathBuf>) -> Result<Win32App> {
+pub fn recognize(exe_path: impl Into<PathBuf>) -> Result<Win32App, InvalidProgram> {
     let exe_path = exe_path.into();
-    let invalid =
-        |problem: &str| EasyHdrError::InvalidProgram(format!("{problem}: {}", exe_path.display()));
+    let invalid = |problem| InvalidProgram {
+        problem,
+        path: exe_path.clone(),
+    };
 
     if !exe_path.exists() {
         return Err(invalid("Executable path does not exist"));

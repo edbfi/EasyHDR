@@ -1,6 +1,5 @@
 //! The `Run` key of the current user.
 
-use crate::error::{EasyHdrError, Result};
 use std::io;
 use tracing::debug;
 use winreg::RegKey;
@@ -16,7 +15,7 @@ const APP_NAME: &str = if cfg!(test) {
 };
 
 /// Start the current executable with Windows.
-pub fn enable() -> Result<()> {
+pub fn enable() -> io::Result<()> {
     let exe_path = std::env::current_exe()
         .map_err(|e| error("Failed to determine application location", &e))?;
     // Unquoted, Windows would split a path like C:\Program Files\EasyHDR at the space
@@ -35,7 +34,7 @@ pub fn enable() -> Result<()> {
 }
 
 /// No longer start with Windows.
-pub fn disable() -> Result<()> {
+pub fn disable() -> io::Result<()> {
     match run_key(KEY_WRITE)?.delete_value(APP_NAME) {
         Err(e) if e.kind() != io::ErrorKind::NotFound => Err(error(
             "Failed to disable auto-start. Please check your permissions",
@@ -45,7 +44,7 @@ pub fn disable() -> Result<()> {
     }
 }
 
-fn run_key(access: u32) -> Result<RegKey> {
+fn run_key(access: u32) -> io::Result<RegKey> {
     RegKey::predef(HKEY_CURRENT_USER)
         .open_subkey_with_flags(RUN_KEY_PATH, access)
         .map_err(|e| {
@@ -56,8 +55,8 @@ fn run_key(access: u32) -> Result<RegKey> {
         })
 }
 
-fn error(problem: &str, cause: &io::Error) -> EasyHdrError {
-    EasyHdrError::AutoStart(format!("{problem}: {cause}").into())
+fn error(problem: &str, cause: &io::Error) -> io::Error {
+    io::Error::new(cause.kind(), format!("{problem}: {cause}"))
 }
 
 #[cfg(test)]

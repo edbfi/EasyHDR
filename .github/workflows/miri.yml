@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# Miri over the error module's tests: weekly and on dispatch, outside the required
-# checks. The rest of the crate calls Windows APIs, which Miri can't run.
+# Miri over the tests of the process list parser: weekly and on dispatch, outside the
+# required checks. Most of the crate calls Windows APIs, which Miri can't run.
 # Miri needs nightly, pinned here; bump it by hand.
 name: Miri
 on:
@@ -23,8 +23,9 @@ jobs:
         with: { persist-credentials: false }
       - run: rustup toolchain install "$TOOLCHAIN" --profile minimal --component miri,rust-src
       - run: cargo "+$TOOLCHAIN" miri setup
+      # The skipped tests try hundreds of random inputs, which takes too long, and read files.
       # A filter that matches nothing passes, so require the tests to have run.
       - run: |
           set -euo pipefail
-          cargo "+$TOOLCHAIN" miri test --locked -p easyhdr-core --lib -- error::tests:: --test-threads=1 | tee "$RUNNER_TEMP/miri.log"
+          cargo "+$TOOLCHAIN" miri test --locked -p easyhdr-core --lib -- monitor::process_records::tests:: --skip do_not_panic --skip stem_matches --test-threads=1 | tee "$RUNNER_TEMP/miri.log"
           grep -Eq '^test result: ok\. [1-9][0-9]* passed' "$RUNNER_TEMP/miri.log"

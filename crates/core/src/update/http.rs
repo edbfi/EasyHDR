@@ -5,6 +5,8 @@ use reqwest::StatusCode;
 use reqwest::blocking::{Client, Response};
 use reqwest::header::{HeaderMap, RETRY_AFTER};
 use semver::Version;
+use std::error::Error;
+use std::iter;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// How long a connection may take, or stay silent
@@ -56,14 +58,40 @@ pub(super) fn requested_wait(headers: &HeaderMap, now: SystemTime) -> Option<Dur
     Some(wait.clamp(MIN_WAIT, MAX_WAIT))
 }
 
-pub(super) fn connection_error(error: reqwest::Error) -> UpdateError {
-    UpdateError::Connection(error.into())
+/// `reqwest` only says that a request failed. Why, such as an invalid certificate, is in the
+/// sources, some of which repeat their own source.
+pub(super) fn connection_error(error: impl Error) -> UpdateError {
+    let mut message = error.to_string();
+    for cause in iter::successors(error.source(), |&cause| cause.source()) {
+        let cause = cause.to_string();
+        if !message.contains(&cause) {
+            message = format!("{message}: {cause}");
+        }
+    }
+    UpdateError::Connection(message.into())
 }
 
 #[cfg(test)]
 #[expect(clippy::unwrap_used)]
 mod tests {
     use super::*;
+    use thiserror::Error;
+
+    #[derive(Debug, Error)]
+    #[error("{0}")]
+    struct Failure(&'static str, #[source] Option<Box<Self>>);
+
+    #[test]
+    fn a_lost_connection_names_every_cause_once() {
+        let refused = Failure("refused", None);
+        let connect = Failure("cannot connect: refused", Some(refused.into()));
+        let client = Failure("client error", Some(connect.into()));
+        let request = Failure("error sending request", Some(client.into()));
+        assert_eq!(
+            connection_error(request).to_string(),
+            "no connection to GitHub: error sending request: client error: cannot connect: refused"
+        );
+    }
 
     #[test]
     fn github_says_when_to_come_back() {

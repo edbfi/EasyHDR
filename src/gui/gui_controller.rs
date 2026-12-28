@@ -11,7 +11,6 @@ use super::{SharedLibrary, app_list, icons, notice, settings, store_app_picker};
 use crate::MainWindow;
 use easyhdr::app_dirs::AppDirs;
 use easyhdr::controller::ControllerHandle;
-use easyhdr::error::{EasyHdrError, Result};
 use easyhdr::update::{Command, UpdaterHandle};
 use slint::{PlatformError, Timer};
 use std::rc::Rc;
@@ -43,8 +42,8 @@ impl GuiController {
         controller: ControllerHandle,
         updater: UpdaterHandle,
         dirs: &AppDirs,
-    ) -> Result<(Self, Sinks)> {
-        let window = MainWindow::new().map_err(platform_error)?;
+    ) -> Result<(Self, Sinks), PlatformError> {
+        let window = MainWindow::new()?;
 
         app_list::connect(&window, &library);
         notice::connect(&window);
@@ -86,13 +85,13 @@ impl GuiController {
 
     /// Run the event loop until the application quits. The settings decide whether the window is
     /// shown at first, unless `shows_window` does.
-    pub fn run(self, shows_window: Option<bool>) -> Result<Ending> {
+    pub fn run(self, shows_window: Option<bool>) -> Result<Ending, PlatformError> {
         let shows_window = shows_window.unwrap_or_else(|| {
             self.library
                 .read(|config| !config.preferences.start_minimized_to_tray)
         });
         if shows_window {
-            self.visibility.show().map_err(platform_error)?;
+            self.visibility.show()?;
         } else {
             debug!("Starting minimized to tray");
         }
@@ -101,14 +100,10 @@ impl GuiController {
         Timer::single_shot(PROBATION, move || updater.send(Command::ConfirmStart));
 
         // Unlike `run()`, this keeps going while the window is hidden in the tray
-        slint::run_event_loop_until_quit().map_err(platform_error)?;
+        slint::run_event_loop_until_quit()?;
 
         // Not reached when the user exits, which ends the process
         self.exit.settle();
         Ok(self.exit.ending())
     }
-}
-
-fn platform_error(error: PlatformError) -> EasyHdrError {
-    EasyHdrError::Gui(Box::new(error))
 }

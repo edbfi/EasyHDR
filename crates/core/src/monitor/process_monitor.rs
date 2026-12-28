@@ -8,7 +8,7 @@ use super::package_identity::package_family_name;
 use super::process_list::ProcessList;
 use super::process_records::Process;
 use super::{AppIdentifier, WatchList, WatchedApps};
-use crate::error::Result;
+use crate::BoxError;
 use crate::failure_log::FailureLog;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -40,7 +40,7 @@ pub struct ProcessReport {
 /// Lists the running processes
 pub(super) trait ProcessSource: Send {
     /// List all processes, or fail if any of them cannot be listed.
-    fn scan(&mut self) -> Result<Vec<Process<'_>>>;
+    fn scan(&mut self) -> Result<Vec<Process<'_>>, BoxError>;
 
     /// Time to wait between two scans, depending on what a scan costs.
     fn interval(&self) -> Duration;
@@ -113,12 +113,12 @@ impl ProcessMonitor {
     /// Scan the running processes once.
     ///
     /// If that fails, all applications count as running or stopped as before.
-    pub fn poll(&mut self) -> Result<()> {
+    pub fn poll(&mut self) -> Result<(), BoxError> {
         let watched = self.watch_list.current();
         self.poll_for(&watched)
     }
 
-    fn poll_for(&mut self, watched: &WatchedApps) -> Result<()> {
+    fn poll_for(&mut self, watched: &WatchedApps) -> Result<(), BoxError> {
         let processes = self.source.scan()?;
         let events = self
             .tracker
@@ -207,7 +207,7 @@ mod tests {
     }
 
     impl ProcessSource for FakeSource {
-        fn scan(&mut self) -> Result<Vec<Process<'_>>> {
+        fn scan(&mut self) -> Result<Vec<Process<'_>>, BoxError> {
             self.copy.clone_from(&self.list.lock());
             self.scans.fetch_add(1, Ordering::Relaxed);
             parse(&self.copy, fake::BASE, Layout::BASIC)

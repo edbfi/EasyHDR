@@ -11,7 +11,7 @@ pub const MIN_WINDOWS_BUILD: u32 = 19044;
 pub fn verify_windows_version() -> Result<()> {
     ensure!(cfg!(windows), "EasyHDR is a Windows-only application");
 
-    let build = version::build_number().context("Failed to detect the Windows version")?;
+    let build = version::build_number().context("Windows did not report its version")?;
     info!(
         "Windows build {build}, treated as {:?}",
         WindowsVersion::from_build_number(build)

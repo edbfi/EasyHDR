@@ -1,6 +1,6 @@
 //! Keeps the log readable while something that is done again and again fails every time.
 
-use crate::error::Result;
+use std::fmt::Display;
 use tracing::{info, warn};
 
 /// Logs only the first of several failures in a row, and when they are over
@@ -11,7 +11,7 @@ pub(crate) struct FailureLog {
 
 impl FailureLog {
     /// Log `failure` and its cause, or `recovery`, if `result` is not like the one before it.
-    pub fn record<T>(&mut self, result: &Result<T>, failure: &str, recovery: &str) {
+    pub fn record<T, E: Display>(&mut self, result: &Result<T, E>, failure: &str, recovery: &str) {
         let failed_before = std::mem::replace(&mut self.is_failing, result.is_err());
         match result {
             Err(e) if !failed_before => warn!("{failure}: {e}"),

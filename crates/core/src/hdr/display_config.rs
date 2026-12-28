@@ -6,9 +6,9 @@
 #![expect(unsafe_code, reason = "Windows FFI for the Display Configuration API")]
 
 use super::display::{DisplayId, Resolution, TargetName};
+use super::error::HdrError;
 use super::status::HdrStatus;
 use super::version::WindowsVersion;
-use crate::error::{EasyHdrError, Result};
 use bytemuck::{Pod, Zeroable};
 use std::mem::offset_of;
 use tracing::{debug, trace};
@@ -30,7 +30,7 @@ use windows::Win32::Foundation::{ERROR_INSUFFICIENT_BUFFER, LUID, WIN32_ERROR};
 const QUERY_ATTEMPTS: usize = 3;
 
 /// List the displays that are part of the desktop, with their resolution if it is known.
-pub fn active_displays() -> Result<Vec<(DisplayId, Option<Resolution>)>> {
+pub fn active_displays() -> Result<Vec<(DisplayId, Option<Resolution>)>, HdrError> {
     let (mut result, mut paths, mut modes) = query_active_paths()?;
     for _ in 1..QUERY_ATTEMPTS {
         if result != ERROR_INSUFFICIENT_BUFFER {
@@ -87,7 +87,7 @@ fn resolution(
 }
 
 /// Read what a display calls itself.
-pub fn target_name(id: DisplayId) -> Result<TargetName> {
+pub fn target_name(id: DisplayId) -> Result<TargetName, HdrError> {
     let info: TargetDeviceName = get(id)?;
     let name = info.friendly_name;
     let length = name.iter().position(|&c| c == 0).unwrap_or(name.len());
@@ -112,7 +112,7 @@ type ActivePaths = (
 );
 
 /// Ask for the number of active paths and then for the paths themselves and their modes.
-fn query_active_paths() -> Result<ActivePaths> {
+fn query_active_paths() -> Result<ActivePaths, HdrError> {
     let mut path_count = 0;
     let mut mode_count = 0;
     // SAFETY: both pointers refer to live local variables.
@@ -145,7 +145,7 @@ fn query_active_paths() -> Result<ActivePaths> {
 }
 
 /// Read whether a display supports HDR and whether it is on.
-pub fn hdr_status(version: WindowsVersion, id: DisplayId) -> Result<HdrStatus> {
+pub fn hdr_status(version: WindowsVersion, id: DisplayId) -> Result<HdrStatus, HdrError> {
     if version == WindowsVersion::Windows11_24H2 {
         match read_color_info_2(id) {
             Ok(status) => return Ok(status),
@@ -155,7 +155,7 @@ pub fn hdr_status(version: WindowsVersion, id: DisplayId) -> Result<HdrStatus> {
     read_color_info(id)
 }
 
-fn read_color_info_2(id: DisplayId) -> Result<HdrStatus> {
+fn read_color_info_2(id: DisplayId) -> Result<HdrStatus, HdrError> {
     let info: ColorInfo2 = get(id)?;
     trace!("{id}: flags={:#010x}, {info:?}", info.flags);
     Ok(HdrStatus::from_color_info_2(
@@ -164,14 +164,14 @@ fn read_color_info_2(id: DisplayId) -> Result<HdrStatus> {
     ))
 }
 
-fn read_color_info(id: DisplayId) -> Result<HdrStatus> {
+fn read_color_info(id: DisplayId) -> Result<HdrStatus, HdrError> {
     let info: ColorInfo = get(id)?;
     trace!("{id}: flags={:#010x}, {info:?}", info.flags);
     Ok(HdrStatus::from_color_info(info.flags))
 }
 
 /// Switch HDR on one display. Windows applies the change shortly after this returns.
-pub fn set_hdr(version: WindowsVersion, id: DisplayId, enable: bool) -> Result<()> {
+pub fn set_hdr(version: WindowsVersion, id: DisplayId, enable: bool) -> Result<(), HdrError> {
     // Bit 0 is the wanted state for both kinds
     let value = u32::from(enable);
     match version {
@@ -331,7 +331,7 @@ impl<T: Request> Packet<T> {
     }
 }
 
-fn get<T: Request>(id: DisplayId) -> Result<T> {
+fn get<T: Request>(id: DisplayId) -> Result<T, HdrError> {
     let mut packet = Packet::new(id, T::zeroed());
     // SAFETY: the pointer covers the whole packet, and Windows writes no more than the size in its
     // header. Any value is valid for the fields, which are `Pod`.
@@ -340,7 +340,7 @@ fn get<T: Request>(id: DisplayId) -> Result<T> {
     Ok(packet.fields)
 }
 
-fn set<T: Request>(id: DisplayId, fields: T) -> Result<()> {
+fn set<T: Request>(id: DisplayId, fields: T) -> Result<(), HdrError> {
     let packet = Packet::new(id, fields);
     // SAFETY: the pointer covers the whole packet, and Windows reads no more than the size in its
     // header.
@@ -348,8 +348,8 @@ fn set<T: Request>(id: DisplayId, fields: T) -> Result<()> {
     check(T::OPERATION, WIN32_ERROR(result.cast_unsigned()))
 }
 
-fn check(operation: &str, result: WIN32_ERROR) -> Result<()> {
+fn check(operation: &str, result: WIN32_ERROR) -> Result<(), HdrError> {
     result
         .ok()
-        .map_err(|e| EasyHdrError::HdrControl(format!("{operation} failed: {e}").into()))
+        .map_err(|e| HdrError::Refused(format!("{operation} failed: {e}")))
 }

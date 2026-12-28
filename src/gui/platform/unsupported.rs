@@ -1,15 +1,15 @@
 use super::InstalledStoreApp;
 use crate::MainWindow;
 use crate::gui::notifications::{Notification, Subject};
-use easyhdr::error::{EasyHdrError, Result};
-use slint::Color;
+use slint::{Color, PlatformError};
+use std::io;
 use std::path::PathBuf;
 
 pub struct TrayIcon;
 
 impl TrayIcon {
-    pub fn new(_window: &MainWindow) -> Result<Self> {
-        Err(unsupported())
+    pub fn new(_window: &MainWindow) -> Result<Self, PlatformError> {
+        Err(unsupported().to_string().into())
     }
 
     pub fn show_status(&self, _hdr_enabled: bool, _status: &str) {}
@@ -33,15 +33,15 @@ pub fn pick_executables() -> Vec<PathBuf> {
     Vec::new()
 }
 
-pub fn open_url(_url: &str) -> Result<()> {
+pub fn open_url(_url: &str) -> io::Result<()> {
     Err(unsupported())
 }
 
-pub fn installed_store_apps() -> Result<Vec<InstalledStoreApp>> {
-    Err(unsupported())
+pub fn installed_store_apps() -> anyhow::Result<Vec<InstalledStoreApp>> {
+    Err(unsupported().into())
 }
 
-pub fn set_auto_start(_enabled: bool) -> Result<()> {
+pub fn set_auto_start(_enabled: bool) -> io::Result<()> {
     Err(unsupported())
 }
 
@@ -60,6 +60,9 @@ pub fn exit() {
     std::process::exit(0);
 }
 
-fn unsupported() -> EasyHdrError {
-    EasyHdrError::Gui("EasyHDR is a Windows-only application".into())
+fn unsupported() -> io::Error {
+    io::Error::new(
+        io::ErrorKind::Unsupported,
+        "EasyHDR is a Windows-only application",
+    )
 }

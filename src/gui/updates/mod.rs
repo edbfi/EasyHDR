@@ -66,7 +66,7 @@ fn open(window: &MainWindow, url: &str) {
     if let Err(e) = platform::open_url(url) {
         warn!("Failed to open {url}: {e}");
         // Either of them is in front
-        let problem = format!("{url} could not be opened: {}", e.reason());
+        let problem = format!("{url} could not be opened: {e}");
         settings::show_error(window, &problem);
         notice::show_error(window, &problem);
         if !window.window().is_visible() {

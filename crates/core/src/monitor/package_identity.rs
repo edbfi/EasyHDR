@@ -1,6 +1,6 @@
 //! Tells which package a process belongs to.
 
-use crate::error::{EasyHdrError, Result};
+use crate::BoxError;
 
 /// Package family name of a process, or `None` if it has no package identity.
 ///
@@ -8,7 +8,7 @@ use crate::error::{EasyHdrError, Result};
 /// package.
 #[cfg(windows)]
 #[expect(unsafe_code, reason = "Windows FFI for the package of a process")]
-pub fn package_family_name(pid: u32) -> Result<Option<String>> {
+pub fn package_family_name(pid: u32) -> Result<Option<String>, BoxError> {
     use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
     use windows::Win32::Foundation::{APPMODEL_ERROR_NO_PACKAGE, HANDLE};
     use windows::Win32::Storage::Packaging::Appx::{
@@ -38,20 +38,16 @@ pub fn package_family_name(pid: u32) -> Result<Option<String>> {
     if result == APPMODEL_ERROR_NO_PACKAGE {
         return Ok(None);
     }
-    let failed = |e| EasyHdrError::UwpDetection(e);
-    result.ok().map_err(|e| failed(e.into()))?;
+    result.ok()?;
 
     let name = name.split(|&unit| unit == 0).next().unwrap_or_default();
-    let name = String::from_utf16(name).map_err(|e| failed(e.into()))?;
-    Ok(Some(name))
+    Ok(Some(String::from_utf16(name)?))
 }
 
 /// Only Windows has packages.
 #[cfg(not(windows))]
-pub fn package_family_name(_pid: u32) -> Result<Option<String>> {
-    Err(EasyHdrError::UwpDetection(
-        "Packages only exist on Windows".into(),
-    ))
+pub fn package_family_name(_pid: u32) -> Result<Option<String>, BoxError> {
+    Err("Packages only exist on Windows".into())
 }
 
 #[cfg(all(test, windows))]

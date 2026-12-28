@@ -1,5 +1,4 @@
-use easyhdr::Result;
-use easyhdr::hdr::{DisplayId, DisplayState, Displays, HdrControl};
+use easyhdr::hdr::{DisplayId, DisplayState, Displays, HdrControl, HdrError};
 
 /// An HDR display that does not exist: every switch succeeds and touches no hardware
 #[derive(Default)]
@@ -8,7 +7,7 @@ pub struct ImaginaryDisplay {
 }
 
 impl Displays for ImaginaryDisplay {
-    fn refresh(&mut self) -> Result<()> {
+    fn refresh(&mut self) -> Result<(), HdrError> {
         Ok(())
     }
 
@@ -24,7 +23,7 @@ impl Displays for ImaginaryDisplay {
 }
 
 impl HdrControl for ImaginaryDisplay {
-    fn set_hdr(&mut self, enable: bool) -> Result<()> {
+    fn set_hdr(&mut self, enable: bool) -> Result<(), HdrError> {
         self.hdr_on = enable;
         Ok(())
     }

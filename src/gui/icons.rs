@@ -2,8 +2,8 @@
 
 use super::{SharedLibrary, app_list, platform, settings, with_window};
 use crate::{IconReload, Icons, MainWindow};
+use anyhow::Result;
 use easyhdr::config::MonitoredApp;
-use easyhdr::error::Result;
 use easyhdr::icons::Icon;
 use easyhdr::library::AppLibrary;
 use easyhdr::memory;
@@ -86,7 +86,7 @@ fn show_read(window: &MainWindow, library: &SharedLibrary, result: Result<()>) {
     let state = match result {
         Ok(()) => IconReload::Done,
         Err(e) => {
-            warn!("Failed to reload icons: {e}");
+            warn!("Failed to reload icons: {e:#}");
             IconReload::Failed
         }
     };
@@ -112,7 +112,10 @@ fn renew(library: &AppLibrary) -> Result<()> {
         match platform::installed_store_apps() {
             Ok(store_apps) => (store_apps, Ok(())),
             // The icons of the other apps can still be replaced
-            Err(e) => (Vec::new(), Err(e)),
+            Err(e) => (
+                Vec::new(),
+                Err(e.context("Failed to enumerate UWP packages")),
+            ),
         }
     } else {
         (Vec::new(), Ok(()))

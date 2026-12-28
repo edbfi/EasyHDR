@@ -1,8 +1,7 @@
 //! Brings the displays into the wanted HDR state, now or later.
 
-use crate::error::{EasyHdrError, Result};
 use crate::failure_log::FailureLog;
-use crate::hdr::{DisplayState, HdrActivity, HdrControl, on_or_off};
+use crate::hdr::{DisplayState, HdrActivity, HdrControl, HdrError, on_or_off};
 use std::time::{Duration, Instant};
 use tracing::{debug, error, info, warn};
 
@@ -187,7 +186,7 @@ impl HdrSwitch {
                     self.await_missing_displays();
                 }
             }
-            Err(e @ EasyHdrError::HdrNotSupported) => {
+            Err(e @ HdrError::NotSupported) => {
                 warn!(
                     "Waiting for a display to switch HDR {}: {e}",
                     on_or_off(enable)
@@ -211,10 +210,10 @@ impl HdrSwitch {
     }
 
     /// Switch HDR unless every display is in the wanted state already.
-    fn reach_state(&mut self, enable: bool) -> Result<()> {
+    fn reach_state(&mut self, enable: bool) -> Result<(), HdrError> {
         let activity = self.activity();
         if enable && activity.capable == 0 {
-            return Err(EasyHdrError::HdrNotSupported);
+            return Err(HdrError::NotSupported);
         }
         if activity.is_everywhere(enable) {
             info!(

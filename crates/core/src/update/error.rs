@@ -1,6 +1,6 @@
 //! What can go wrong with an update.
 
-use crate::error::BoxError;
+use crate::BoxError;
 use std::io;
 use std::time::Duration;
 use thiserror::Error;
@@ -10,7 +10,7 @@ use thiserror::Error;
 pub enum UpdateError {
     /// GitHub cannot be reached, or the connection was lost
     #[error("no connection to GitHub: {0}")]
-    Connection(#[source] BoxError),
+    Connection(BoxError),
 
     /// GitHub does not want any more requests for a while
     #[error("GitHub allows the next request in {wait:?}")]
@@ -21,7 +21,7 @@ pub enum UpdateError {
 
     /// GitHub answered, but not with what was asked for
     #[error("unexpected answer from GitHub: {0}")]
-    Response(#[source] BoxError),
+    Response(BoxError),
 
     /// The download is not the file that GitHub describes
     #[error("the download does not match the release: {0}")]
@@ -29,11 +29,11 @@ pub enum UpdateError {
 
     /// The folder of the executable is read-only for this user
     #[error("the folder of the executable cannot be written to: {0}")]
-    NotWritable(#[source] io::Error),
+    NotWritable(io::Error),
 
     /// The download cannot be stored
     #[error("the download cannot be stored: {0}")]
-    Storage(#[source] io::Error),
+    Storage(io::Error),
 
     /// The new version does not run on this PC. The old one is in its place.
     #[error("the new version does not start: {0}")]
@@ -41,7 +41,7 @@ pub enum UpdateError {
 
     /// The executables cannot be swapped. The old one is in its place.
     #[error("the executable cannot be replaced: {0}")]
-    Replace(#[source] io::Error),
+    Replace(io::Error),
 }
 
 impl UpdateError {

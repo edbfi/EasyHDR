@@ -159,7 +159,7 @@ fn copy(
             Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
             Err(e) => {
                 debug!("Lost the connection after {received} bytes");
-                return Err(UpdateError::Connection(e.into()));
+                return Err(http::connection_error(e));
             }
         }
     }

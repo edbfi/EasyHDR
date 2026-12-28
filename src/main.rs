@@ -20,13 +20,13 @@ mod gui;
 mod requirements;
 mod startup_profiler;
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, anyhow};
 use components::{PendingUpdates, initialize_components};
 use easyhdr::{
     app_dirs::AppDirs,
     autostart,
     config::{ConfigFile, ConfigStore},
-    error::EasyHdrError,
+    hdr::HdrController,
     icons::IconStore,
     logging, memory,
     single_instance::SingleInstanceGuard,
@@ -83,16 +83,7 @@ fn keep_others_out(launch: &Launch) -> SingleInstanceGuard {
     } else {
         SingleInstanceGuard::new()
     };
-    guard.unwrap_or_else(|e| {
-        error_dialog::show_and_exit(&match e {
-            EasyHdrError::AlreadyRunning => format!(
-                "{e}.\n\n\
-                 Please close the existing instance before starting a new one.\n\n\
-                 Check the system tray for the EasyHDR icon."
-            ),
-            _ => format!("Failed to start EasyHDR:\n\n{}", e.startup_advice()),
-        })
-    })
+    guard.unwrap_or_else(|e| error_dialog::show_and_exit(&error_dialog::single_instance_advice(&e)))
 }
 
 /// Runs the application until the user exits or another version takes over.
@@ -103,7 +94,7 @@ fn run(dirs: &AppDirs, launch: &Launch, mut profiler: StartupProfiler) -> Result
     };
     // The old version waits for this one, and comes back if it ends. A dialog would be in the way.
     let is_supervised = launch.is_handed_over() && start == Start::Updated;
-    let show_error_and_exit = |message: &str| {
+    let show_error_and_exit = |message: &str| -> ! {
         if is_supervised {
             std::process::exit(1);
         }
@@ -130,19 +121,22 @@ fn run(dirs: &AppDirs, launch: &Launch, mut profiler: StartupProfiler) -> Result
         warn!("Failed to update the auto-start entry: {e}");
     }
 
+    let hdr = HdrController::new().unwrap_or_else(|e| {
+        error!("Failed to create HDR controller: {e}");
+        show_error_and_exit(&error_dialog::hdr_advice(&e))
+    });
+    profiler.record_phase("HDR Controller Init");
+
     let updates = PendingUpdates {
         feed: ReleaseFeed::of_easyhdr(&version),
         installation: launch.installation().clone(),
         version,
         start,
     };
-    let components = initialize_components(dirs, config, icons, updates, &mut profiler);
+    let components = initialize_components(dirs, hdr, config, icons, updates, &mut profiler);
     let (process_monitor, library, gui_controller) = components.unwrap_or_else(|e| {
-        error!("Failed to initialize components: {e:#}");
-        let message = e
-            .downcast_ref::<EasyHdrError>()
-            .map_or_else(|| format!("{e:#}"), EasyHdrError::startup_advice);
-        show_error_and_exit(&format!("Failed to initialize EasyHDR:\n\n{message}"))
+        error!("Failed to create GUI controller: {e}");
+        show_error_and_exit(&format!("Failed to initialize EasyHDR:\n\n{e}"))
     });
     memory::log_usage(library.icon_usage());
 
@@ -154,7 +148,8 @@ fn run(dirs: &AppDirs, launch: &Launch, mut profiler: StartupProfiler) -> Result
     info!("Starting GUI event loop");
     let ending = gui_controller
         .run(launch.shows_window())
-        .context("GUI event loop terminated with error")?;
+        // Slint gives some causes as the message and as its source
+        .map_err(|e| anyhow!("GUI event loop terminated with error: {e}"))?;
 
     memory::log_usage(library.icon_usage());
     info!("EasyHDR shutting down");

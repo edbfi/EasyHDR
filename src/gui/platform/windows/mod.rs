@@ -11,8 +11,8 @@ pub use tray::TrayIcon;
 
 use super::InstalledStoreApp;
 use easyhdr::autostart;
-use easyhdr::error::{EasyHdrError, Result};
 use easyhdr::uwp::{self, UwpPackageInfo};
+use std::io;
 use std::path::PathBuf;
 use tracing::warn;
 
@@ -26,12 +26,12 @@ pub fn pick_executables() -> Vec<PathBuf> {
 }
 
 /// Open `url` in the default browser
-pub fn open_url(url: &str) -> Result<()> {
-    open::that(url).map_err(|e| EasyHdrError::Gui(Box::new(e)))
+pub fn open_url(url: &str) -> io::Result<()> {
+    open::that(url)
 }
 
 /// Store apps of the current user. Reading their icons takes a while.
-pub fn installed_store_apps() -> Result<Vec<InstalledStoreApp>> {
+pub fn installed_store_apps() -> anyhow::Result<Vec<InstalledStoreApp>> {
     Ok(uwp::enumerate_packages()?
         .into_iter()
         .map(store_app)
@@ -49,7 +49,7 @@ fn store_app(package: UwpPackageInfo) -> InstalledStoreApp {
 }
 
 /// Start `EasyHDR` with Windows, or no longer
-pub fn set_auto_start(enabled: bool) -> Result<()> {
+pub fn set_auto_start(enabled: bool) -> io::Result<()> {
     if enabled {
         autostart::enable()
     } else {
