@@ -2,21 +2,18 @@
 
 use super::notifications::{self, Button, Notification, Subject};
 use super::platform;
-use super::quiet::Quiet;
+use super::store_app_picker;
 use super::test_support::{TestApp, display, elapse, icon, program, state, store_app};
-use super::{state_sync, store_app_picker};
 use crate::{Apps, Display, HdrStatus, MainWindow, Notice, Preferences, StoreAppPicker, Updates};
 use easyhdr::config::{AppConfig, UserPreferences};
 use easyhdr::controller::AppState;
 use easyhdr::monitor::AppIdentifier;
-use easyhdr::update::{Command, UpdateError, UpdateStatus, UpdaterHandle};
+use easyhdr::update::{Command, UpdateError, UpdateStatus};
 use semver::Version;
 use slint::platform::duration_until_next_timer_update;
 use slint::platform::{Key, WindowEvent};
 use slint::{ComponentHandle, LogicalPosition, Model, Timer, TimerMode};
 use std::collections::HashSet;
-use std::rc::Rc;
-use std::sync::mpsc;
 use std::time::Duration;
 
 const SECOND: Duration = Duration::from_secs(1);
@@ -639,17 +636,7 @@ fn background_threads_reach_the_window_through_its_event_loop() {
         assert!(!picker.get_loading());
         assert_eq!(picker.get_error(), "Access is denied");
 
-        let (send, states) = state_sync::channel(&test.window);
-        let quiet = Rc::new(Quiet::new(UpdaterHandle::new(mpsc::channel().0)));
-        let notifier = Rc::new(platform::Notifier::new(&test.window, "".into()));
-        state_sync::connect(
-            &test.window,
-            &test.library,
-            platform::TrayIcon,
-            &notifier,
-            &quiet,
-            states,
-        );
+        let send = test.sinks.state;
         let sending = std::thread::spawn(move || {
             for hdr_on in [false, false, true] {
                 send(state(hdr_on));

@@ -8,6 +8,7 @@ mod displays;
 mod exit;
 mod gui_controller;
 mod icons;
+mod inbox;
 mod notice;
 mod notifications;
 mod platform;

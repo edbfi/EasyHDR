@@ -1,10 +1,7 @@
 //! The complete window on a testing backend, with the tests in the place of the controller
 
-use super::platform::{Notifier, TrayIcon};
-use super::quiet::Quiet;
-use super::visibility::Visibility;
-use super::window_state::Geometry;
-use super::{SharedLibrary, gui_controller, state_sync, updates};
+use super::inbox::Sinks;
+use super::{GuiController, SharedLibrary};
 use crate::MainWindow;
 use easyhdr::app_dirs::AppDirs;
 use easyhdr::config::{AppConfig, ConfigFile, ConfigStore, MonitoredApp, UwpApp, Win32App};
@@ -20,7 +17,6 @@ use slint::{ComponentHandle, Global, LogicalPosition, LogicalSize, SharedString}
 use std::cell::Cell;
 use std::collections::HashSet;
 use std::path::PathBuf;
-use std::rc::Rc;
 use std::sync::{Arc, mpsc};
 use std::time::Duration;
 use tempfile::{TempDir, tempdir};
@@ -57,7 +53,7 @@ pub fn icon(value: u8) -> Icon {
 
 /// Library with its files in `dir`. Nothing watches the applications.
 pub fn library(dir: &TempDir, monitored_apps: Vec<MonitoredApp>) -> AppLibrary {
-    let dirs = AppDirs::at(dir.path().join("EasyHDR"));
+    let dirs = dirs_in(dir);
     let config = AppConfig {
         monitored_apps,
         ..AppConfig::default()
@@ -67,6 +63,10 @@ pub fn library(dir: &TempDir, monitored_apps: Vec<MonitoredApp>) -> AppLibrary {
         IconStore::new(dirs.icon_cache()),
         Arc::new(WatchList::new(drop)),
     )
+}
+
+fn dirs_in(dir: &TempDir) -> AppDirs {
+    AppDirs::at(dir.path().join("EasyHDR"))
 }
 
 /// Display of unknown size. `hdr_on` is `None` for one without HDR.
@@ -109,9 +109,7 @@ fn init_backend() {
 pub struct TestApp {
     pub window: MainWindow,
     pub library: SharedLibrary,
-    visibility: Rc<Visibility>,
-    states: mpsc::Sender<AppState>,
-    statuses: mpsc::Sender<UpdateStatus>,
+    pub sinks: Sinks,
     commands: mpsc::Receiver<Command>,
     dir: TempDir,
 }
@@ -128,46 +126,23 @@ impl TestApp {
         // There is no controller that the window would have to wait for when it exits
         let controller = ControllerHandle::new(mpsc::channel().0);
 
-        let window = MainWindow::new().unwrap();
-        let geometry = Geometry::restore(&window, &library);
         let (command_sender, commands) = mpsc::channel();
-        let updater = UpdaterHandle::new(command_sender);
-        let quiet = Rc::new(Quiet::new(updater.clone()));
-        let notifier = Rc::new(Notifier::new(&window, dir.path().into()));
-        let (visibility, exit) = gui_controller::connect(
-            &window, &library, controller, &updater, &geometry, &quiet, &notifier,
-        );
-        let tray_icon = TrayIcon::new(&window).unwrap();
-        let (states, state_receiver) = mpsc::channel();
-        state_sync::connect(
-            &window,
-            &library,
-            tray_icon,
-            &notifier,
-            &quiet,
-            state_receiver,
-        );
-        let (statuses, status_receiver) = mpsc::channel();
-        updates::connect(
-            &window,
-            &library,
-            &updater,
-            &exit,
-            &notifier,
-            &quiet,
-            status_receiver,
-        );
+        let (gui, sinks) = GuiController::new(
+            library.clone(),
+            controller,
+            UpdaterHandle::new(command_sender),
+            &dirs_in(&dir),
+        )
+        .unwrap();
+        gui.visibility.show().unwrap();
 
         let mut test = Self {
-            window,
+            window: gui.window,
             library,
-            visibility,
-            states,
-            statuses,
+            sinks,
             commands,
             dir,
         };
-        test.visibility.show().unwrap();
         test.resize(660.0, 660.0);
         test.receive(state(false));
         test
@@ -206,7 +181,7 @@ impl TestApp {
     }
 
     fn dirs(&self) -> AppDirs {
-        AppDirs::at(self.dir.path().join("EasyHDR"))
+        dirs_in(&self.dir)
     }
 
     pub fn resize(&self, width: f32, height: f32) {
@@ -217,13 +192,13 @@ impl TestApp {
     }
 
     pub fn receive(&mut self, state: AppState) {
-        self.states.send(state).unwrap();
+        (self.sinks.state)(state);
         self.settle();
     }
 
     /// Do what the updater does when it has something to say
     pub fn update(&mut self, status: UpdateStatus) {
-        self.statuses.send(status).unwrap();
+        (self.sinks.update_status)(status);
         self.settle();
     }
 
@@ -238,9 +213,8 @@ impl TestApp {
     /// Let everything happen that follows from the last action
     pub fn settle(&mut self) {
         elapse(Duration::from_millis(1));
-        // Without an event loop, nothing else announces the states
-        self.window.invoke_states_arrived();
-        self.window.invoke_update_statuses_arrived();
+        // Without an event loop, nothing else announces the reports
+        self.window.invoke_reports_arrived();
         elapse(Duration::from_millis(1));
     }
 

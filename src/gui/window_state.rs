@@ -5,15 +5,13 @@ use crate::MainWindow;
 use easyhdr::config::WindowState;
 use slint::{ComponentHandle, PhysicalPosition, PhysicalSize};
 use std::cell::RefCell;
-use std::rc::Rc;
 use tracing::{debug, warn};
 
 /// The last position and size worth restoring
 ///
 /// A window that is hidden in the tray or minimized no longer has them: Windows moves minimized
 /// windows far off the screen.
-#[derive(Clone)]
-pub(super) struct Geometry(Rc<RefCell<WindowState>>);
+pub(super) struct Geometry(RefCell<WindowState>);
 
 impl Geometry {
     /// Give the window the position and size it had in the last session
@@ -29,7 +27,7 @@ impl Geometry {
         let window = window.window();
         window.set_size(PhysicalSize::new(state.width, state.height));
         window.set_position(PhysicalPosition::new(state.x, state.y));
-        Self(Rc::new(RefCell::new(state)))
+        Self(RefCell::new(state))
     }
 
     /// Remember where the window is, unless it is hidden, minimized or maximized

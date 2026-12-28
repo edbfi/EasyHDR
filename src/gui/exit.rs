@@ -3,13 +3,10 @@
 //! Exiting in the middle of an update is safe. The question before it only saves the user from
 //! doing so by accident. Windows does not wait for it when it shuts down.
 
-use super::SharedLibrary;
-use super::platform::{self, Notifier};
+use super::platform;
 use super::quiet::Quiet;
 use super::visibility::Visibility;
-use super::window_state::Geometry;
 use crate::{ExitQuestion, MainWindow, UpdateState, Updates};
-use easyhdr::controller::ControllerHandle;
 use slint::{ComponentHandle, Timer, Weak};
 use std::cell::Cell;
 use std::rc::Rc;
@@ -21,12 +18,10 @@ const PATIENCE: Duration = Duration::from_secs(1);
 
 pub(super) struct Exit {
     window: Weak<MainWindow>,
-    library: SharedLibrary,
-    controller: ControllerHandle,
-    geometry: Geometry,
     visibility: Rc<Visibility>,
     quiet: Rc<Quiet>,
-    notifier: Rc<Notifier>,
+    /// Everything that has to happen before the process ends
+    settle: Box<dyn Fn()>,
     /// Whether the window was only opened for the question
     was_hidden: Cell<bool>,
     /// Whether the process ends as soon as the update is installed
@@ -38,21 +33,15 @@ pub(super) struct Exit {
 impl Exit {
     pub(super) fn connect(
         window: &MainWindow,
-        library: &SharedLibrary,
-        controller: ControllerHandle,
-        geometry: &Geometry,
         visibility: &Rc<Visibility>,
         quiet: &Rc<Quiet>,
-        notifier: &Rc<Notifier>,
+        settle: impl Fn() + 'static,
     ) -> Rc<Self> {
         let exit = Rc::new(Self {
             window: window.as_weak(),
-            library: library.clone(),
-            controller,
-            geometry: geometry.clone(),
             visibility: visibility.clone(),
             quiet: quiet.clone(),
-            notifier: notifier.clone(),
+            settle: Box::new(settle),
             was_hidden: Cell::new(false),
             is_pending: Cell::new(false),
             restart: Cell::new(None),
@@ -167,7 +156,7 @@ impl Exit {
         self.restart.get()
     }
 
-    /// Save the window position, finish switching HDR off and end the process
+    /// End the process
     ///
     /// The monitor threads loop forever without a shutdown signal, so quitting the event loop
     /// would not end the process promptly. All other changes are saved as they happen.
@@ -177,11 +166,7 @@ impl Exit {
         platform::exit();
     }
 
-    /// Everything that has to happen before the process ends
     pub(super) fn settle(&self) {
-        self.geometry.save(&self.library);
-        self.controller.finish();
-        // Last, because nothing important may wait for it
-        self.notifier.clear();
+        (self.settle)();
     }
 }

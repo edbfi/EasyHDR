@@ -10,47 +10,14 @@ use easyhdr::update::{Command, UpdateError, UpdateStatus, UpdaterHandle};
 use slint::ComponentHandle;
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::sync::mpsc;
 use std::time::Duration;
 use tracing::warn;
 
 const RELEASES_URL: &str = "https://github.com/edbfi/EasyHDR/releases";
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-/// Create the channel for the statuses of the updater. The sending half also wakes up the event
-/// loop, and never blocks.
-pub(super) fn channel(
-    window: &MainWindow,
-) -> (
-    impl Fn(UpdateStatus) + Send + 'static + use<>,
-    mpsc::Receiver<UpdateStatus>,
-) {
-    let (sender, receiver) = mpsc::channel();
-    let window = window.as_weak();
-    let send = move |status| {
-        if sender.send(status).is_err() {
-            // The window is gone, and the process is about to end
-            return;
-        }
-        let announced =
-            window.upgrade_in_event_loop(|window| window.invoke_update_statuses_arrived());
-        if let Err(e) = announced {
-            // It is shown together with the next one
-            warn!("Failed to announce the status of an update to the GUI: {e}");
-        }
-    };
-    (send, receiver)
-}
-
-pub(super) fn connect(
-    window: &MainWindow,
-    library: &SharedLibrary,
-    updater: &UpdaterHandle,
-    exit: &Rc<Exit>,
-    notifier: &Rc<Notifier>,
-    quiet: &Rc<Quiet>,
-    statuses: mpsc::Receiver<UpdateStatus>,
-) {
+/// Pass on what the user wants to do about an update
+pub(super) fn connect(window: &MainWindow, updater: &UpdaterHandle) {
     let shown = window.global::<Updates>();
     shown.set_version(VERSION.into());
     shown.set_build_id(env!("GIT_COMMIT_SHA").into());
@@ -77,19 +44,6 @@ pub(super) fn connect(
         window.global::<Updates>().set_updated_to("".into());
         open(window, &format!("{RELEASES_URL}/tag/{VERSION}"));
     }));
-
-    let view = UpdateView {
-        library: library.clone(),
-        exit: exit.clone(),
-        notifier: notifier.clone(),
-        quiet: quiet.clone(),
-        announced: RefCell::default(),
-    };
-    window.on_update_statuses_arrived(with_window(window, move |window| {
-        for status in statuses.try_iter() {
-            view.show(window, status);
-        }
-    }));
 }
 
 fn open(window: &MainWindow, url: &str) {
@@ -107,7 +61,8 @@ fn open(window: &MainWindow, url: &str) {
     }
 }
 
-struct UpdateView {
+/// Shows how far an update is, and announces it if the window does not show it
+pub(super) struct UpdateView {
     library: SharedLibrary,
     exit: Rc<Exit>,
     notifier: Rc<Notifier>,
@@ -117,7 +72,22 @@ struct UpdateView {
 }
 
 impl UpdateView {
-    fn show(&self, window: &MainWindow, status: UpdateStatus) {
+    pub(super) fn new(
+        library: &SharedLibrary,
+        exit: &Rc<Exit>,
+        notifier: &Rc<Notifier>,
+        quiet: &Rc<Quiet>,
+    ) -> Self {
+        Self {
+            library: library.clone(),
+            exit: exit.clone(),
+            notifier: notifier.clone(),
+            quiet: quiet.clone(),
+            announced: RefCell::default(),
+        }
+    }
+
+    pub(super) fn show(&self, window: &MainWindow, status: UpdateStatus) {
         let updates = window.global::<Updates>();
         // Only a check by the user shows that, and the window then has the answer
         let is_answer = updates.get_state() == UpdateState::Checking;

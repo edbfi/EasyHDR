@@ -1,18 +1,18 @@
 //! Creates the main window and runs its event loop
 
 use super::exit::Exit;
+use super::inbox::{self, Report, Sinks};
 use super::platform::{Notifier, TrayIcon};
 use super::quiet::Quiet;
+use super::state_sync::StateSync;
+use super::updates::{self, UpdateView};
 use super::visibility::Visibility;
-use super::window_state::Geometry;
-use super::{
-    SharedLibrary, app_list, icons, notice, settings, state_sync, store_app_picker, updates,
-};
+use super::{SharedLibrary, app_list, icons, notice, settings, store_app_picker};
 use crate::MainWindow;
 use easyhdr::app_dirs::AppDirs;
-use easyhdr::controller::{AppState, ControllerHandle};
+use easyhdr::controller::ControllerHandle;
 use easyhdr::error::{EasyHdrError, Result};
-use easyhdr::update::{Command, UpdateStatus, UpdaterHandle};
+use easyhdr::update::{Command, UpdaterHandle};
 use slint::{PlatformError, Timer};
 use std::rc::Rc;
 use std::time::Duration;
@@ -33,21 +33,16 @@ pub enum Ending {
     },
 }
 
-/// Where to report everything that the window shows, from any thread
-pub struct Sinks {
-    /// Receives every new state of the controller
-    pub state: Box<dyn Fn(AppState) + Send>,
-    /// Receives every new status of the updater
-    pub update_status: Box<dyn Fn(UpdateStatus) + Send>,
-}
-
 /// The Slint window and the tray icon, connected to the rest of the application
 pub struct GuiController {
-    /// Everything else only holds weak references to the window
-    _window: MainWindow,
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "everything else only holds weak references to it")
+    )]
+    pub(super) window: MainWindow,
     library: SharedLibrary,
     updater: UpdaterHandle,
-    visibility: Rc<Visibility>,
+    pub(super) visibility: Rc<Visibility>,
     exit: Rc<Exit>,
 }
 
@@ -63,32 +58,40 @@ impl GuiController {
     ) -> Result<(Self, Sinks)> {
         let window = MainWindow::new().map_err(platform_error)?;
 
-        let geometry = Geometry::restore(&window, &library);
+        app_list::connect(&window, &library);
+        notice::connect(&window);
+        store_app_picker::connect(&window, &library);
+        settings::connect(&window, &library, updater.clone());
+        icons::connect(&window, &library);
+        updates::connect(&window, &updater);
+
         let quiet = Rc::new(Quiet::new(updater.clone()));
         let notifier = Rc::new(Notifier::new(&window, dirs.notification_images()));
-        let (visibility, exit) = connect(
-            &window, &library, controller, &updater, &geometry, &quiet, &notifier,
-        );
+        let visibility = Visibility::connect(&window, &library, &quiet);
+        let exit = Exit::connect(&window, &visibility, &quiet, {
+            let (visibility, notifier) = (visibility.clone(), notifier.clone());
+            move || {
+                visibility.save_geometry();
+                controller.finish();
+                // Last, because nothing important may wait for it
+                notifier.clear();
+            }
+        });
 
-        let tray_icon = TrayIcon::new(&window)?;
-        let (send_state, states) = state_sync::channel(&window);
-        state_sync::connect(&window, &library, tray_icon, &notifier, &quiet, states);
-        let (send_status, statuses) = updates::channel(&window);
-        updates::connect(
-            &window, &library, &updater, &exit, &notifier, &quiet, statuses,
-        );
+        let state_sync = StateSync::new(&library, TrayIcon::new(&window)?, &notifier, &quiet);
+        let update_view = UpdateView::new(&library, &exit, &notifier, &quiet);
+        let sinks = inbox::connect(&window, move |window, report| match report {
+            Report::State(state) => state_sync.apply(window, state),
+            Report::UpdateStatus(status) => update_view.show(window, status),
+        });
 
         debug!("GUI controller created");
         let gui = Self {
-            _window: window,
+            window,
             library,
             updater,
             visibility,
             exit,
-        };
-        let sinks = Sinks {
-            state: Box::new(send_state),
-            update_status: Box::new(send_status),
         };
         Ok((gui, sinks))
     }
@@ -119,34 +122,6 @@ impl GuiController {
             None => Ending::Exit,
         })
     }
-}
-
-/// Handle everything the user can do in the window
-pub(super) fn connect(
-    window: &MainWindow,
-    library: &SharedLibrary,
-    controller: ControllerHandle,
-    updater: &UpdaterHandle,
-    geometry: &Geometry,
-    quiet: &Rc<Quiet>,
-    notifier: &Rc<Notifier>,
-) -> (Rc<Visibility>, Rc<Exit>) {
-    app_list::connect(window, library);
-    notice::connect(window);
-    store_app_picker::connect(window, library);
-    settings::connect(window, library, updater.clone());
-    icons::connect(window, library);
-    let visibility = Visibility::connect(window, library, geometry, quiet);
-    let exit = Exit::connect(
-        window,
-        library,
-        controller,
-        geometry,
-        &visibility,
-        quiet,
-        notifier,
-    );
-    (visibility, exit)
 }
 
 fn platform_error(error: PlatformError) -> EasyHdrError {

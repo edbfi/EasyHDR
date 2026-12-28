@@ -31,13 +31,12 @@ impl Visibility {
     pub(super) fn connect(
         window: &MainWindow,
         library: &SharedLibrary,
-        geometry: &Geometry,
         quiet: &Rc<Quiet>,
     ) -> Rc<Self> {
         let visibility = Rc::new(Self {
             window: window.as_weak(),
             library: library.clone(),
-            geometry: geometry.clone(),
+            geometry: Geometry::restore(window, library),
             quiet: quiet.clone(),
             watch: Timer::default(),
             was_minimized: Cell::new(false),
@@ -94,6 +93,11 @@ impl Visibility {
         window.window().set_minimized(false);
         platform::bring_to_front(&window);
         window.window().request_redraw();
+    }
+
+    /// Let the window open in the same place the next time
+    pub(super) fn save_geometry(&self) {
+        self.geometry.save(&self.library);
     }
 
     /// See whether the user moved or minimized the window

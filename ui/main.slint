@@ -16,10 +16,8 @@ export component MainWindow inherits Window {
     // Called by the tray icon and its menu
     callback open();
     callback exit();
-    // Called when the controller has sent new states
-    callback states-arrived();
-    // Called when the updater has sent new statuses
-    callback update-statuses-arrived();
+    // Called when the controller or the updater has something new to show
+    callback reports-arrived();
     callback title-bar-color-changed();
 
     // The native title bar and the name below it are one strip
