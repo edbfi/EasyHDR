@@ -4,19 +4,10 @@
 //! there. Tests get a platform that only records what it is asked to do.
 
 #[cfg(windows)]
-#[cfg_attr(test, expect(dead_code, reason = "tests use the fake platform"))]
-mod app_identity;
-#[cfg(windows)]
-#[cfg_attr(test, expect(dead_code, reason = "tests use the fake platform"))]
-mod native_window;
-#[cfg(windows)]
-#[cfg_attr(test, expect(dead_code, reason = "tests use the fake platform"))]
-mod toast;
-#[cfg(windows)]
-#[cfg_attr(test, expect(dead_code, reason = "tests use the fake platform"))]
-mod tray;
-#[cfg(windows)]
-#[cfg_attr(test, expect(dead_code, reason = "tests use the fake platform"))]
+#[cfg_attr(
+    test,
+    expect(dead_code, unused_imports, reason = "tests use the fake platform")
+)]
 mod windows;
 
 #[cfg(not(windows))]
@@ -29,9 +20,6 @@ cfg_select! {
         pub use fake::*;
     }
     windows => {
-        pub use native_window::{bring_to_front, style_title_bar};
-        pub use toast::Notifier;
-        pub use tray::TrayIcon;
         pub use windows::*;
     }
     _ => {

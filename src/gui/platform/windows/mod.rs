@@ -1,3 +1,14 @@
+//! The parts of Windows that the GUI uses
+
+mod app_identity;
+mod native_window;
+mod toast;
+mod tray;
+
+pub use native_window::{bring_to_front, style_title_bar};
+pub use toast::Notifier;
+pub use tray::TrayIcon;
+
 use super::InstalledStoreApp;
 use easyhdr::error::{EasyHdrError, Result};
 use easyhdr::utils::autostart;
