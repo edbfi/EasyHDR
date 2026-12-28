@@ -3,7 +3,7 @@
 use super::status::Status;
 use crate::{Display, HdrStatus, MainWindow};
 use easyhdr::controller::AppState;
-use easyhdr::hdr::DisplayState;
+use easyhdr::hdr::{DisplayState, Resolution};
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 
 /// How many displays the header has room for
@@ -53,7 +53,7 @@ fn select(state: &AppState) -> (Vec<Display>, usize) {
 fn aspect(display: &DisplayState) -> f32 {
     let aspect = display
         .resolution
-        .map_or(STANDARD_ASPECT, |(width, height)| {
+        .map_or(STANDARD_ASPECT, |Resolution { width, height }| {
             width as f32 / height as f32
         });
     // The words do not fit on a narrow screen
@@ -114,9 +114,9 @@ mod tests {
 
     #[test]
     fn monitors_have_their_real_shape_unless_it_is_unknown_or_extreme() {
-        let aspect_of = |hdr_on: Option<bool>, resolution| {
+        let aspect_of = |hdr_on: Option<bool>, resolution: Option<(u32, u32)>| {
             aspect(&DisplayState {
-                resolution,
+                resolution: resolution.map(|(width, height)| Resolution { width, height }),
                 ..display("A", hdr_on)
             })
         };

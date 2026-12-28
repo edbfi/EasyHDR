@@ -1,56 +1,23 @@
 //! HDR control of the displays connected to this machine.
 
+use super::display::on_or_off;
 use super::display_config;
-use super::{DisplayState, HdrActivity, HdrControl, Resolution, WindowsVersion};
+use super::{DisplayId, DisplayState, Displays, HdrControl, WindowsVersion};
 use crate::error::{EasyHdrError, Result};
-use std::fmt;
 use std::time::Duration;
 use tracing::{debug, info, trace, warn};
 
 /// Time Windows needs to apply a switch before the new state can be read
 const SWITCH_SETTLE_TIME: Duration = Duration::from_millis(100);
 
-/// Identifies a display to Windows.
-///
-/// Only valid until the displays change: a restarted driver or a reconnected display gets new IDs.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct DisplayId {
-    /// Low part of the adapter LUID
-    pub adapter_low: u32,
-    /// High part of the adapter LUID
-    pub adapter_high: i32,
-    /// Target ID on that adapter
-    pub target: u32,
-}
-
-impl fmt::Display for DisplayId {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "display (adapter={:#x}:{:#x}, target={})",
-            self.adapter_low, self.adapter_high, self.target
-        )
-    }
-}
-
-/// An active display
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DisplayTarget {
-    /// Identifies the display to Windows
-    pub id: DisplayId,
-    /// Name of the model, or what stands in for it
-    pub name: String,
-    /// `None` if Windows does not tell
-    pub resolution: Option<Resolution>,
-    /// Whether the display supports HDR
-    pub supports_hdr: bool,
-}
-
 /// Controls HDR on the real displays
+///
+/// Clones start with the same displays, and enumerate them on their own from then on.
+#[derive(Clone)]
 pub struct HdrController {
     windows_version: WindowsVersion,
-    /// Displays found by the last enumeration
-    displays: Vec<DisplayTarget>,
+    /// Displays found by the last enumeration, without their mode: that may change at any time
+    displays: Vec<DisplayState>,
 }
 
 impl HdrController {
@@ -64,14 +31,28 @@ impl HdrController {
         Ok(controller)
     }
 
-    /// Displays found by the last enumeration.
-    pub fn displays(&self) -> &[DisplayTarget] {
-        &self.displays
+    fn hdr_displays(&self) -> impl Iterator<Item = &DisplayState> {
+        self.displays.iter().filter(|display| display.supports_hdr)
     }
 
     /// Read whether HDR is on for one display.
-    pub fn is_hdr_enabled(&self, id: DisplayId) -> Result<bool> {
+    fn is_hdr_enabled(&self, id: DisplayId) -> Result<bool> {
         display_config::hdr_status(self.windows_version, id).map(|status| status.enabled)
+    }
+
+    /// Read whether a display is in HDR, for [`DisplayState::hdr_on`].
+    fn read_mode(
+        &self,
+        &DisplayState {
+            id, supports_hdr, ..
+        }: &DisplayState,
+    ) -> Option<bool> {
+        if !supports_hdr {
+            return Some(false);
+        }
+        self.is_hdr_enabled(id)
+            .inspect_err(|e| debug!("Failed to read the HDR state of {id}: {e}"))
+            .ok()
     }
 
     /// Whether a display supports HDR.
@@ -81,8 +62,7 @@ impl HdrController {
     fn supports_hdr(&self, id: DisplayId) -> bool {
         display_config::hdr_status(self.windows_version, id).map_or_else(
             |e| {
-                let known = self.displays.iter().find(|display| display.id == id);
-                let supported = known.is_some_and(|display| display.supports_hdr);
+                let supported = self.hdr_displays().any(|display| display.id == id);
                 debug!("Assuming that HDR support of {id} is {supported}: {e}");
                 supported
             },
@@ -97,73 +77,46 @@ impl HdrController {
     }
 }
 
-impl HdrControl for HdrController {
+impl Displays for HdrController {
     fn refresh(&mut self) -> Result<()> {
         self.displays = display_config::active_displays()?
             .into_iter()
             .enumerate()
-            .map(|(index, (id, resolution))| DisplayTarget {
+            .map(|(index, (id, resolution))| DisplayState {
                 id,
                 name: display_name(id, index),
                 resolution,
                 supports_hdr: self.supports_hdr(id),
+                hdr_on: None,
             })
             .collect();
 
         trace!(
             "Found {} active display(s), {} of them HDR-capable",
             self.displays.len(),
-            self.hdr_capable_count()
+            self.hdr_displays().count()
         );
         Ok(())
     }
 
-    fn hdr_displays(&self) -> Vec<DisplayId> {
-        self.displays
-            .iter()
-            .filter(|display| display.supports_hdr)
-            .map(|display| display.id)
-            .collect()
-    }
-
-    fn display_states(&self) -> Vec<DisplayState> {
+    fn states(&self) -> Vec<DisplayState> {
         self.displays
             .iter()
             .map(|display| DisplayState {
-                name: display.name.clone(),
-                resolution: display.resolution,
-                supports_hdr: display.supports_hdr,
-                hdr_on: if display.supports_hdr {
-                    self.is_hdr_enabled(display.id).ok()
-                } else {
-                    Some(false)
-                },
+                hdr_on: self.read_mode(display),
+                ..display.clone()
             })
             .collect()
     }
+}
 
-    fn hdr_activity(&self) -> HdrActivity {
-        let mut activity = HdrActivity::default();
-        for id in self.hdr_displays() {
-            match self.is_hdr_enabled(id) {
-                Ok(enabled) => activity.active += usize::from(enabled),
-                Err(e) => {
-                    debug!("Failed to read the HDR state of {id}: {e}");
-                    activity.unreadable += 1;
-                }
-            }
-        }
-        activity
-    }
-
+impl HdrControl for HdrController {
     fn set_hdr(&mut self, enable: bool) -> Result<()> {
-        let state = if enable { "on" } else { "off" };
+        let state = on_or_off(enable);
         // Try every display, even if one of them fails
         let results = self
-            .displays
-            .iter()
-            .filter(|display| display.supports_hdr)
-            .map(|DisplayTarget { id, name, .. }| {
+            .hdr_displays()
+            .map(|DisplayState { id, name, .. }| {
                 self.switch(*id, enable)
                     .inspect(|()| info!("{name}: HDR switched {state}"))
                     .inspect_err(|e| warn!("{name}: failed to switch HDR {state} for {id}: {e}"))
@@ -215,45 +168,11 @@ mod tests {
     mod real_displays {
         use super::*;
         use parking_lot::Mutex;
+        use std::mem::DropGuard;
 
         /// Held by every test here, because they share the displays. Nextest runs them in processes of
         /// their own, so .config/nextest.toml makes them take turns there.
         static DISPLAYS: Mutex<()> = Mutex::new(());
-
-        /// Restores the HDR state of every display, even if the test panics.
-        struct RestoreHdr<'a> {
-            controller: &'a HdrController,
-            initial: Vec<(DisplayId, bool)>,
-        }
-
-        impl<'a> RestoreHdr<'a> {
-            fn new(controller: &'a HdrController) -> Self {
-                let initial = controller
-                    .hdr_displays()
-                    .into_iter()
-                    .map(|display| {
-                        let enabled = controller
-                            .is_hdr_enabled(display)
-                            .expect("the state must be known before it is changed");
-                        (display, enabled)
-                    })
-                    .collect();
-                Self {
-                    controller,
-                    initial,
-                }
-            }
-        }
-
-        impl Drop for RestoreHdr<'_> {
-            fn drop(&mut self) {
-                for &(id, enabled) in &self.initial {
-                    if let Err(e) = self.controller.switch(id, enabled) {
-                        eprintln!("Failed to restore HDR for {id}: {e}");
-                    }
-                }
-            }
-        }
 
         #[test]
         fn unknown_display_is_an_error() {
@@ -268,11 +187,12 @@ mod tests {
             assert!(controller.is_hdr_enabled(unknown).is_err());
             assert!(!controller.supports_hdr(unknown));
             // A display that was HDR-capable a moment ago does not disappear
-            controller.displays.push(DisplayTarget {
+            controller.displays.push(DisplayState {
                 id: unknown,
                 name: String::new(),
                 resolution: None,
                 supports_hdr: true,
+                hdr_on: None,
             });
             assert!(controller.supports_hdr(unknown));
             assert!(controller.switch(unknown, true).is_err());
@@ -282,10 +202,10 @@ mod tests {
         fn every_display_has_a_name() {
             let _displays = DISPLAYS.lock();
             let controller = HdrController::new().expect("displays can be enumerated");
-            let states = controller.display_states();
+            let states = controller.states();
             eprintln!("{states:#?}");
 
-            assert_eq!(states.len(), controller.displays().len());
+            assert_eq!(states.len(), controller.displays.len());
             assert!(states.iter().all(|state| !state.name.is_empty()));
         }
 
@@ -294,11 +214,27 @@ mod tests {
         fn switched_state_can_be_read_back() {
             let _displays = DISPLAYS.lock();
             let controller = HdrController::new().expect("displays can be enumerated");
-            let Some(display) = controller.hdr_displays().first().copied() else {
+            let Some(display) = controller.hdr_displays().next().map(|display| display.id) else {
                 eprintln!("No HDR-capable display, nothing to test");
                 return;
             };
-            let restore = RestoreHdr::new(&controller);
+            let initial_states: Vec<_> = controller
+                .hdr_displays()
+                .map(|display| {
+                    let enabled = controller
+                        .is_hdr_enabled(display.id)
+                        .expect("the state must be known before it is changed");
+                    (display.id, enabled)
+                })
+                .collect();
+            // Restores every display, even if the test panics
+            let _restore = DropGuard::new(initial_states, |states| {
+                for (id, enabled) in states {
+                    if let Err(e) = controller.switch(id, enabled) {
+                        eprintln!("Failed to restore HDR for {id}: {e}");
+                    }
+                }
+            });
             let initial = controller.is_hdr_enabled(display).expect("readable state");
 
             for enable in [!initial, initial] {
@@ -309,7 +245,6 @@ mod tests {
                 let enabled = controller.is_hdr_enabled(display).expect("readable state");
                 assert_eq!(enabled, enable);
             }
-            drop(restore);
         }
     }
 }

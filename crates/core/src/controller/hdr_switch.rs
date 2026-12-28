@@ -1,7 +1,7 @@
 //! Brings the displays into the wanted HDR state, now or later.
 
 use crate::error::{EasyHdrError, Result};
-use crate::hdr::{DisplayState, HdrActivity, HdrControl};
+use crate::hdr::{DisplayState, HdrActivity, HdrControl, on_or_off};
 use crate::utils::FailureLog;
 use std::time::{Duration, Instant};
 use tracing::{debug, error, info, warn};
@@ -45,7 +45,7 @@ enum Step {
 
 impl HdrSwitch {
     pub fn new(hdr: Box<dyn HdrControl>) -> Self {
-        let is_on = hdr.hdr_activity().is_on().unwrap_or(false);
+        let is_on = HdrActivity::of(&hdr.states()).is_on().unwrap_or(false);
         debug!("HDR is initially {}", on_or_off(is_on));
         Self {
             hdr,
@@ -63,12 +63,16 @@ impl HdrSwitch {
 
     /// Whether the last enumeration found any HDR-capable display.
     pub fn has_displays(&self) -> bool {
-        self.hdr.hdr_capable_count() > 0
+        self.activity().capable > 0
     }
 
     /// The displays found by the last enumeration, and their current mode.
     pub fn displays(&self) -> Vec<DisplayState> {
-        self.hdr.display_states()
+        self.hdr.states()
+    }
+
+    fn activity(&self) -> HdrActivity {
+        HdrActivity::of(&self.hdr.states())
     }
 
     /// Take note of a state reported by the monitor.
@@ -165,7 +169,7 @@ impl HdrSwitch {
     /// Look whether more HDR-capable displays than `connected` are there now.
     fn has_more_displays_than(&mut self, connected: usize) -> bool {
         self.refresh_displays();
-        self.hdr.hdr_capable_count() > connected
+        self.activity().capable > connected
     }
 
     /// Bring HDR into the wanted state on every display, scheduling a retry if that fails.
@@ -192,7 +196,7 @@ impl HdrSwitch {
             }
             Err(e) => {
                 // Some displays may have been switched
-                self.is_on = self.hdr.hdr_activity().is_on().unwrap_or(self.is_on);
+                self.is_on = self.activity().is_on().unwrap_or(self.is_on);
                 if let Some(retries_left) = retries_left.checked_sub(1) {
                     warn!(
                         "Failed to switch HDR {}, trying again in {RETRY_DELAY:?}: {e}",
@@ -208,16 +212,11 @@ impl HdrSwitch {
 
     /// Switch HDR unless every display is in the wanted state already.
     fn reach_state(&mut self, enable: bool) -> Result<()> {
-        let capable = self.hdr.hdr_capable_count();
-        if enable && capable == 0 {
+        let activity = self.activity();
+        if enable && activity.capable == 0 {
             return Err(EasyHdrError::HdrNotSupported);
         }
-        let wanted = if enable { capable } else { 0 };
-        let reached = HdrActivity {
-            active: wanted,
-            unreadable: 0,
-        };
-        if self.hdr.hdr_activity() == reached {
+        if activity.is_everywhere(enable) {
             info!(
                 "HDR is already {} for every connected display",
                 on_or_off(enable)
@@ -228,7 +227,7 @@ impl HdrSwitch {
         info!("Switching HDR {}", on_or_off(enable));
         if enable {
             // Displays missing since an earlier session still have to be switched off
-            self.enabled_displays = self.enabled_displays.max(capable);
+            self.enabled_displays = self.enabled_displays.max(activity.capable);
         }
         self.hdr.set_hdr(enable)
     }
@@ -236,7 +235,7 @@ impl HdrSwitch {
     /// Windows remembers the HDR mode of a disconnected display. If one that `EasyHDR` switched
     /// on is missing when HDR is switched off, switch it off once it returns.
     fn await_missing_displays(&mut self) {
-        let connected = self.hdr.hdr_capable_count();
+        let connected = self.activity().capable;
         if connected < self.enabled_displays {
             let missing = self.enabled_displays - connected;
             info!("HDR is still on for {missing} disconnected display(s)");
@@ -262,10 +261,6 @@ impl HdrSwitch {
             "The displays can be refreshed again",
         );
     }
-}
-
-fn on_or_off(is_on: bool) -> &'static str {
-    if is_on { "on" } else { "off" }
 }
 
 #[cfg(test)]

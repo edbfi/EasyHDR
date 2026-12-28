@@ -9,7 +9,7 @@ use crate::MainWindow;
 use easyhdr::app_dirs::AppDirs;
 use easyhdr::config::{AppConfig, ConfigFile, ConfigStore, MonitoredApp, UwpApp, Win32App};
 use easyhdr::controller::{AppState, ControllerHandle};
-use easyhdr::hdr::DisplayState;
+use easyhdr::hdr::{DisplayId, DisplayState};
 use easyhdr::icons::{Icon, IconStore};
 use easyhdr::library::AppLibrary;
 use easyhdr::monitor::WatchList;
@@ -72,6 +72,7 @@ pub fn library(dir: &TempDir, monitored_apps: Vec<MonitoredApp>) -> AppLibrary {
 /// Display of unknown size. `hdr_on` is `None` for one without HDR.
 pub fn display(name: &str, hdr_on: Option<bool>) -> DisplayState {
     DisplayState {
+        id: DisplayId::default(),
         name: name.to_string(),
         resolution: None,
         supports_hdr: hdr_on.is_some(),

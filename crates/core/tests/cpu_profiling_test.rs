@@ -8,13 +8,17 @@
 
 #![cfg(windows)]
 
+mod support {
+    pub mod imaginary_display;
+}
+
 use easyhdr::config::{MonitoredApp, Win32App};
 use easyhdr::controller::AppController;
-use easyhdr::hdr::NullHdrControl;
 use easyhdr::monitor::ProcessMonitor;
 use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
+use support::imaginary_display::ImaginaryDisplay;
 use uuid::Uuid;
 
 /// Long enough to collect sufficient samples
@@ -28,7 +32,7 @@ fn profile_process_monitoring_hot_paths() {
     let monitor = ProcessMonitor::new(event_tx);
     let polls = monitor.poll_cycle_count();
     // Must not switch the displays of the machine that is being profiled
-    let controller = AppController::new(Box::new(NullHdrControl::default()), drop);
+    let controller = AppController::new(Box::new(ImaginaryDisplay::default()), drop);
 
     controller.spawn(event_rx);
     monitor.watch_list().set_apps(&apps);

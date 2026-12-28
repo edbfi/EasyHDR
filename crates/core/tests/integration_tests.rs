@@ -1,13 +1,17 @@
 //! Integration tests for the interaction of the monitors and the application controller
 
+mod support {
+    pub mod imaginary_display;
+}
+
 use easyhdr::{
     config::{MonitoredApp, Win32App},
     controller::{AppController, ControllerHandle},
-    hdr::NullHdrControl,
     monitor::ProcessMonitor,
 };
 use std::sync::mpsc;
 use std::time::Duration;
+use support::imaginary_display::ImaginaryDisplay;
 use uuid::Uuid;
 
 /// The test process itself plays the monitored application. No real display is switched.
@@ -28,7 +32,7 @@ fn running_app_switches_hdr_on() {
     let (state_sender, states) = mpsc::channel();
     let monitor = ProcessMonitor::new(event_sender.clone());
     let watch_list = monitor.watch_list();
-    AppController::new(Box::new(NullHdrControl::default()), move |state| {
+    AppController::new(Box::new(ImaginaryDisplay::default()), move |state| {
         // The test ends before the controller does
         let _ = state_sender.send(state);
     })
