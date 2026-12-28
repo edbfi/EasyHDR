@@ -2,7 +2,7 @@
 
 use super::process_monitor::ProcessSource;
 use super::process_records::{Layout, Process, parse};
-use crate::error::{EasyHdrError, Result};
+use crate::error::BoxError;
 use std::time::Duration;
 use tracing::{debug, info};
 use windows::Wdk::System::SystemInformation::{
@@ -65,7 +65,7 @@ impl Preference {
         }
     }
 
-    fn record<T>(&mut self, used: ListKind, result: &Result<T>) {
+    fn record<T>(&mut self, used: ListKind, result: &Result<T, BoxError>) {
         if used == ListKind::Full {
             return;
         }
@@ -99,7 +99,7 @@ impl Default for ProcessList {
 }
 
 impl ProcessSource for ProcessList {
-    fn scan(&mut self) -> Result<Vec<Process<'_>>> {
+    fn scan(&mut self) -> Result<Vec<Process<'_>>, BoxError> {
         let mut kind = self.preference.kind();
         let mut length = self.query(kind);
         if length.is_err() && kind == ListKind::Basic {
@@ -127,7 +127,7 @@ impl ProcessSource for ProcessList {
 impl ProcessList {
     /// Fill the buffer with the list of processes, and return the length of the list in bytes.
     #[expect(unsafe_code, reason = "Windows FFI for listing processes")]
-    fn query(&mut self, kind: ListKind) -> Result<usize> {
+    fn query(&mut self, kind: ListKind) -> Result<usize, BoxError> {
         for _ in 0..MAX_ATTEMPTS {
             let size = size_of_val(self.buffer.as_slice());
             let mut length = 0;
@@ -143,13 +143,9 @@ impl ProcessList {
             };
             let length = length as usize;
             if status != STATUS_INFO_LENGTH_MISMATCH {
-                status
-                    .ok()
-                    .map_err(|e| EasyHdrError::ProcessMonitor(Box::new(e)))?;
+                status.ok()?;
                 if length > size {
-                    return Err(EasyHdrError::ProcessMonitor(
-                        "The list of processes is longer than the buffer".into(),
-                    ));
+                    return Err("The list of processes is longer than the buffer".into());
                 }
                 return Ok(length);
             }
@@ -161,9 +157,7 @@ impl ProcessList {
             }
             self.buffer.resize(new_size.div_ceil(size_of::<u64>()), 0);
         }
-        Err(EasyHdrError::ProcessMonitor(
-            "The list of processes does not fit into the buffer".into(),
-        ))
+        Err("The list of processes does not fit into the buffer".into())
     }
 }
 
@@ -182,7 +176,7 @@ mod tests {
 
     #[test]
     fn basic_list_is_given_up_after_repeated_failures() {
-        let failure = || Err::<(), _>(EasyHdrError::ProcessMonitor("no".into()));
+        let failure = || Err::<(), BoxError>("no".into());
         let mut list = list(ListKind::Basic);
 
         for _ in 1..MAX_FAILURES {

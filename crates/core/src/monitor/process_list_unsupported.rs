@@ -2,17 +2,15 @@
 
 use super::process_monitor::ProcessSource;
 use super::process_records::Process;
-use crate::error::{EasyHdrError, Result};
+use crate::error::BoxError;
 use std::time::Duration;
 
 #[derive(Default)]
 pub struct ProcessList {}
 
 impl ProcessSource for ProcessList {
-    fn scan(&mut self) -> Result<Vec<Process<'_>>> {
-        Err(EasyHdrError::ProcessMonitor(
-            "Process monitoring is only supported on Windows".into(),
-        ))
+    fn scan(&mut self) -> Result<Vec<Process<'_>>, BoxError> {
+        Err("Process monitoring is only supported on Windows".into())
     }
 
     fn interval(&self) -> Duration {

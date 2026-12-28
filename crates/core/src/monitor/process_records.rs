@@ -4,7 +4,7 @@
 //! the name of the process, which is stored in the same buffer. Neither is trusted: both only
 //! serve as offsets into the buffer that are checked before use.
 
-use crate::error::{EasyHdrError, Result};
+use crate::error::BoxError;
 use std::mem::offset_of;
 
 /// A running process
@@ -162,7 +162,7 @@ const _: () = {
 ///
 /// Fails if any record is malformed: a process missing from the list would look as if it had
 /// exited.
-pub fn parse(buffer: &[u8], base: usize, layout: Layout) -> Result<Vec<Process<'_>>> {
+pub fn parse(buffer: &[u8], base: usize, layout: Layout) -> Result<Vec<Process<'_>>, BoxError> {
     let mut processes = Vec::new();
     let mut rest = buffer;
     loop {
@@ -191,7 +191,12 @@ pub fn parse(buffer: &[u8], base: usize, layout: Layout) -> Result<Vec<Process<'
 }
 
 /// The name that the `UNICODE_STRING` in `record` refers to.
-fn name<'a>(buffer: &'a [u8], base: usize, record: &[u8], layout: Layout) -> Result<ImageName<'a>> {
+fn name<'a>(
+    buffer: &'a [u8],
+    base: usize,
+    record: &[u8],
+    layout: Layout,
+) -> Result<ImageName<'a>, BoxError> {
     let length = field(record, layout.name + offset_of!(UnicodeString, length))?;
     let length = usize::from(u16::from_ne_bytes(length));
     if length == 0 {
@@ -210,7 +215,7 @@ fn name<'a>(buffer: &'a [u8], base: usize, record: &[u8], layout: Layout) -> Res
     }
 }
 
-fn field<const N: usize>(record: &[u8], offset: usize) -> Result<[u8; N]> {
+fn field<const N: usize>(record: &[u8], offset: usize) -> Result<[u8; N], BoxError> {
     record
         .get(offset..)
         .and_then(|bytes| bytes.first_chunk())
@@ -218,10 +223,8 @@ fn field<const N: usize>(record: &[u8], offset: usize) -> Result<[u8; N]> {
         .ok_or_else(|| malformed("a record is truncated"))
 }
 
-fn malformed(problem: &str) -> EasyHdrError {
-    EasyHdrError::ProcessMonitor(
-        format!("Windows returned a malformed process list: {problem}").into(),
-    )
+fn malformed(problem: &str) -> BoxError {
+    format!("Windows returned a malformed process list: {problem}").into()
 }
 
 /// Process lists made by hand

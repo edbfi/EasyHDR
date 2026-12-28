@@ -21,10 +21,6 @@ pub enum EasyHdrError {
     #[error("Failed to control HDR: {0}")]
     HdrControl(#[source] BoxError),
 
-    /// Failed to list the running processes
-    #[error("Process monitoring error: {0}")]
-    ProcessMonitor(#[source] BoxError),
-
     /// The file cannot be added as an application
     #[error("{0}")]
     InvalidProgram(String),
@@ -57,10 +53,6 @@ pub enum EasyHdrError {
     /// Failed to enumerate UWP packages
     #[error("Failed to enumerate UWP packages: {0}")]
     UwpEnumeration(#[source] BoxError),
-
-    /// Failed to look up the package of a process
-    #[error("UWP process detection failed: {0}")]
-    UwpDetection(#[source] BoxError),
 
     /// Failed to use the file of a cached icon
     #[error("Icon cache error: {0}")]

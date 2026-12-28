@@ -8,7 +8,7 @@
 use super::package_cache::PackageCache;
 use super::process_records::{ImageName, Process};
 use super::{AppIdentifier, ProcessEvent, WatchedApps};
-use crate::error::Result;
+use crate::error::BoxError;
 use std::collections::HashSet;
 use std::time::Instant;
 use tracing::trace;
@@ -39,7 +39,7 @@ impl AppTracker {
         watched: &WatchedApps,
         processes: &[Process],
         now: Instant,
-        query_package: impl FnMut(u32) -> Result<Option<String>>,
+        query_package: impl FnMut(u32) -> Result<Option<String>, BoxError>,
     ) -> Vec<ProcessEvent> {
         let running = self.find_watched(&watched.identifiers, processes, now, query_package);
         trace!("{} monitored apps are running", running.len());
@@ -72,7 +72,7 @@ impl AppTracker {
         watched: &HashSet<AppIdentifier>,
         processes: &[Process],
         now: Instant,
-        mut query_package: impl FnMut(u32) -> Result<Option<String>>,
+        mut query_package: impl FnMut(u32) -> Result<Option<String>, BoxError>,
     ) -> HashSet<AppIdentifier> {
         let watches_packages = watched.iter().any(|id| matches!(id, AppIdentifier::Uwp(_)));
         let mut running = HashSet::new();
@@ -124,7 +124,6 @@ mod tests {
     use super::super::package_cache::FIRST_RETRY;
     use super::super::process_records::{Layout, fake, parse};
     use super::*;
-    use crate::error::EasyHdrError;
     use std::sync::Arc;
     use std::time::Duration;
 
@@ -146,8 +145,8 @@ mod tests {
         ProcessEvent::Stopped(win32(name))
     }
 
-    fn protected() -> EasyHdrError {
-        EasyHdrError::ProcessMonitor("protected".into())
+    fn protected() -> BoxError {
+        "protected".into()
     }
 
     /// A tracker with its watch list, whose clock only moves when told to
@@ -176,7 +175,7 @@ mod tests {
         fn scan(
             &mut self,
             processes: &[(u32, u64, &str)],
-            query_package: impl FnMut(u32) -> Result<Option<String>>,
+            query_package: impl FnMut(u32) -> Result<Option<String>, BoxError>,
         ) -> Vec<ProcessEvent> {
             let buffer = fake::list(Layout::BASIC, processes);
             let processes = if processes.is_empty() {
@@ -204,7 +203,7 @@ mod tests {
         fn opened_for(
             &mut self,
             processes: &[(u32, u64, &str)],
-            result: impl Fn() -> Result<Option<String>>,
+            result: impl Fn() -> Result<Option<String>, BoxError>,
         ) -> Vec<u32> {
             let mut opened = Vec::new();
             self.scan(processes, |pid| {
