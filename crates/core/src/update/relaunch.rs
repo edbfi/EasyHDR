@@ -64,10 +64,14 @@ pub(super) fn probe(exe: &Path, version: &Version) -> Result<(), UpdateError> {
     .map_err(failed)?;
     for _ in 0..PROBE_POLLS {
         if let Some(status) = child.try_wait().map_err(failed)? {
-            return if status.code() == Some(PROBE_ANSWER) {
-                Ok(())
-            } else {
-                Err(UpdateError::DoesNotStart(format!("it ended with {status}")))
+            return match status.code() {
+                Some(PROBE_ANSWER) => Ok(()),
+                // That says nothing about the version
+                Some(SIGNED_OUT) => {
+                    let ending = io::Error::other("Windows is ending the session");
+                    Err(UpdateError::Replace(ending))
+                }
+                _ => Err(UpdateError::DoesNotStart(format!("it ended with {status}"))),
             };
         }
         thread::sleep(POLL_INTERVAL);

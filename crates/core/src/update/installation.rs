@@ -105,7 +105,12 @@ impl Installation {
             rolled_back: true,
             ..record
         })?;
-        replace(&self.exe, &backup, &self.rejected())
+        if self.exe.try_exists()? {
+            replace(&self.exe, &backup, &self.rejected())
+        } else {
+            // A virus scanner may have removed the new version
+            patiently(|| fs::rename(&backup, &self.exe))
+        }
     }
 
     /// The version that is in place stays. What the update has left behind is deleted in the
@@ -304,6 +309,17 @@ mod tests {
         assert!(record.rolled_back);
         // There is no version to go back to any more
         assert!(installation.roll_back(record).is_err());
+        assert_eq!(content(installation.exe()), "old");
+    }
+
+    #[test]
+    fn the_old_version_comes_back_even_if_the_new_one_is_gone() {
+        let (_dir, installation) = installation();
+        let package = download(&installation);
+        installation.install(&package, "1.0.0", "2.0.0").unwrap();
+        fs::remove_file(installation.exe()).unwrap();
+        let record = installation.record().read().unwrap().unwrap();
+        installation.roll_back(record).unwrap();
         assert_eq!(content(installation.exe()), "old");
     }
 

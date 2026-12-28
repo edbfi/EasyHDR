@@ -95,6 +95,7 @@ impl Fixture {
             move |status| sender.send(status).unwrap(),
         );
         updater.probe = |_, _| Ok(());
+        updater.can_restart = || true;
         updater.settle_last_update();
         Self {
             updater,
@@ -212,6 +213,7 @@ fn an_update_installs_itself_only_when_nobody_is_disturbed() {
     test.prefer(|preferences| preferences.automatic_updates = false);
     assert_eq!(test.updater.install_at(), None);
     test.prefer(|preferences| preferences.automatic_updates = true);
+    assert!(test.updater.install_at().is_some());
 }
 
 #[test]
@@ -237,7 +239,14 @@ fn an_installation_without_a_click_stops_for_the_user_until_the_last_moment() {
 
     test.offer.lock().tag = "2.0.0";
     test.scheduled_check();
+    test.seen();
     test.updater.quiet_since = long_quiet;
+    test.updater.can_restart = || false;
+    assert!(test.updater.handle_next(&commands).is_continue());
+    assert_eq!(test.seen(), NOTHING);
+
+    test.updater.quiet_since = long_quiet;
+    test.updater.can_restart = || true;
     assert!(test.updater.handle_next(&commands).is_break());
     assert_eq!(test.seen(), ["installing", "installed"]);
 }
@@ -417,7 +426,25 @@ fn the_last_request_before_the_limit_does_not_stop_the_download() {
     let mut test = Fixture::new();
     test.offer.lock().is_last = true;
     assert_eq!(test.scheduled_check(), ["downloading", "ready"]);
-    assert_eq!(test.command(Command::Check), ["check failed"]);
+    // What is known counts, even if GitHub does not answer now
+    assert_eq!(test.command(Command::Check), ["ready"]);
+}
+
+#[test]
+fn an_offer_outlives_a_failed_check() {
+    let mut test = Fixture::manual();
+    test.scheduled_check();
+    test.offer.lock().refusal = Some(Reply::status(500));
+    assert_eq!(test.command(Command::Check), ["checking", "available"]);
+}
+
+#[test]
+fn trying_again_without_an_executable_has_an_answer() {
+    let mut test = Fixture::new();
+    test.prefer(|preferences| preferences.broken_update = "2.0.0".to_string());
+    test.offer.lock().has_package = false;
+    assert_eq!(test.scheduled_check(), NOTHING);
+    assert_eq!(test.command(Command::Download), ["announced"]);
 }
 
 #[test]

@@ -75,6 +75,8 @@ impl Exit {
             return;
         }
         if self.is_pending.get() {
+            // The window may have been hidden since it said so
+            self.ask(&window);
             return;
         }
         // An installation that nobody has asked for does not begin any more

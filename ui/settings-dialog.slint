@@ -42,7 +42,7 @@ component UpdateRow inherits VerticalLayout {
         text: "Version " + Updates.version + " (" + Updates.build-id + ")";
         hint: Updates.state == UpdateState.checking ? "Checking for updates…"
             : Updates.state == UpdateState.up-to-date ? "This is the latest version"
-            : Updates.state == UpdateState.announced ? root.latest + " is out. Its download follows in a few minutes."
+            : Updates.state == UpdateState.announced ? root.latest + " is out. Its download is not there yet."
             : Updates.state == UpdateState.available ? root.latest + " is available"
             : Updates.state == UpdateState.ready ? root.latest + " is ready"
             : Updates.state == UpdateState.installing ? "Installing version " + Updates.latest-version + "…"
@@ -189,7 +189,7 @@ export component SettingsDialog inherits DialogFrame {
 
                     SwitchRow {
                         text: "Install updates automatically";
-                        hint: "When no app is running and the window is closed";
+                        hint: "When no app is running and the window is hidden in the tray";
                         checked <=> Preferences.values.automatic-updates;
                         toggled => { Preferences.apply(); }
                     }

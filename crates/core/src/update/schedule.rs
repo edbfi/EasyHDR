@@ -8,7 +8,8 @@ const STARTUP_DELAY: Duration = Duration::from_secs(2);
 const MIN_INTERVAL: Duration = Duration::from_mins(1);
 /// Between checks while the application runs, often for weeks
 const INTERVAL: Duration = Duration::from_hours(6);
-/// The executable of a release usually follows within a quarter of an hour
+/// The executable of a release usually follows within a quarter of an hour. Doubles as well, in case
+/// it never does.
 const PACKAGE_INTERVAL: Duration = Duration::from_mins(15);
 /// After the first failure. Doubles with every further one, up to the usual interval.
 const RETRY_INTERVAL: Duration = Duration::from_hours(1);
@@ -33,8 +34,8 @@ impl Schedule {
         INTERVAL
     }
 
-    pub fn until_package() -> Duration {
-        PACKAGE_INTERVAL
+    pub fn until_package(&mut self) -> Duration {
+        self.longer_each_time(PACKAGE_INTERVAL)
     }
 
     /// Start over, because the next failure has nothing to do with the last one.
@@ -43,9 +44,13 @@ impl Schedule {
     }
 
     pub fn after_failure(&mut self) -> Duration {
+        self.longer_each_time(RETRY_INTERVAL)
+    }
+
+    fn longer_each_time(&mut self, first: Duration) -> Duration {
         let factor = 2_u32.saturating_pow(self.failures);
         self.failures = self.failures.saturating_add(1);
-        RETRY_INTERVAL.saturating_mul(factor).min(INTERVAL)
+        first.saturating_mul(factor).min(INTERVAL)
     }
 }
 

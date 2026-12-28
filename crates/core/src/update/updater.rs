@@ -7,6 +7,7 @@ use super::relaunch::{self, Start};
 use super::release::{Answer, Package, Release, ReleaseFeed};
 use super::schedule::{self, Schedule};
 use crate::config::UserPreferences;
+use crate::hdr::HdrController;
 use crate::library::AppLibrary;
 use semver::Version;
 use std::ops::ControlFlow;
@@ -134,6 +135,9 @@ pub struct Updater {
     installation: Installation,
     /// Finds out whether a new version starts on this PC
     probe: fn(&Path, &Version) -> Result<(), UpdateError>,
+    /// Finds out whether any version could start now. Windows hides the displays from a session that
+    /// is not in front, for example after the user has switched to another one.
+    can_restart: fn() -> bool,
     /// Receives every new status
     on_status: Box<dyn Fn(UpdateStatus) + Send>,
     schedule: Schedule,
@@ -169,6 +173,7 @@ impl Updater {
             feed,
             installation,
             probe: relaunch::probe,
+            can_restart: || HdrController::new().is_ok(),
             on_status: Box::new(on_status),
             schedule: Schedule::default(),
             next_check: Instant::now() + first_check,
@@ -202,6 +207,11 @@ impl Updater {
         match commands.recv_timeout(due.saturating_duration_since(Instant::now())) {
             Ok(command) => self.handle(command),
             Err(RecvTimeoutError::Timeout) if install_at == Some(due) => {
+                if !(self.can_restart)() {
+                    debug!("The displays cannot be read now, installing the update later");
+                    self.quiet_since = Some(Instant::now());
+                    return ControlFlow::Continue(());
+                }
                 info!("Nobody is disturbed, installing the update");
                 self.install(Some(commands))
             }
@@ -351,7 +361,7 @@ impl Updater {
             + if has_package {
                 Schedule::usual()
             } else {
-                Schedule::until_package()
+                self.schedule.until_package()
             };
 
         if self.ready.is_some() {
@@ -386,11 +396,11 @@ impl Updater {
     }
 
     fn download(&mut self) {
-        let Some(Release {
-            version,
-            package: Some(package),
-        }) = self.found.clone()
-        else {
+        let Some(Release { version, package }) = self.found.clone() else {
+            return;
+        };
+        let Some(package) = package else {
+            self.report(UpdateStatus::Announced { version });
             return;
         };
         let wait = self
@@ -556,7 +566,19 @@ impl Updater {
         }
     }
 
+    /// The answer to a check by the user that did not work. What was found before still counts.
     fn report_failed_check(&self, error: UpdateError) {
+        if let Some(Release {
+            version,
+            package: Some(_),
+        }) = self.found.clone()
+        {
+            return self.report(if self.ready.is_some() {
+                UpdateStatus::Ready { version }
+            } else {
+                UpdateStatus::Available { version }
+            });
+        }
         self.report(UpdateStatus::Failed {
             version: None,
             error,

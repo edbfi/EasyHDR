@@ -59,7 +59,14 @@ pub(super) fn connect(
     };
     shown.on_check(tell(Command::Check));
     shown.on_download(tell(Command::Download));
-    shown.on_install(tell(Command::Install));
+    let install = tell(Command::Install);
+    shown.on_install(with_window(window, move |window| {
+        // At once, because the updater may still be busy with a check
+        window
+            .global::<Updates>()
+            .set_state(UpdateState::Installing);
+        install();
+    }));
     shown.on_open_download_page(with_window(window, |window| open(window, RELEASES_URL)));
     shown.on_open_release_notes(with_window(window, |window| {
         window.global::<Updates>().set_updated_to("".into());

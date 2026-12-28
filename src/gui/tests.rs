@@ -747,6 +747,9 @@ fn the_brand_bar_leads_through_an_update() {
     test.update(ready());
     assert_eq!(offered(&test), ["Restart to update"]);
     test.click("Restart to update");
+    // Even if the updater is busy
+    let state = test.global::<Updates>().get_state();
+    assert_eq!(state, crate::UpdateState::Installing);
     assert_eq!(
         test.commands(),
         [Command::Download, Command::Download, Command::Install]
@@ -768,7 +771,7 @@ fn the_settings_lead_through_an_update() {
     assert!(test.shows("Checking for updates…"));
     assert!(!test.is_enabled("Check for updates"));
     test.update(UpdateStatus::Announced { version: version() });
-    assert!(test.shows("Version 9.8.7 is out. Its download follows in a few minutes."));
+    assert!(test.shows("Version 9.8.7 is out. Its download is not there yet."));
 
     test.update(UpdateStatus::Available { version: version() });
     assert!(test.shows("Version 9.8.7 is available"));

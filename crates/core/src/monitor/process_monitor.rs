@@ -365,15 +365,15 @@ mod tests {
         monitor.poll().unwrap();
 
         let before = handle_count();
-        for _ in 0..20 {
+        for _ in 0..100 {
             // Look every process up again
             monitor.tracker = AppTracker::default();
             monitor.poll().unwrap();
         }
         // A leak is one handle for each process and poll, so thousands of them. Tests running in
-        // parallel open some hundreds of their own, above all those with a web server.
+        // parallel open some hundreds of their own.
         let leaked = handle_count().saturating_sub(before);
-        assert!(leaked < 1000, "{leaked} handles leaked in 20 polls");
+        assert!(leaked < 1000, "{leaked} handles leaked in 100 polls");
     }
 
     /// Covers the real process list, unlike the tests above.
