@@ -150,13 +150,16 @@ fn state_updates_list_the_running_apps() {
 
 #[test]
 fn state_updates_say_whether_an_hdr_display_is_connected() {
-    let mut fixture = Fixture::new([]);
-    fixture.new_states();
-    for hdr_capable_count in [0, 1] {
+    let hdr = FakeHdr::default();
+    hdr.edit(|display| display.disconnected = true);
+    let mut fixture = Fixture::with_hdr([], hdr);
+    for hdr_capable_count in [1, 2, 0, 1] {
         fixture.connect_displays(hdr_capable_count);
-        let state = fixture.states.try_recv().unwrap();
-        assert_eq!(state.hdr_available, hdr_capable_count > 0);
     }
+
+    let states = fixture.new_states().into_iter();
+    let available: Vec<_> = states.map(|state| state.hdr_available).collect();
+    assert_eq!(available, [false, true, true, false, true]);
 }
 
 #[test]
@@ -420,28 +423,6 @@ fn external_changes_are_passed_on_to_the_gui() {
         fixture.report(event);
         assert_eq!(fixture.states.try_recv().unwrap().hdr_enabled, enabled);
     }
-}
-
-#[test]
-fn notices_about_hdr_displays_are_sent_once() {
-    let hdr = FakeHdr::default();
-    hdr.edit(|display| display.disconnected = true);
-    let mut fixture = Fixture::with_hdr([], hdr);
-
-    fixture.connect_displays(1);
-    fixture.connect_displays(2);
-
-    let notices: Vec<_> = fixture
-        .new_states()
-        .into_iter()
-        .map(|state| {
-            (
-                state.show_no_hdr_warning,
-                state.show_hdr_available_notification,
-            )
-        })
-        .collect();
-    assert_eq!(notices, [(true, false), (false, true), (false, false)]);
 }
 
 #[test]

@@ -14,10 +14,6 @@ use tracing::{debug, info, warn};
 
 /// Application state for GUI updates
 #[derive(Debug, Clone)]
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "Independent facts, not a state machine"
-)]
 pub struct AppState {
     /// Whether HDR is currently enabled
     pub hdr_enabled: bool,
@@ -27,11 +23,6 @@ pub struct AppState {
     pub displays: Vec<DisplayState>,
     /// The monitored applications that are running
     pub active_apps: HashSet<AppIdentifier>,
-    /// Tell the user that an HDR display was connected after there had been none.
-    /// Set in one update only.
-    pub show_hdr_available_notification: bool,
-    /// Tell the user that no HDR display was found at startup. Set in one update only.
-    pub show_no_hdr_warning: bool,
 }
 
 impl AppState {
@@ -54,9 +45,6 @@ pub struct AppController {
     /// Monitored apps that are currently running
     active_apps: HashSet<AppIdentifier>,
     hdr_displays_available: bool,
-    /// Notices for the next state update
-    announce_hdr_displays: bool,
-    warn_about_missing_hdr: bool,
 }
 
 impl AppController {
@@ -73,8 +61,6 @@ impl AppController {
             watched: WatchedApps::default(),
             active_apps: HashSet::new(),
             hdr_displays_available,
-            announce_hdr_displays: false,
-            warn_about_missing_hdr: !hdr_displays_available,
         }
     }
 
@@ -189,12 +175,10 @@ impl AppController {
             HdrStateEvent::DisplaysChanged => {}
             HdrStateEvent::DisplayConfigurationChanged { hdr_capable_count } => {
                 info!("Displays changed, {hdr_capable_count} connected display(s) support HDR");
-                let available = hdr_capable_count > 0;
-                self.announce_hdr_displays |= available && !self.hdr_displays_available;
-                self.hdr_displays_available = available;
+                self.hdr_displays_available = hdr_capable_count > 0;
 
                 // Some of the displays may be new
-                if available && !self.active_apps.is_empty() {
+                if self.hdr_displays_available && !self.active_apps.is_empty() {
                     self.hdr.enable();
                 }
             }
@@ -220,14 +204,12 @@ impl AppController {
         }
     }
 
-    fn send_state_update(&mut self) {
+    fn send_state_update(&self) {
         let state = AppState {
             hdr_enabled: self.hdr.is_on(),
             hdr_available: self.hdr_displays_available,
             displays: self.hdr.displays(),
             active_apps: self.active_apps.clone(),
-            show_hdr_available_notification: std::mem::take(&mut self.announce_hdr_displays),
-            show_no_hdr_warning: std::mem::take(&mut self.warn_about_missing_hdr),
         };
         debug!("New state: {state:?}");
         (self.on_state)(state);

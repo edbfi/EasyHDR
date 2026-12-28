@@ -90,8 +90,6 @@ pub fn state(hdr_enabled: bool) -> AppState {
             display("Office 24", None),
         ],
         active_apps: HashSet::new(),
-        show_hdr_available_notification: false,
-        show_no_hdr_warning: false,
     }
 }
 
