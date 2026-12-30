@@ -26,12 +26,6 @@ ignore = [
     "RUSTSEC-2026-0370", # zvariant
     "RUSTSEC-2026-0371", # zbus_names
     "RUSTSEC-2026-0372", # zvariant_derive
-
-    # zbus - a D-Bus peer can cut a program off from the bus with an unknown header field.
-    # Not in the Windows build: `cargo tree -i zbus --target x86_64-pc-windows-msvc` prints
-    # nothing. On other systems accesskit_unix and i-slint-backend-winit still require
-    # zbus 5. Drop this once they accept zbus 6.9.0, the first fixed version.
-    "RUSTSEC-2026-0724", # zbus
 ] # end of advisories.ignore
 
 [licenses]
