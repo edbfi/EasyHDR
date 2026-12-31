@@ -17,7 +17,8 @@ ignore = [
     # reports "nothing to print", so the shipped target never builds it; cargo-deny reports
     # on Cargo.lock without target awareness, so the ignore stays. The advisory's suggested
     # replacement is `skrifa`, which sctk-adwaita would have to adopt first. ttf-parser has
-    # no CVE-class vulnerability today, so the immediate security risk is nil.
+    # no CVE-class vulnerability today, so the immediate security risk is nil
+    # (harfbuzz/ttf-parser#217).
     { id = "RUSTSEC-2026-0192", reason = "Linux only. Waits for sctk-adwaita to replace ttf-parser." },
 
     # zvariant, zvariant_derive and zbus_names - unmaintained (merged into zbus 6, no

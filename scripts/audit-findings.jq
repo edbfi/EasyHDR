@@ -53,6 +53,9 @@ def fix:
       else empty end]
   # The same warning can come once per crate, which is more than an issue can hold.
   + ([$log[] | select(.type == "log" and (.fields.level | IN("WARN", "ERROR"))) | {status: "other", message: .fields.message, notes: []}])
+# An exception stays needed while one of the versions it covers has no update.
+| [.[] | select(.status == "accepted" and .id and (.fix | startswith("Upgrade to ") | not)) | .id] as $needed
+| map(select(.kind != "patched" or (.entry | IN($needed[]) | not)))
 | map(select(.status != "other"))
   + (map(select(.status == "other")) | group_by(.message)
     | map({status: "other", title: ([.[0].message, .[0].notes[]] | join(": ")), count: length}))
