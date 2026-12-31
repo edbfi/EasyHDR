@@ -172,15 +172,8 @@ jobs:
             | length > 0 and all(to_entries[]; .value.result == "success"
                 or (.value.result == "skipped" and (.key | IN($allowed[]))))
           ' <<<"$NEEDS" >/dev/null || { echo "::error::ci-ok failed: $(jq -c 'map_values(.result)' <<<"$NEEDS")"; exit 1; }
+  # Also updates the audit issue, so a finding leaves it as soon as its fix is merged.
   audit:
     if: github.event_name != 'pull_request'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions: { contents: read }
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { persist-credentials: false }
-      - run: rustup toolchain install
-      - uses: taiki-e/install-action@b36b4e6350e00acc48a8ae693c5e5a637a0b4786 # v2.91.11
-        with: { tool: cargo-deny, fallback: none }
-      - run: cargo deny --locked --workspace check advisories
+    permissions: { contents: read, issues: write, pull-requests: read }
+    uses: ./.github/workflows/audit.yml # zizmor: ignore[self-repository] -- actionlint 1.7.12 rejects the $/ syntax

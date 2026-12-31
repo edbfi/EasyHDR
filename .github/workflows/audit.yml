@@ -2,25 +2,65 @@
 # Nightly RustSec audit: advisories change without a commit, so the workspace
 # lockfile is checked every night. --workspace roots the graph at every member,
 # so the fuzz crate's dependencies are covered as well.
-# ci.yml's deny job runs bans, licenses and sources on PRs; its audit job runs advisories
+# ci.yml's deny job runs bans, licenses and sources on PRs; its audit job calls this workflow
 # on main pushes and weekly, so a new advisory never fails a PR.
+#   audit   (read-only) fails on advisories and lists all findings, also those that don't fail it;
+#   report  (issues: write) puts that list and Dependabot's open PRs into one pinned issue.
 name: Audit
 on:
   schedule: [{ cron: "23 3 * * *" }]
   workflow_dispatch:
+  workflow_call:
 permissions: {}
-concurrency:
-  group: audit-${{ github.ref }}
-  cancel-in-progress: false
+defaults: { run: { shell: bash } }
 jobs:
   audit:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions: { contents: read }
+    outputs: { findings: "${{ steps.findings.outputs.findings }}" }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
       - run: rustup toolchain install
       - uses: taiki-e/install-action@b36b4e6350e00acc48a8ae693c5e5a637a0b4786 # v2.91.11
         with: { tool: cargo-deny, fallback: none }
-      - run: cargo deny --locked --workspace check advisories
+      # Findings make cargo-deny fail; that's the next step's job. This one fails if it can't list them.
+      - id: findings
+        run: |
+          members="$(cargo metadata --locked --no-deps --format-version 1 | jq -c '[.packages[] | "\(.name) \(.version)"]')"
+          cargo deny --locked --workspace --format json --log-level info check advisories 2> "$RUNNER_TEMP/deny.jsonl" || true
+          findings="$(jq -cnR --argjson members "$members" -f scripts/audit-findings.jq "$RUNNER_TEMP/deny.jsonl")" ||
+            { cat "$RUNNER_TEMP/deny.jsonl"; exit 1; }
+          echo "findings=$findings" >> "$GITHUB_OUTPUT"
+      # --frozen: judge the data that was just listed, without fetching again.
+      - run: cargo deny --frozen --workspace check advisories
+  report:
+    needs: audit
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: { contents: read, issues: write, pull-requests: read }
+    # One at a time, or two first runs would open two issues. All of them, or an outdated run
+    # could replace the newest one in the queue.
+    concurrency: { group: audit-report, cancel-in-progress: false, queue: max }
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - env:
+          FINDINGS: ${{ needs.audit.outputs.findings || 'null' }}
+          REPO_URL: ${{ github.server_url }}/${{ github.repository }}
+        run: |
+          printf '%s\n' "$FINDINGS" > "$RUNNER_TEMP/findings.json"
+          gh pr list --app dependabot --json number,title,createdAt > "$RUNNER_TEMP/updates.json"
+          jq -nr --slurpfile findings "$RUNNER_TEMP/findings.json" --slurpfile updates "$RUNNER_TEMP/updates.json" \
+            --arg workflow "$REPO_URL/actions/workflows/audit.yml" --arg run "$REPO_URL/actions/runs/$GITHUB_RUN_ID" \
+            --arg checked "$(date -u '+%Y-%m-%d %H:%M UTC')" -f scripts/audit-report.jq | tee "$RUNNER_TEMP/report.md"
+      # Runs can finish out of order. Every push has its own, so an outdated one has nothing to add.
+      - run: |
+          head="$(gh api "repos/$GH_REPO/commits/main" --jq .sha)"
+          if [[ "$head" != "$GITHUB_SHA" ]]; then echo "main is now at $head; its run updates the issue"; exit 0; fi
+          ./scripts/pinned-issue.sh '[CI] Audit Thread' "$RUNNER_TEMP/report.md"
