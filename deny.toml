@@ -6,6 +6,8 @@
 version = 2
 # Check all dependencies for unmaintained crates
 unmaintained = "all"
+# Check all dependencies for unsound crates; the default reports only direct dependencies
+unsound = "all"
 # Ignore specific advisories (add IDs here if needed)
 ignore = [
     # ttf-parser - unmaintained (status: unmaintained, not an active vulnerability).
