@@ -8,7 +8,7 @@ version = 2
 unmaintained = "all"
 # Check all dependencies for unsound crates; the default reports only direct dependencies
 unsound = "all"
-# Ignore specific advisories (add IDs here if needed)
+# Ignore specific advisories (add IDs here if needed). The audit issue shows each reason.
 ignore = [
     # ttf-parser - unmaintained (status: unmaintained, not an active vulnerability).
     # Since slint 1.18 it is reachable only on Linux: ttf-parser 0.25.1 <- owned_ttf_parser
@@ -18,16 +18,16 @@ ignore = [
     # on Cargo.lock without target awareness, so the ignore stays. The advisory's suggested
     # replacement is `skrifa`, which sctk-adwaita would have to adopt first. ttf-parser has
     # no CVE-class vulnerability today, so the immediate security risk is nil.
-    "RUSTSEC-2026-0192", # ttf-parser: crate is unmaintained by upstream (harfbuzz/ttf-parser#217)
+    { id = "RUSTSEC-2026-0192", reason = "Linux only. Waits for sctk-adwaita to replace ttf-parser." },
 
     # zvariant, zvariant_derive and zbus_names - unmaintained (merged into zbus 6, no
     # vulnerability). Reachable only on Linux: zbus 5 <- accesskit_unix / atspi <-
     # i-slint-backend-winit; `cargo tree -i zvariant --target x86_64-pc-windows-msvc`
     # prints nothing. Drop these once slint's accessibility stack moves to zbus 6
     # (z-galaxy/zbus#2043).
-    "RUSTSEC-2026-0370", # zvariant
-    "RUSTSEC-2026-0371", # zbus_names
-    "RUSTSEC-2026-0372", # zvariant_derive
+    { id = "RUSTSEC-2026-0370", reason = "Linux only. Waits for Slint to move to zbus 6." }, # zvariant
+    { id = "RUSTSEC-2026-0371", reason = "Linux only. Waits for Slint to move to zbus 6." }, # zbus_names
+    { id = "RUSTSEC-2026-0372", reason = "Linux only. Waits for Slint to move to zbus 6." }, # zvariant_derive
 ] # end of advisories.ignore
 
 [licenses]
